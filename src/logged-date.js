@@ -15,3 +15,18 @@ export function formatLoggedDate(value) {
   const date = normalizeLoggedDate(value);
   return date ? dateFormat.format(new Date(date + 'T00:00:00Z')) : '';
 }
+
+export function todayLoggedDate(now = new Date()) {
+  const year = String(now.getFullYear()).padStart(4, '0');
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function parseLoggedDateInput(value) {
+  const text = value.trim();
+  const dayFirst = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  if (!dayFirst) return normalizeLoggedDate(text);
+  const [, day, month, year] = dayFirst;
+  return normalizeLoggedDate(`${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`);
+}

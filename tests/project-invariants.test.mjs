@@ -22,7 +22,7 @@ import {
 import { completeShelfOrder } from '../src/media-write.js';
 import { canPersistSnapshot, invalidateLibrarySnapshot, librarySnapshot, sectionSnapshot } from '../src/section-cache.js';
 import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, sortShelfDraftByLoggedDate, validateShelfDraft } from '../src/shelf-order.js';
-import { formatLoggedDate, normalizeLoggedDate } from '../src/logged-date.js';
+import { formatLoggedDate, normalizeLoggedDate, parseLoggedDateInput, todayLoggedDate } from '../src/logged-date.js';
 import { sortLibraries } from '../src/library-system.js';
 import { getDrawerNavigationTargets } from '../src/media-drawer-navigation.js';
 import { watchProviderLookup } from '../src/watch-providers.js';
@@ -999,8 +999,8 @@ test('add and edit share contextual media details while only shelf placement is 
   const app = await read('src/App.jsx');
   const styles = await read('src/public.css');
   assert.match(app, /function MediaDetailFields/);
-  assert.match(app, /Add as much or as little detail as you like, then choose at least one shelf/);
-  assert.match(app, />OPTIONAL</);
+  assert.doesNotMatch(app, /Add as much or as little detail as you like, then choose at least one shelf/);
+  assert.match(app, /<details className="optional-media-section" open=\{importMode\}>[\s\S]*Everything can be left blank\.[\s\S]*<\/details>\s*<div className="add-status-options">/);
   for (const label of ['Director', 'Format', 'Platforms', 'Genres', 'Runtime', 'Poster URL', 'Description', 'Notes']) assert.match(app, new RegExp(`>${label}`));
   assert.match(app, /section === 'book' && <label>\{terminology\?\.creator \|\| 'Author'\}<input value=\{form\.creator\}/);
   assert.match(app, /section === 'game' && <label>\{terminology\?\.creator \|\| 'Developer'\} and\/or Publisher<input value=\{form\.creator\}/);
@@ -2575,6 +2575,10 @@ test('shelf date ordering is stable for ties and appends undated entries in thei
 });
 
 test('logged dates are calendar days and use a full day-month-year label', () => {
+  assert.equal(parseLoggedDateInput('9/2/2024'), '2024-02-09');
+  assert.equal(parseLoggedDateInput('2024-02-29'), '2024-02-29');
+  assert.equal(parseLoggedDateInput('29/02/2025'), null);
+  assert.equal(todayLoggedDate(new Date(2026, 11, 10, 0, 5)), '2026-12-10');
   assert.equal(formatLoggedDate('2026-02-10'), '10 February 2026');
   assert.equal(formatLoggedDate('2026-01-01'), '1 January 2026');
   assert.equal(normalizeLoggedDate('2024-02-29'), '2024-02-29');

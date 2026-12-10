@@ -58,6 +58,7 @@ import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayNa
 import { clearCachedAccount, deleteCachedSection, invalidateLibrarySnapshot, readCachedSection, writeCachedSnapshot } from './section-cache.js';
 import { canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, SHELF_SET_SIZE, sortShelfDraftByLoggedDate, validateShelfDraft } from './shelf-order.js';
 import { formatLoggedDate, normalizeLoggedDate } from './logged-date.js';
+import { LoggedDateField } from './LoggedDateField.jsx';
 import { getDrawerNavigationTargets } from './media-drawer-navigation.js';
 import { WhereToWatch } from './WhereToWatch.jsx';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
@@ -4605,12 +4606,6 @@ function DraftPosterReview({ item, onClose, onLoad, onChoose }) {
   return <PosterEnrichmentDialog item={item} candidates={candidates} busy={busy} error={error} onClose={onClose} onLoad={load} onChoose={onChoose} draft />;
 }
 
-function LoggedDateField({ value, onChange }) {
-  return <label className="date-logged-field">Date logged <span className="field-hint">Optional</span>
-    <input type="date" min="0001-01-01" max="9999-12-31" value={value} onChange={(event) => onChange(event.target.value)} />
-  </label>;
-}
-
 function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibraries, initialShelfIds = [], initialItem = null, sourceCollectionTitle = '', importMode = false, fixedShelf = false, shelvesLoading = false, shelvesError = '', onRetryShelves, onClose, onSave }) {
   const [form, setForm] = useState(() => mediaForm(initialItem || {}, section === 'screen' ? 'film' : section));
   const [loggedDate, setLoggedDate] = useState('');
@@ -4631,7 +4626,6 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
   };
   const closeEnrichment = () => setEnrichment(null);
   const showLoggedDate = shelves.some((shelf) => shelf.datedItems && shelfIds.includes(shelf.shelf_id));
-  const destination = shelves.find((shelf) => shelfIds.includes(shelf.shelf_id));
   const namePlaceholder = section === 'screen' ? 'Name of film or show' : section === 'book' ? 'Name of book' : section === 'game' ? 'Name of video game' : `Name of ${terminology?.singular?.toLocaleLowerCase() || 'item'}`;
   const shelfOptions = (options) => options.map((shelf) => (
     <label className={shelfIds.includes(shelf.shelf_id) ? 'selected' : ''} key={shelf.shelf_id}>
@@ -4651,18 +4645,29 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     try { await onSave(item, shelfIds, priorityWatch); }
     catch { setError('The media item could not be saved. Check the fields and try again.'); setSaving(false); }
   };
-  return <><div className="modal-layer editor-layer add-media-layer" inert={Boolean(enrichment)}><form className="media-edit-dialog add-media-dialog" onSubmit={submit}>
+  return <><div className="modal-layer editor-layer add-media-layer" inert={Boolean(enrichment)}><form className="media-edit-dialog add-media-dialog" aria-label={importMode ? 'Import to Your Collection' : 'Add item'} onSubmit={submit} onInvalidCapture={(event) => {
+    const optionalFields = event.target.closest('details');
+    if (optionalFields) optionalFields.open = true;
+  }}>
     <button className="close" type="button" onClick={onClose} aria-label="Close add item"><X /></button>
-    <span className="eyebrow">{importMode ? `IMPORT FROM ${sourceCollectionTitle.toUpperCase()}` : `ADD TO ${destination?.name?.toUpperCase() || 'COLLECTION'}`}</span><h2>{importMode ? 'Import to Your Collection' : `Add ${terminology?.singular ? `a ${terminology.singular}` : 'an Item'}`}</h2><p className="dialog-intro">{importMode ? 'The source details are ready to use. Edit anything you like, then choose a shelf to save your own copy.' : 'Add as much or as little detail as you like, then choose at least one shelf.'}</p>
+    {importMode && <>
+      <span className="eyebrow">IMPORT FROM {sourceCollectionTitle.toUpperCase()}</span>
+      <h2>Import to Your Collection</h2>
+      <p className="dialog-intro">The source details are ready to use. Edit anything you like, then choose a shelf to save your own copy.</p>
+    </>}
     <label className="required-media-title"><span className="required-media-name">Name <span className="required-media-flag" aria-hidden="true">Required</span></span><input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} placeholder={namePlaceholder} required /></label>
-    <section className="optional-media-section">
-      <header>{importMode ? <span className="eyebrow">DETAILS & DESTINATION</span> : <span className="eyebrow">OPTIONAL</span>}<p>{importMode ? 'The copied details are editable. Choose at least one destination shelf.' : 'Everything below can be left blank.'}</p></header>
+    <details className="optional-media-section" open={importMode}>
+      <summary>
+        <span className="eyebrow">{importMode ? 'Details & Destination' : 'Optional'}</span>
+        <span className="optional-media-hint">{importMode ? 'The copied details are editable.' : 'Everything can be left blank.'}</span>
+        <ChevronDown size={15} aria-hidden="true" />
+      </summary>
       <MediaDetailFields form={form} setForm={setForm} section={section} terminology={terminology} compact />
-      <div className="add-status-options">
-        <button type="button" className={cls('add-status-option owned', form.owned && 'active')} aria-pressed={form.owned} onClick={() => setForm((current) => ({ ...current, owned: !current.owned }))}><span>{form.owned ? <Check size={12} /> : <Plus size={12} />}</span><strong>{form.owned ? 'Owned' : 'Mark as Owned'}</strong></button>
-        {section === 'screen' && <button type="button" className={cls('add-status-option priority', priorityWatch && 'active')} aria-pressed={priorityWatch} onClick={() => setPriorityWatch((current) => !current)}><span>{priorityWatch ? <Check size={12} /> : <Plus size={12} />}</span><strong>{priorityWatch ? 'Priority Watch' : 'Mark Priority Watch'}</strong></button>}
-      </div>
-    </section>
+    </details>
+    <div className="add-status-options">
+      <button type="button" className={cls('add-status-option owned', form.owned && 'active')} aria-pressed={form.owned} onClick={() => setForm((current) => ({ ...current, owned: !current.owned }))}><span>{form.owned ? <Check size={12} /> : <Plus size={12} />}</span><strong>{form.owned ? 'Owned' : 'Mark as Owned'}</strong></button>
+      {section === 'screen' && <button type="button" className={cls('add-status-option priority', priorityWatch && 'active')} aria-pressed={priorityWatch} onClick={() => setPriorityWatch((current) => !current)}><span>{priorityWatch ? <Check size={12} /> : <Plus size={12} />}</span><strong>{priorityWatch ? 'Priority Watch' : 'Mark Priority Watch'}</strong></button>}
+    </div>
     <fieldset className="shelf-picker" disabled={shelvesLoading}><legend>{fixedShelf ? 'Collaborative shelf' : 'Choose at least one shelf'} <span>Required</span></legend>{shelvesLoading
       ? <p className="shelf-picker-state">Loading your shelves…</p>
       : shelvesError

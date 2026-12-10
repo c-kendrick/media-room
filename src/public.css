@@ -381,15 +381,22 @@
 .media-edit-grid input:focus,.media-edit-grid select:focus,.media-edit-grid textarea:focus{border-color:#9f6f5b;box-shadow:0 0 0 3px rgba(159,111,91,.1)}
 .optional{float:right;color:#aaa095;font-weight:400}
 .required-media-title{display:grid;gap:7px;color:#4d443d;font-size:10px;font-weight:800;letter-spacing:.04em}
+.add-media-dialog>.close+.required-media-title{padding-top:12px}
 .required-media-name{display:flex;align-items:center;gap:6px}
 .required-media-name .required-media-flag{border-radius:999px;background:#efe0d5;color:#845644;padding:3px 7px;font-size:7px;letter-spacing:.11em;text-transform:uppercase}
 .required-media-title input{box-sizing:border-box;width:100%;border:1px solid #a99180;background:#fffdf8;border-radius:4px;padding:13px 12px;color:#332b25;font:inherit;font-size:13px;outline:none}
 .required-media-title input:focus{border-color:#8e5b47;box-shadow:0 0 0 4px rgba(142,91,71,.11)}
-.optional-media-section{margin-top:18px;padding:16px 18px;border:1px solid #ddd1c2;border-radius:6px;background:rgba(255,250,242,.72)}
-.optional-media-section>header{display:flex;align-items:baseline;gap:10px;margin-bottom:13px;padding-bottom:9px;border-bottom:1px solid #e3d8cb}
-.optional-media-section>header p{margin:0;color:#887d71;font-family:var(--serif);font-size:10px}
+.optional-media-section{margin-top:16px;border:1px solid #ddd1c2;border-radius:6px;background:#fffaf2}
+.optional-media-section>summary{display:flex;align-items:center;gap:7px 10px;padding:12px 14px;list-style:none;border-radius:5px;color:var(--brand-brown);cursor:pointer}
+.optional-media-section>summary::-webkit-details-marker{display:none}
+.optional-media-section>summary:hover{background:#f3e9dc}
+.optional-media-section>summary:focus-visible{outline:2px solid #9f6f5b;outline-offset:2px}
+.optional-media-section>summary>svg{margin-left:auto;flex:none}
+.optional-media-section[open]>summary>svg{transform:rotate(180deg)}
+.optional-media-hint{color:#6f6256;font-family:var(--serif);font-size:12px;line-height:1.3}
+.optional-media-section>.optional-detail-grid{margin:0;padding:14px;border-top:1px solid #e3d8cb}
 .optional-detail-grid{gap:10px;margin-bottom:10px}
-.add-status-options{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;margin:2px 0 13px}
+.add-status-options{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;margin:10px 0 13px}
 .add-status-option{min-width:0;border:0;background:transparent;padding:3px 0;display:inline-flex;align-items:center;gap:7px;text-align:left;color:#6d645b;cursor:pointer}
 .add-status-option>span{width:19px;height:19px;border:1px solid #b8aca0;border-radius:50%;display:grid;place-items:center}
 .add-status-option strong{font-size:9px}.add-status-option:hover{color:#3f3731}
@@ -420,7 +427,7 @@
   .shelf-add-button{box-sizing:border-box!important;flex:0 0 40px!important;width:40px!important;min-width:40px!important;height:40px!important;padding:0!important;gap:0!important;position:relative!important;display:grid!important;place-items:center!important;font-size:0!important;line-height:0!important}.shelf-add-button svg{position:absolute;left:50%;top:50%;display:block;margin:0;transform:translate(-50%,-50%)}
   .media-edit-dialog{padding:26px 20px!important}
   .drawer-danger-zone{flex-wrap:wrap}
-  .optional-media-section{padding:14px 12px}
+  .optional-media-section>summary,.optional-media-section>.optional-detail-grid{padding-inline:12px}
 }
 
 /* Collaborative shelves reuse the walnut dialog, dotted bezel and compact people rows. */
@@ -1274,9 +1281,28 @@
 .collection-nav-entry.drop-after::after{bottom:0}
 
 .media-card-meta>.media-logged-date{flex:0 0 100%;color:#735442;font-weight:700;font-size:clamp(8px,1vw,10px)}
-.media-edit-dialog .date-logged-field{display:block;max-width:220px;margin:12px 0}
-.date-logged-field input[type="date"]{display:block;margin-top:5px;color-scheme:light}
+.date-logged-field{max-width:330px;margin:16px 0 4px}
+.media-edit-dialog .date-logged-label{display:flex;flex-direction:row;align-items:center;gap:3px;margin:0 0 7px;color:#4d443d;font-size:10px;font-weight:800;letter-spacing:.04em}
+.date-logged-controls{display:flex;align-items:stretch;gap:7px}
+.date-logged-entry{display:flex;align-items:center;flex:1;min-width:0;border:1px solid #d2c6b7;border-radius:5px;background:#fffdf8}
+.date-logged-entry:focus-within{border-color:#9f6f5b;box-shadow:0 0 0 3px rgba(159,111,91,.1)}
+.media-edit-dialog .date-logged-entry input{flex:1;width:0;min-width:0;min-height:38px;margin:0;padding:0 0 0 10px;border:0;outline:0;background:transparent;color:#4d443d;font-size:13px;box-shadow:none}
+.date-logged-icon{display:grid;place-items:center;flex:none;width:34px;height:34px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--brand-brown);cursor:pointer}
+.date-logged-icon:hover:not(:disabled),.date-logged-icon[aria-expanded="true"]{background:#efe2d4}
+.date-logged-icon:disabled{opacity:.35;cursor:default}
+.date-logged-today{padding:0 13px;border:1px solid #b9a190;border-radius:5px;background:#efe3d7;color:#674739;font-size:11px;font-weight:700;cursor:pointer}
+.date-logged-today:hover{background:#e6d3c3;border-color:#a98c7a}
+.logged-date-calendar{margin-top:7px;padding:9px;border:1px solid #d7c7b6;border-radius:6px;background:#fffaf2;box-shadow:0 3px 10px rgba(73,48,31,.08)}
+.logged-date-calendar-header{display:grid;grid-template-columns:auto 1fr auto;align-items:center;margin-bottom:5px;color:var(--brand-brown);text-align:center;font-family:var(--serif);font-size:17px}
+.logged-date-calendar-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center}
+.logged-date-weekday{padding:5px 0;color:#74665b;font-size:9px;font-weight:700}
+.logged-date-calendar-days button{min-height:33px;padding:0;border:1px solid transparent;border-radius:4px;background:transparent;color:#4d443d;font-size:12px;font-weight:600;cursor:pointer}
+.logged-date-calendar-days button:hover{background:#efe2d4}
+.logged-date-calendar-days button[aria-current="date"]{border-color:#a98c7a;color:#674739}
+.logged-date-calendar-days button[aria-pressed="true"]{border-color:var(--brand-brown);background:var(--brand-brown);color:#fffaf2}
+.date-logged-field button:focus-visible{outline:2px solid #9f6f5b;outline-offset:-2px}
 @media(max-width:560px){
+  .media-edit-dialog .date-logged-entry input{font-size:16px}
   .shelf-edit-dialog{padding-inline:18px!important}
   .shelf-option-grid{gap:6px}
   .shelf-option-grid .reading-list-designation{grid-template-columns:minmax(0,1fr)!important;align-content:start;gap:5px;padding:8px;min-height:82px}
