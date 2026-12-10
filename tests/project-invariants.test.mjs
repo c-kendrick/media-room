@@ -25,6 +25,7 @@ import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPo
 import { formatLoggedDate, normalizeLoggedDate } from '../src/logged-date.js';
 import { sortLibraries } from '../src/library-system.js';
 import { getDrawerNavigationTargets } from '../src/media-drawer-navigation.js';
+import { watchProviderLookup } from '../src/watch-providers.js';
 import { indexShelfItems, sortShelfItems } from '../src/media-index.js';
 import {
   createPosterObserverManager,
@@ -964,13 +965,23 @@ test('missing permanent-library RPC is restored and deletion errors remain actio
   assert.match(app, /\$\{library\.name\} could not be deleted: \$\{error\.message\} It remains in the Bin\./);
 });
 
-test('drawer Edit details button uses the walnut brand treatment', async () => {
+test('drawer Edit action is inline with reactions and uses the walnut brand treatment', async () => {
   const app = await read('src/App.jsx');
   const styles = await read('src/public.css');
-  assert.match(app, /drawer-edit-button primary[\s\S]*Edit details/);
-  assert.match(styles, /\.drawer-owner-actions \.primary\{background:var\(--brand-brown\)!important;border-color:var\(--brand-brown\)!important;color:#fffaf2\}/);
-  assert.match(styles, /\.drawer-owner-actions \.primary:hover:not\(:disabled\)\{background:color-mix\(in srgb,var\(--brand-brown\) 84%,#000\)!important/);
-  assert.doesNotMatch(styles, /\.drawer-owner-actions \.primary\{background:#2f2b26/);
+  assert.match(app, /<ReactionControls[^\n]+labelled>\s+\{canEdit && <Button className="drawer-edit-button primary"[^\n]+>Edit<\/Button>\}/);
+  assert.match(styles, /\.drawer-status-actions \.drawer-edit-button\{[^}]+background:var\(--brand-brown\);border-color:var\(--brand-brown\)/);
+  assert.match(styles, /\.drawer-status-actions \.drawer-edit-button:hover\{background:color-mix\(in srgb,var\(--brand-brown\) 84%,#000\)/);
+});
+
+test('watch provider lookups prefer saved TMDB IDs and wait for item details before using title and year', () => {
+  const film = { type: 'film', year: 1999, external_ids: { tmdb: 'movie:550' } };
+  const series = { type: 'television', year: 2013, external_ids: { tmdb_id: '46533' } };
+  assert.deepEqual(watchProviderLookup(film, 'Custom title', true), { type: 'movie', id: 550 });
+  assert.deepEqual(watchProviderLookup(series, 'The Americans', false), { type: 'tv', id: 46533 });
+  const olderItem = { type: 'television', year: '2013' };
+  assert.equal(watchProviderLookup(olderItem, 'The Americans', true), null);
+  assert.deepEqual(watchProviderLookup(olderItem, ' The Americans ', false), { type: 'tv', title: 'The Americans', year: 2013 });
+  assert.equal(watchProviderLookup({ type: 'film' }, 'Unknown film', false), null);
 });
 
 test('shelf creation remains cache-authoritative after reload failures and stale library responses', async () => {
