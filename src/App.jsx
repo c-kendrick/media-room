@@ -2763,6 +2763,7 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
             name: row.name,
             subtitle: row.subtitle || '',
             numbered: Boolean(row.is_numbered),
+            datedItems: Boolean(row.is_dated),
             queueList: Boolean(row.is_queue_list),
             readingList: Boolean(row.is_queue_list),
             section: row.section,
@@ -4020,6 +4021,14 @@ function ShareCollectionDialog({ accessToken, collectionId, collectionTitle, not
   </section></div>;
 }
 
+function ShelfOptions({ numbered, onNumberedChange, datedItems, onDatedItemsChange, mainWatchlist, onMainWatchlistChange, disabled = false }) {
+  return <div className={cls('shelf-option-grid', onMainWatchlistChange && 'three-options')} role="group" aria-label="Shelf options">
+    <label className="reading-list-designation"><input type="checkbox" checked={numbered} disabled={disabled} onChange={(event) => onNumberedChange(event.target.checked)} /><span><b>Numbered shelf</b><small>Show each item’s shelf position.</small></span></label>
+    {onMainWatchlistChange && <label className="reading-list-designation shelf-edit-main-watchlist"><input type="checkbox" checked={mainWatchlist} disabled={disabled} onChange={(event) => onMainWatchlistChange(event.target.checked)} /><span><b>Include this in Main Watchlist</b><small>Share this shelf with your club.</small></span></label>}
+    <label className="reading-list-designation"><input type="checkbox" checked={datedItems} disabled={disabled} onChange={(event) => onDatedItemsChange(event.target.checked)} /><span><b>Dated items</b><small>Show a logged date on item cards.</small></span></label>
+  </div>;
+}
+
 function ShelfEditDialog({ shelf, collaborationCandidates = [], onCollaborationChange, canArrange, onArrange, canCurateMain, onToggleMain, canTransfer, onTransfer, onClose, onSave }) {
   useEscape(onClose);
   const [name, setName] = useState(shelf.name);
@@ -4045,11 +4054,15 @@ function ShelfEditDialog({ shelf, collaborationCandidates = [], onCollaborationC
     <span className="eyebrow">EDIT SHELF</span><h2>{shelf.name}</h2>
     {!shelf.required && <label>Shelf name<input autoFocus value={name} maxLength="100" onChange={(event) => setName(event.target.value)} required /></label>}
     <label>Subtitle <span className="field-hint">Optional</span><input autoFocus={shelf.required} value={subtitle} maxLength="180" onChange={(event) => setSubtitle(event.target.value)} placeholder="Add a short note beneath this shelf title" /></label>
-    <div className={cls('shelf-option-grid', canCurateMain && 'three-options')}>
-      <label className="reading-list-designation"><input type="checkbox" checked={numbered} onChange={(event) => setNumbered(event.target.checked)} /><span><b>Numbered shelf</b><small>Show each item’s shelf position.</small></span></label>
-      {canCurateMain && <label className="reading-list-designation shelf-edit-main-watchlist"><input type="checkbox" checked={mainWatchlist} onChange={async (event) => { const previous = mainWatchlist; const enabled = event.target.checked; setMainWatchlist(enabled); try { await onToggleMain(enabled); } catch { setMainWatchlist(previous); } }} /><span><b>Include this in Main Watchlist</b><small>Share this shelf with your club.</small></span></label>}
-      <label className="reading-list-designation"><input type="checkbox" checked={datedItems} onChange={(event) => setDatedItems(event.target.checked)} /><span><b>Dated items</b><small>Show a logged date on item cards.</small></span></label>
-    </div>
+    <ShelfOptions
+      numbered={numbered} onNumberedChange={setNumbered}
+      datedItems={datedItems} onDatedItemsChange={setDatedItems}
+      mainWatchlist={mainWatchlist} onMainWatchlistChange={canCurateMain ? async (enabled) => {
+        const previous = mainWatchlist;
+        setMainWatchlist(enabled);
+        try { await onToggleMain(enabled); } catch { setMainWatchlist(previous); }
+      } : undefined}
+    />
     <section className={cls('shelf-collaboration-editor', collaboratorsOpen && 'open')}>
       <button className="shelf-collaboration-toggle" type="button" aria-expanded={collaboratorsOpen} onClick={() => setCollaboratorsOpen((open) => !open)}>
         <span className="shelf-collaboration-mark"><Users size={16} /></span>
@@ -4276,14 +4289,35 @@ function CreateShelfDialog({ section, terminology, onClose, onSave }) {
   const [subtitle, setSubtitle] = useState('');
   const [mainWatchlist, setMainWatchlist] = useState(false);
   const [numbered, setNumbered] = useState(false);
+  const [datedItems, setDatedItems] = useState(false);
   const [saving, setSaving] = useState(false);
-  return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="media-edit-dialog shelf-edit-dialog create-shelf-dialog" onSubmit={async (event) => { event.preventDefault(); if (!name.trim() || saving) return; setSaving(true); try { await onSave({ name: name.trim(), subtitle: subtitle.trim() || null, is_numbered: numbered, ...(section === 'screen' ? { show_in_main_watchlist: mainWatchlist } : {}) }); } catch { setSaving(false); } }}>
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    try {
+      await onSave({
+        name: name.trim(),
+        subtitle: subtitle.trim() || null,
+        is_numbered: numbered,
+        ...(datedItems ? { is_dated: true } : {}),
+        ...(section === 'screen' ? { show_in_main_watchlist: mainWatchlist } : {}),
+      });
+    } catch {
+      setSaving(false);
+    }
+  };
+  return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="media-edit-dialog shelf-edit-dialog create-shelf-dialog" onSubmit={submit}>
     <button className="close" type="button" onClick={onClose} aria-label="Close create shelf"><X /></button>
     <span className="eyebrow">NEW SHELF</span><h2>Create a Shelf</h2><p className="dialog-intro">Organise {terminology?.plural?.toLocaleLowerCase() || 'items'} within this library.</p>
     <label>Shelf name<input autoFocus value={name} maxLength="100" onChange={(event) => setName(event.target.value)} required /></label>
     <label>Subtitle <span className="field-hint">Optional</span><input value={subtitle} maxLength="180" onChange={(event) => setSubtitle(event.target.value)} placeholder="Add a short note beneath this shelf title" /></label>
-    <label className="reading-list-designation"><input type="checkbox" checked={numbered} onChange={(event) => setNumbered(event.target.checked)} /><span><b>Numbered shelf</b><small>Show each item's shelf position beneath its card.</small></span></label>
-    {section === 'screen' && <label className="reading-list-designation"><input type="checkbox" checked={mainWatchlist} onChange={(event) => setMainWatchlist(event.target.checked)} /><span><b>Include in Main Watchlist</b><small>Mirror this shelf publicly in the shared Main Watchlist.</small></span></label>}
+    <ShelfOptions
+      numbered={numbered} onNumberedChange={setNumbered}
+      datedItems={datedItems} onDatedItemsChange={setDatedItems}
+      mainWatchlist={mainWatchlist} onMainWatchlistChange={section === 'screen' ? setMainWatchlist : undefined}
+      disabled={saving}
+    />
     <small className="character-count">{subtitle.length} / 180</small>
     <div className="dialog-actions"><button className="text-button" type="button" onClick={onClose} disabled={saving}>Cancel</button><Button type="submit" icon={Plus} disabled={!name.trim() || saving}>{saving ? 'Creating…' : 'Create Shelf'}</Button></div>
   </form></div>;

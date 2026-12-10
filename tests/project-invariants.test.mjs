@@ -2616,7 +2616,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(app, /shelf\.ownerName && 'main-watchlist-shelf'/);
   assert.match(app, /function ShelfEditDialog\(\{ shelf, collaborationCandidates = \[\], onCollaborationChange, canArrange, onArrange, canCurateMain, onToggleMain, canTransfer, onTransfer, onClose, onSave \}\)/);
   assert.match(app, /canTransfer && <section className="shelf-transfer-section" aria-labelledby="shelf-transfer-options-title">/);
-  assert.match(app, /className=\{cls\('shelf-option-grid', canCurateMain && 'three-options'\)\}[\s\S]*>Numbered shelf<[\s\S]*>Include this in Main Watchlist<[\s\S]*>Dated items</);
+  assert.match(app, /className=\{cls\('shelf-option-grid', onMainWatchlistChange && 'three-options'\)\}[\s\S]*>Numbered shelf<[\s\S]*>Include this in Main Watchlist<[\s\S]*>Dated items</);
   assert.match(app, />Move shelf<[\s\S]*>Copy shelf</);
   assert.doesNotMatch(app.slice(app.indexOf('function ShelfEditDialog'), app.indexOf('function ShelfTransferDialog')), /shelf-collaboration-dotted-strip/);
   assert.match(styles, /Shared popup shell:[\s\S]*fight-club-dotted-strip[\s\S]*background-color:#8b493e;[\s\S]*background-size:7px 7px/);
@@ -2625,8 +2625,8 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(styles, /:is\(\.media-edit-dialog,\.record-dialog,\.search-modal,\.media-drawer,\.collection-bin-drawer\)\{overflow-x:clip\}/);
   assert.match(styles, /border-radius:inherit;[\s\S]*border-bottom-right-radius:0;[\s\S]*border-bottom-left-radius:0/);
   assert.doesNotMatch(styles, /\.media-drawer::before,\.collection-bin-drawer::before\{border-radius:0\}/);
-  assert.match(app, /shelf-edit-main-watchlist[\s\S]*onToggleMain\(enabled\)[\s\S]*>Include this in Main Watchlist</);
-  assert.match(app, /const previous = mainWatchlist; const enabled = event\.target\.checked; setMainWatchlist\(enabled\); try \{ await onToggleMain\(enabled\); \} catch \{ setMainWatchlist\(previous\); \}/);
+  assert.match(app, /shelf-edit-main-watchlist[\s\S]*>Include this in Main Watchlist</);
+  assert.match(app, /onMainWatchlistChange=\{canCurateMain \? async \(enabled\) => \{\s*const previous = mainWatchlist;\s*setMainWatchlist\(enabled\);\s*try \{ await onToggleMain\(enabled\); \} catch \{ setMainWatchlist\(previous\); \}/);
   const mediaShelf = app.slice(app.indexOf('function MediaShelf'), app.indexOf('function ArrangeShelfDialog'));
   assert.doesNotMatch(mediaShelf, /main-watchlist-toggle|Include this in Main Watchlist/);
   assert.match(styles, /\.shelf-heading-copy h2\{[^}]*color:var\(--brand-brown\);font-family:var\(--brand-serif\);font-size:30px/);
