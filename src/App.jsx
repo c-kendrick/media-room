@@ -46,7 +46,7 @@ import { appSiteUrl, consumeRecoverySessionFromUrl, loadAuthenticatedAccount, re
 import { loadCollectionLibraries, loadCompatibleShelves, loadLibraryDeletionImpact, loadMediaDetails, loadPublicCollections, loadSectionDetails, mergeSectionSnapshot } from './supabase-data.js';
 import { bulkImportMedia, chooseDetailCandidate, choosePosterCandidate, copyShelfToLibrary, createCollaborativeShelfItem, createLibrary, createMediaItem, createShelf, deleteShelf, enrichSectionDetails, enrichSectionPosters, importCollectionBackup, moveMediaToShelf, moveShelfToLibrary, permanentlyDeleteLibrary, permanentlyDeleteMedia, replaceMediaShelfMemberships, reorderCollectionLibraries, reorderCollections, reorderLibraryShelves, reorderMainWatchlist, reorderShelfMedia, searchDetailCandidates, searchDraftEnrichment, searchPosterCandidates, setMediaDeleted, setMediaStarRating, updateLibrary, updateMediaItem, updateShelf } from './media-write.js';
 import { approveProfile, createClub, deactivateProfile, deleteClub, listClubs, listProfiles, rejectProfile, renameClub, restoreProfile, setUserClubs } from './admin.js';
-import { matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from './star-rating.js';
+import { applyMatchingStarRating, matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from './star-rating.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from './shelf-membership.js';
 import { SECTION_NOTE_DEFAULTS } from './section-notes.js';
 import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from './ownership-filter.js';
@@ -300,12 +300,6 @@ function mediaTagTone(value, isGame = false) {
 function cleanImportedMediaTitle(value) {
   const title = String(value ?? '');
   return /^\d{4}\.0$/.test(title) ? title.slice(0, -2) : title;
-}
-
-function mediaShelvesForSection(data, section) {
-  return (data.mediaShelves || [])
-    .filter((shelf) => shelf.section === section && !shelf.deleted_at)
-    .sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
 }
 
 function mostCompleteSnapshot(snapshots, fallback, { details = false } = {}) {
@@ -610,6 +604,8 @@ export default function App() {
   const collectionIdRef = useRef(null);
   const selectedLibraryRequest = useRef({ collectionId: null, libraryId: null, version: 0 });
   const libraryLoadSequence = useRef(0);
+  const [pendingStarRatings, setPendingStarRatings] = useState(() => new Set());
+  const starRatingSaves = useRef(new Set());
   const dataRef = useRef(null);
   const pendingLoves = useRef(new Map());
   const loveVersions = useRef(new Map());
@@ -1726,40 +1722,89 @@ export default function App() {
     && account?.profile?.approved_at
     && !account.profile.deactivated_at,
   );
-  const loadImportDestination = async (draftKey, destinationCollectionId, destinationSection, fallbackDestination = null) => {
+  const loadImportDestination = async (draftKey, destinationCollectionId, destinationSection) => {
+    const updateDraft = (changes) => setImportDraft((current) => current?.key === draftKey ? { ...current, ...changes } : current);
+    updateDraft({ shelvesLoading: true, shelvesError: '' });
     try {
-      const loaded = await loadMediaSnapshot({ fresh: true, collectionId: destinationCollectionId, section: destinationSection, accessToken });
-      const destination = fallbackDestination ? mergeSectionSnapshot(fallbackDestination, loaded) : loaded;
-      cacheSnapshot(destination, destinationCollectionId);
-      setImportDraft((current) => current?.key === draftKey
-        ? { ...current, destination, shelvesLoading: false, shelvesError: '' }
-        : current);
+      const libraries = sortLibraries(await loadCollectionLibraries({ collectionId: destinationCollectionId, fresh: true, accessToken }))
+        .filter((library) => library.type === destinationSection && !library.deleted_at);
+      const shelves = await loadCompatibleShelves(destinationCollectionId, libraries.map((library) => library.id), accessToken);
+      updateDraft({ libraries, shelves, shelvesLoading: false });
     } catch {
-      setImportDraft((current) => current?.key === draftKey
-        ? { ...current, destination: current.destination || fallbackDestination, shelvesLoading: false, shelvesError: current.destination || fallbackDestination ? '' : 'Your shelves could not be loaded.' }
-        : current);
-      if (!fallbackDestination) setToast('Your collection shelves could not be loaded.');
+      updateDraft({ shelvesLoading: false, shelvesError: 'Your shelves could not be loaded.' });
     }
   };
   const beginMediaImport = () => {
     if (!canImportSelectedMedia) return;
     const draftKey = `${selectedMedia.database_id}-${Date.now()}`;
-    const cachedDestination = snapshotCache.current.get(ownCollection.id) || null;
     const destinationSection = mediaSection(selectedMedia);
-    const destinationReady = cachedDestination?.loadedSections?.includes(destinationSection);
     setImportDraft({
       key: draftKey,
       item: selectedMedia,
       destinationCollectionId: ownCollection.id,
       destinationSection,
-      destination: cachedDestination,
+      libraries: [],
+      shelves: [],
       sourceCollectionTitle: selectedSourceCollectionTitle,
-      shelvesLoading: !destinationReady,
+      shelvesLoading: true,
       shelvesError: '',
     });
     setRandomizerSelectionId(null);
     setSelectedMediaId(null);
-    if (!destinationReady) loadImportDestination(draftKey, ownCollection.id, destinationSection, cachedDestination);
+    void loadImportDestination(draftKey, ownCollection.id, destinationSection);
+  };
+  const saveImportedMedia = async (item, shelfIds) => {
+    const draft = importDraft;
+    const destinationCollectionId = draft.destinationCollectionId;
+    const destinationLibraryId = draft.shelves.find((shelf) => shelf.shelf_id === shelfIds[0])?.library_id;
+    if (!destinationLibraryId) throw new Error('Choose a shelf in a compatible library.');
+    const temporaryId = `import-${Date.now()}`;
+    const temporaryItem = {
+      ...item,
+      item_id: temporaryId,
+      database_id: temporaryId,
+      collection_id: destinationCollectionId,
+      library_id: destinationLibraryId,
+      lists: shelfIds,
+      list_positions: Object.fromEntries(shelfIds.map((id) => [id, OPTIMISTIC_APPEND_POSITION])),
+      interests: [],
+      likes: draft.item.likes || [],
+      priorities: draft.item.priorities || [],
+      optimistic: true,
+      created_at: new Date().toISOString(),
+    };
+    const updateDestination = (updateMedia) => {
+      const isCurrent = dataRef.current?.collectionId === destinationCollectionId;
+      const current = isCurrent ? dataRef.current : snapshotCache.current.get(destinationCollectionId);
+      if (!current) return;
+      const next = { ...current, media: updateMedia(current.media) };
+      if (isCurrent) {
+        dataRef.current = next;
+        setData(next);
+      }
+      cacheSnapshot(next, destinationCollectionId);
+    };
+    updateDestination((media) => [...media, temporaryItem]);
+    setImportDraft(null);
+    setToast(`Importing ${cleanImportedMediaTitle(item.title)}…`);
+    let created;
+    try {
+      [created] = await createMediaItem(accessToken, { ...item, collection_id: destinationCollectionId, library_id: destinationLibraryId });
+      if (!created?.id) throw new Error('The item could not be created.');
+      await replaceMediaShelfMemberships(accessToken, created.id, [], shelfIds);
+    } catch {
+      if (created?.id) await permanentlyDeleteMedia(accessToken, created.id).catch(() => null);
+      updateDestination((media) => media.filter((row) => row.database_id !== temporaryId));
+      setToast('The item could not be imported.');
+      return;
+    }
+
+    const confirmedItem = { ...temporaryItem, ...created, item_id: created.legacy_id || created.id, database_id: created.id, optimistic: false };
+    updateDestination((media) => [...media.filter((row) => row.database_id !== temporaryId && row.database_id !== created.id), confirmedItem]);
+    snapshotCache.current.delete(MAIN_WATCHLIST_ID);
+    await Promise.all(draft.libraries.map((library) => deleteCachedSection({ accountScope, collectionId: destinationCollectionId, libraryId: library.id })));
+    setToast(`${cleanImportedMediaTitle(item.title)} imported to your collection.`);
+    void loadLibrary(destinationLibraryId, { collection: destinationCollectionId, fresh: true, select: false }).catch(() => null);
   };
   const canEditCollection = Boolean(
     !sharedMode
@@ -1789,32 +1834,53 @@ export default function App() {
     });
   };
   const saveStarRating = async (databaseId, starRating) => {
-    const ratedItem = data.media.find((item) => item.database_id === databaseId);
-    const previousData = data;
-    const applyRating = (currentData, changes) => ({
-      ...currentData,
-      media: currentData.media.map((item) => item.database_id === databaseId ? { ...item, ...changes } : item),
-    });
-    const optimisticData = applyRating(data, { star_rating: starRating, updated_at: new Date().toISOString() });
-    setData(optimisticData);
-    cacheSnapshot(optimisticData, data.collectionId);
+    const previousData = dataRef.current;
+    const ratedItem = previousData?.media.find((item) => item.database_id === databaseId);
+    if (!canEditCollection || !ratedItem || previousData.ownerId !== account?.profile?.id) return;
+    const workKey = mediaReactionIdentity(ratedItem);
+    const targetCollectionId = previousData.collectionId;
+    const pendingKey = JSON.stringify([targetCollectionId, workKey]);
+    if (starRatingSaves.current.has(pendingKey)) return;
+
+    const previousRatings = new Map(previousData.media.map((item) => [item.database_id, item.star_rating ?? null]));
+    const updateRating = (ratingForItem, persist = false) => {
+      const isCurrent = dataRef.current?.collectionId === targetCollectionId;
+      const current = isCurrent ? dataRef.current : snapshotCache.current.get(targetCollectionId);
+      const next = applyMatchingStarRating(current, targetCollectionId, workKey, ratingForItem);
+      if (!next) return;
+      if (isCurrent) {
+        dataRef.current = next;
+        setData(next);
+      }
+      if (persist) cacheSnapshot(next, targetCollectionId);
+    };
+    starRatingSaves.current.add(pendingKey);
+    setPendingStarRatings(new Set(starRatingSaves.current));
+    updateRating(() => starRating);
     try {
       const updated = await persistThenScheduleEasterEgg(
-        () => setMediaStarRating(account.session.access_token, databaseId, starRating),
+        () => setMediaStarRating(accessToken, databaseId, starRating),
         () => triggerFightClubEasterEgg(ratedItem),
       );
-      const confirmedData = applyRating(optimisticData, { star_rating: updated.star_rating, updated_at: updated.updated_at });
-      setData((currentData) => currentData?.collectionId === data.collectionId ? confirmedData : currentData);
-      cacheSnapshot(confirmedData, data.collectionId);
+      updateRating(() => updated.star_rating, true);
       snapshotCache.current.delete(MAIN_WATCHLIST_ID);
+      await Promise.all([
+        clearUnloadedShelfCaches(previousData, mediaSection(ratedItem)),
+        deleteCachedSection({ accountScope, collectionId: MAIN_WATCHLIST_ID, section: 'screen', scope: mainWatchlistCacheScope }),
+      ]);
       setToast(starRating ? `${starRating} star${starRating === 1 ? '' : 's'} saved.` : 'Star rating cleared.');
     } catch (error) {
-      setData((currentData) => currentData?.collectionId === previousData.collectionId ? previousData : currentData);
-      cacheSnapshot(previousData, previousData.collectionId);
+      updateRating((item) => previousRatings.has(item.database_id)
+        ? previousRatings.get(item.database_id)
+        : ratedItem.star_rating ?? null, true);
       setToast('Star rating could not be saved.');
       throw error;
+    } finally {
+      starRatingSaves.current.delete(pendingKey);
+      setPendingStarRatings(new Set(starRatingSaves.current));
     }
   };
+  const isStarRatingPending = (item) => pendingStarRatings.size > 0 && pendingStarRatings.has(JSON.stringify([data.collectionId, mediaReactionIdentity(item)]));
   const saveReaction = async (item, kind, enabled) => {
     if (kind === 'like') {
       queueLove(item, enabled);
@@ -1947,7 +2013,7 @@ export default function App() {
         {error && <div className="error-banner">{sharedMode ? 'The shared collection could not refresh. Access may have been closed or revoked.' : `The public collection could not refresh: ${error}`}</div>}
 
         <main className={cls(collectionLoading && 'collection-loading')} aria-busy={collectionLoading}>
-          <MediaView key={data.collectionId} data={data} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
+          <MediaView key={data.collectionId} data={data} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
         </main>
         <footer><span>Published from Kit’s Local Media Room.</span><span className="provider-credits">Poster data from <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer">TMDB</a>, <a href="https://books.google.com/" target="_blank" rel="noreferrer">Google Books</a>, <a href="https://openlibrary.org/" target="_blank" rel="noreferrer">Open Library</a> and <a href="https://www.steamgriddb.com/" target="_blank" rel="noreferrer">SteamGridDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB.</span></footer>
       </div>
@@ -1975,6 +2041,8 @@ export default function App() {
           onNext={() => navigateDrawer(drawerNavigationTargets.next)}
           canEdit={canEditSelectedMedia}
           canManageShelves={canEditCollection && !selectedMedia.deleted_at}
+          canRate={canEditCollection}
+          starRatingPending={isStarRatingPending(selectedMedia)}
           onStarRatingChange={(starRating) => saveStarRating(selectedMedia.database_id, starRating)}
           canReviewPoster={Boolean((canEditSelectedMedia || isAdmin) && !data.mainWatchlist && selectedMedia.type !== 'other')}
           onFindPosters={() => searchPosterCandidates(account.session.access_token, selectedMedia.database_id)}
@@ -2092,54 +2160,17 @@ export default function App() {
       )}
 
       {importDraft && <AddMediaDialog
-        section={mediaSection(importDraft.item)}
-        shelves={importDraft.destination ? mediaShelvesForSection(importDraft.destination, mediaSection(importDraft.item)) : []}
+        section={importDraft.destinationSection}
+        shelves={importDraft.shelves}
+        shelfLibraries={importDraft.libraries}
         initialItem={importDraft.item}
         sourceCollectionTitle={importDraft.sourceCollectionTitle}
         importMode
         shelvesLoading={importDraft.shelvesLoading}
         shelvesError={importDraft.shelvesError}
-        onRetryShelves={() => loadImportDestination(importDraft.key, importDraft.destinationCollectionId, importDraft.destinationSection, importDraft.destination)}
+        onRetryShelves={() => loadImportDestination(importDraft.key, importDraft.destinationCollectionId, importDraft.destinationSection)}
         onClose={() => setImportDraft(null)}
-        onSave={(item, shelfIds) => {
-          const draft = importDraft;
-          const temporaryId = `import-${Date.now()}`;
-          const temporaryItem = {
-            ...item,
-            item_id: temporaryId,
-            database_id: temporaryId,
-            collection_id: draft.destination.collectionId,
-            lists: shelfIds,
-            list_positions: Object.fromEntries(shelfIds.map((id) => [id, OPTIMISTIC_APPEND_POSITION])),
-            interests: [],
-            likes: draft.item.likes || [],
-            priorities: draft.item.priorities || [],
-            optimistic: true,
-            created_at: new Date().toISOString(),
-          };
-          const optimisticDestination = { ...draft.destination, media: [...draft.destination.media, temporaryItem] };
-          cacheSnapshot(optimisticDestination, draft.destination.collectionId);
-          if (dataRef.current?.collectionId === draft.destination.collectionId) setData(optimisticDestination);
-          setImportDraft(null);
-          setToast(`${cleanImportedMediaTitle(item.title)} added to your collection.`);
-          let createdId = null;
-          createMediaItem(accessToken, { ...item, collection_id: draft.destination.collectionId, library_id: draft.destination.selectedLibrary?.id }).then(async (created) => {
-            createdId = created[0].id;
-            await replaceMediaShelfMemberships(accessToken, createdId, [], shelfIds);
-            const confirmed = await loadMediaSnapshot({ fresh: true, collectionId: draft.destination.collectionId, accessToken });
-            cacheSnapshot(confirmed, draft.destination.collectionId);
-            snapshotCache.current.delete(MAIN_WATCHLIST_ID);
-            if (dataRef.current?.collectionId === draft.destination.collectionId) setData(confirmed);
-            setToast(`${cleanImportedMediaTitle(item.title)} imported to your collection.`);
-          }).catch(async () => {
-            if (createdId) await permanentlyDeleteMedia(accessToken, createdId).catch(() => null);
-            const currentDestination = snapshotCache.current.get(draft.destination.collectionId) || draft.destination;
-            const rolledBackDestination = { ...currentDestination, media: currentDestination.media.filter((entry) => entry.database_id !== temporaryId) };
-            cacheSnapshot(rolledBackDestination, draft.destination.collectionId);
-            if (dataRef.current?.collectionId === draft.destination.collectionId) setData(rolledBackDestination);
-            setToast('The item could not be imported. Your collection was restored.');
-          });
-        }}
+        onSave={saveImportedMedia}
       />}
 
       {searchOpen && (
@@ -2233,12 +2264,13 @@ export default function App() {
   );
 }
 
-function StarRating({ value, editable = false, onChange, label = 'Star rating' }) {
+function StarRating({ value, editable = false, pending = false, onChange, label = 'Star rating' }) {
   const rating = normalizeStarRating(value);
   const [preview, setPreview] = useState(null);
   const [saving, setSaving] = useState(false);
-  const visibleRating = preview ?? rating ?? 0;
-  useEffect(() => { setPreview(null); }, [value]);
+  const busy = saving || pending;
+  const visibleRating = busy ? (rating ?? 0) : (preview ?? rating ?? 0);
+  useEffect(() => { setPreview(null); }, [value, pending]);
 
   if (!editable) {
     return <span className="star-rating is-read-only" role="img" aria-label={`${label}: ${rating ? `${rating} out of 5` : 'not rated'}`}>
@@ -2246,7 +2278,7 @@ function StarRating({ value, editable = false, onChange, label = 'Star rating' }
     </span>;
   }
 
-  return <span className={cls('star-rating is-editable', saving && 'is-saving')} role="group" aria-label={label} onMouseLeave={() => setPreview(null)} onClick={(event) => event.stopPropagation()}>
+  return <span className={cls('star-rating is-editable', busy && 'is-saving')} role="group" aria-label={label} onMouseLeave={() => setPreview(null)} onClick={(event) => event.stopPropagation()}>
     {STAR_RATING_STEPS.map((step) => <button
       type="button"
       className={cls('star-half', step <= visibleRating && 'is-filled')}
@@ -2254,7 +2286,7 @@ function StarRating({ value, editable = false, onChange, label = 'Star rating' }
       aria-label={`${step} out of 5 stars`}
       aria-pressed={rating === step}
       title={`${step} out of 5`}
-      disabled={saving}
+      disabled={busy}
       draggable="false"
       key={step}
       onMouseEnter={() => setPreview(step)}
@@ -2272,7 +2304,7 @@ function StarRating({ value, editable = false, onChange, label = 'Star rating' }
   </span>;
 }
 
-function MediaView({ data, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onSaveLibraryOrder, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
+function MediaView({ data, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onSaveLibraryOrder, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, isStarRatingPending, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
   const [section, setSection] = useState(() => data.selectedLibrary?.type || (MEDIA_SECTIONS.has(initialSection) ? initialSection : 'screen'));
   const [query, setQuery] = useState('');
   const [listFilters, setListFilters] = useState([]);
@@ -2355,7 +2387,7 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
   const addMediaShelves = collaborativeAddShelf ? [collaborativeAddShelf] : shelves;
   const items = [...active(data.media), ...optimisticMediaItems]
     .filter((item) => data.mainWatchlist || (currentLibrary ? item.library_id === currentLibrary.id || item.lists?.some((id) => shelfIndex.has(id)) : mediaSection(item) === section))
-    .map((item) => ({ ...item, reactionControl: { canReact, currentUserId, onReaction } }));
+    .map((item) => ({ ...item, starRatingPending: isStarRatingPending(item), reactionControl: { canReact, currentUserId, onReaction } }));
   const deletedMedia = (data.media || []).filter((item) => item.deleted_at && (!currentLibrary || item.library_id === currentLibrary.id));
   const deletedShelves = (data.mediaShelves || []).filter((shelf) => shelf.deleted_at);
   const binCount = deletedMedia.length + deletedShelves.length + binLibraries.length;
@@ -2974,7 +3006,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, 
   const [mobileScrollState, setMobileScrollState] = useState({ canPrevious: false, canNext: false });
   const [eagerPosters, setEagerPosters] = useState(false);
   const [uniformReactionWrap, setUniformReactionWrap] = useState(false);
-  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
+  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.starRatingPending}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
   useEffect(() => { setDisplayItems(items); }, [serverOrderKey]);
   const displaySegments = pairedShelfSegments(displayItems);
   const segmentCount = displaySegments.length;
@@ -3316,7 +3348,7 @@ function MediaCard({ item, shelfRank = null, showLoggedDate = false, eagerPoster
           : <span className="poster-fallback"><Clapperboard /><span>{title}</span></span>}
         <span className="media-card-title">{title}</span>
       </button>
-      <div className="media-card-rating-row"><StarRating value={item.star_rating} editable={canRate} onChange={onRate} label={`${title} rating`} /><ReactionControls item={item} {...item.reactionControl} /></div>
+      <div className="media-card-rating-row"><StarRating value={item.star_rating} editable={canRate} pending={item.starRatingPending} onChange={onRate} label={`${title} rating`} /><ReactionControls item={item} {...item.reactionControl} /></div>
       <button className="media-card-meta media-card-open-meta" type="button" title="Open item">
         {loggedDate && <time className="media-logged-date" dateTime={item.logged_on}>{loggedDate}</time>}
         {tags.length > 0 && (
@@ -3334,7 +3366,7 @@ function MediaCard({ item, shelfRank = null, showLoggedDate = false, eagerPoster
   );
 }
 
-function MediaDrawer({ item, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, previousItem, nextItem, onPrevious, onNext, canEdit, canManageShelves = canEdit, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
+function MediaDrawer({ item, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, previousItem, nextItem, onPrevious, onNext, canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
   const [editing, setEditing] = useState(false);
   const [optimisticOwned, setOptimisticOwned] = useState(Boolean(item.owned));
   const [posterCandidates, setPosterCandidates] = useState(null);
@@ -3375,7 +3407,7 @@ function MediaDrawer({ item, randomizerSelected = false, shelves, membershipShel
           <div className="drawer-copy">
             <span className="eyebrow">{item.type}{item.runtime ? ` · ${item.runtime} min` : ''}</span>
             <h1>{title}</h1>
-            <StarRating value={item.star_rating} editable={canEdit} onChange={onStarRatingChange} label={`${title} rating`} />
+            <StarRating value={item.star_rating} editable={canRate} pending={starRatingPending} onChange={onStarRatingChange} label={`${title} rating`} />
             <div className="drawer-meta-tags">
               {tags.length > 0 && (
                 <span className="drawer-format-list">
@@ -4572,7 +4604,7 @@ function LoggedDateField({ value, onChange }) {
   </label>;
 }
 
-function AddMediaDialog({ accessToken, section, terminology, shelves, initialShelfIds = [], initialItem = null, sourceCollectionTitle = '', importMode = false, fixedShelf = false, shelvesLoading = false, shelvesError = '', onRetryShelves, onClose, onSave }) {
+function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibraries, initialShelfIds = [], initialItem = null, sourceCollectionTitle = '', importMode = false, fixedShelf = false, shelvesLoading = false, shelvesError = '', onRetryShelves, onClose, onSave }) {
   const [form, setForm] = useState(() => mediaForm(initialItem || {}, section === 'screen' ? 'film' : section));
   const [loggedDate, setLoggedDate] = useState('');
   const [priorityWatch, setPriorityWatch] = useState(false);
@@ -4594,6 +4626,12 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, initialShe
   const showLoggedDate = shelves.some((shelf) => shelf.datedItems && shelfIds.includes(shelf.shelf_id));
   const destination = shelves.find((shelf) => shelfIds.includes(shelf.shelf_id));
   const namePlaceholder = section === 'screen' ? 'Name of film or show' : section === 'book' ? 'Name of book' : section === 'game' ? 'Name of video game' : `Name of ${terminology?.singular?.toLocaleLowerCase() || 'item'}`;
+  const shelfOptions = (options) => options.map((shelf) => (
+    <label className={shelfIds.includes(shelf.shelf_id) ? 'selected' : ''} key={shelf.shelf_id}>
+      <input type="checkbox" checked={shelfIds.includes(shelf.shelf_id)} disabled={fixedShelf} onChange={() => setShelfIds((ids) => ids.includes(shelf.shelf_id) ? ids.filter((id) => id !== shelf.shelf_id) : [...ids, shelf.shelf_id])} />
+      <span>{shelf.name}{fixedShelf ? ' · shared with you' : ''}</span>
+    </label>
+  ));
   const submit = async (event) => {
     event.preventDefault();
     const item = mediaFormPayload(form);
@@ -4609,7 +4647,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, initialShe
   return <><div className="modal-layer editor-layer add-media-layer" inert={Boolean(enrichment)}><form className="media-edit-dialog add-media-dialog" onSubmit={submit}>
     <button className="close" type="button" onClick={onClose} aria-label="Close add item"><X /></button>
     <span className="eyebrow">{importMode ? `IMPORT FROM ${sourceCollectionTitle.toUpperCase()}` : `ADD TO ${destination?.name?.toUpperCase() || 'COLLECTION'}`}</span><h2>{importMode ? 'Import to Your Collection' : `Add ${terminology?.singular ? `a ${terminology.singular}` : 'an Item'}`}</h2><p className="dialog-intro">{importMode ? 'The source details are ready to use. Edit anything you like, then choose a shelf to save your own copy.' : 'Add as much or as little detail as you like, then choose at least one shelf.'}</p>
-    <label className="required-media-title">Name <span>Required</span><input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} placeholder={namePlaceholder} required /></label>
+    <label className="required-media-title"><span className="required-media-name">Name <span className="required-media-flag" aria-hidden="true">Required</span></span><input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} placeholder={namePlaceholder} required /></label>
     <section className="optional-media-section">
       <header>{importMode ? <span className="eyebrow">DETAILS & DESTINATION</span> : <span className="eyebrow">OPTIONAL</span>}<p>{importMode ? 'The copied details are editable. Choose at least one destination shelf.' : 'Everything below can be left blank.'}</p></header>
       <MediaDetailFields form={form} setForm={setForm} section={section} terminology={terminology} compact />
@@ -4622,14 +4660,25 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, initialShe
       ? <p className="shelf-picker-state">Loading your shelves…</p>
       : shelvesError
         ? <div className="shelf-picker-state error"><span>{shelvesError}</span><Button type="button" onClick={onRetryShelves}>Try Again</Button></div>
-        : shelves.map((shelf) => <label className={shelfIds.includes(shelf.shelf_id) ? 'selected' : ''} key={shelf.shelf_id}><input type="checkbox" checked={shelfIds.includes(shelf.shelf_id)} disabled={fixedShelf} onChange={() => setShelfIds((ids) => ids.includes(shelf.shelf_id) ? ids.filter((id) => id !== shelf.shelf_id) : [...ids, shelf.shelf_id])} /><span>{shelf.name}{fixedShelf ? ' · shared with you' : ''}</span></label>)}</fieldset>
+        : shelfLibraries ? (
+          shelves.length ? <div className="import-shelf-groups">{shelfLibraries.map((library) => {
+            const options = shelves.filter((shelf) => shelf.library_id === library.id);
+            return options.length > 0 && <section key={library.id} aria-label={library.name}>
+              <h3>{library.name}</h3>
+              <div>{shelfOptions(options)}</div>
+            </section>;
+          })}</div> : <p className="shelf-picker-state">No compatible shelves in your collection.</p>
+        ) : shelfOptions(shelves)}</fieldset>
     {showLoggedDate && <LoggedDateField value={loggedDate} onChange={setLoggedDate} />}
-    {accessToken && section !== 'other' && <div className="add-enrichment-actions">
-      {form.poster_url && <img className="add-poster-preview" src={cardPosterUrl(form.poster_url)} alt="Draft poster" />}
-      <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('details')}>Enrich details</Button>
-      <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('poster')}>Enrich poster</Button>
-    </div>}
-    {error && <p className="auth-error">{error}</p>}<div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><Button type="submit" icon={importMode ? Download : Plus} disabled={saving || shelvesLoading || Boolean(shelvesError) || !shelfIds.length}>{saving ? (importMode ? 'Importing…' : 'Adding…') : (importMode ? 'Import to Your Collection' : 'Add Item')}</Button></div>
+    {accessToken && section !== 'other' && form.poster_url && <img className="add-poster-preview" src={cardPosterUrl(form.poster_url)} alt="Draft poster" />}
+    {error && <p className="auth-error">{error}</p>}
+    <div className="add-media-footer">
+      {accessToken && section !== 'other' && <div className="add-enrichment-actions">
+        <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('details')}>Enrich details</Button>
+        <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('poster')}>Enrich poster</Button>
+      </div>}
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><Button type="submit" icon={importMode ? Download : Plus} disabled={saving || shelvesLoading || Boolean(shelvesError) || !shelfIds.length}>{saving ? (importMode ? 'Importing…' : 'Adding…') : (importMode ? 'Import to Your Collection' : 'Add Item')}</Button></div>
+    </div>
   </form></div>
     {enrichment?.kind === 'poster' && <DraftPosterReview item={enrichment.item} onClose={closeEnrichment} onLoad={() => searchDraftEnrichment(accessToken, 'poster', enrichment.item)} onChoose={(candidate) => { setForm((current) => ({ ...current, poster_url: candidate.poster_url })); closeEnrichment(); }} />}
     {enrichment?.kind === 'details' && <DetailEnrichmentDialog item={enrichment.item} draftForm={form} onClose={closeEnrichment} onLoad={() => searchDraftEnrichment(accessToken, 'details', enrichment.item)} onChoose={(changes) => { setForm((current) => ({ ...current, ...changes })); closeEnrichment(); }} />}

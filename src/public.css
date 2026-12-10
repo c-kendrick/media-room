@@ -351,7 +351,8 @@
 .media-edit-grid input:focus,.media-edit-grid select:focus,.media-edit-grid textarea:focus{border-color:#9f6f5b;box-shadow:0 0 0 3px rgba(159,111,91,.1)}
 .optional{float:right;color:#aaa095;font-weight:400}
 .required-media-title{display:grid;gap:7px;color:#4d443d;font-size:10px;font-weight:800;letter-spacing:.04em}
-.required-media-title>span{justify-self:start;border-radius:999px;background:#efe0d5;color:#845644;padding:3px 7px;font-size:7px;letter-spacing:.11em;text-transform:uppercase}
+.required-media-name{display:flex;align-items:center;gap:6px}
+.required-media-name .required-media-flag{border-radius:999px;background:#efe0d5;color:#845644;padding:3px 7px;font-size:7px;letter-spacing:.11em;text-transform:uppercase}
 .required-media-title input{box-sizing:border-box;width:100%;border:1px solid #a99180;background:#fffdf8;border-radius:4px;padding:13px 12px;color:#332b25;font:inherit;font-size:13px;outline:none}
 .required-media-title input:focus{border-color:#8e5b47;box-shadow:0 0 0 4px rgba(142,91,71,.11)}
 .optional-media-section{margin-top:18px;padding:16px 18px;border:1px solid #ddd1c2;border-radius:6px;background:rgba(255,250,242,.72)}
@@ -1193,8 +1194,26 @@
   .shelf-transfer-actions{grid-template-columns:1fr}
 }
 
-.add-enrichment-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
-.add-poster-preview{width:42px;height:63px;object-fit:cover;border:1px solid var(--line);border-radius:4px}
+.add-media-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:22px}
+.add-media-footer>.dialog-actions{margin:0 0 0 auto;flex-shrink:0}
+.add-enrichment-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.add-enrichment-actions .quiet-button{padding-inline:4px;white-space:nowrap}
+.add-poster-preview{display:block;width:42px;height:63px;object-fit:cover;border:1px solid var(--line);border-radius:4px;margin-top:12px}
+@media(max-width:560px){
+  .add-media-dialog{padding-inline:16px!important}
+  .add-media-footer{gap:6px}
+  .add-media-footer>.dialog-actions{gap:5px}
+  .add-media-footer :is(.button,.text-button){min-height:34px;padding-inline:4px;gap:4px;font-size:11px;white-space:nowrap}
+  .add-media-footer .dialog-actions .button{padding-inline:8px}
+  .add-media-footer .button svg{width:12px;height:12px;flex:none}
+  .add-enrichment-actions{gap:2px}
+  .add-enrichment-actions .quiet-button{padding-inline:2px;font-size:10px}
+}
+@media(max-width:350px){.add-media-footer .button svg{display:none}}
+.import-shelf-groups{width:100%;display:grid;gap:10px;max-height:min(300px,38dvh);overflow:auto;overscroll-behavior:contain;padding:2px}
+.import-shelf-groups>section+section{border-top:1px solid var(--line);padding-top:8px}
+.import-shelf-groups h3{margin:0 0 6px;color:var(--brand-brown);font-family:var(--serif);font-size:15px}
+.import-shelf-groups>section>div{display:flex;flex-wrap:wrap;gap:6px}
 .detail-current-value{display:block;margin-top:3px;color:#806659;text-transform:none!important;overflow-wrap:anywhere}
 .enrichment-replace{display:flex!important;align-items:center;gap:8px;margin-top:10px}
 .enrichment-replace input{width:auto}

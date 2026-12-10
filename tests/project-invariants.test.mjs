@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { buildWatchDemand } from '../src/watch-demand.js';
-import { matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from '../src/star-rating.js';
+import { applyMatchingStarRating, matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from '../src/star-rating.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from '../src/shelf-membership.js';
 import { SECTION_NOTE_COLUMNS, SECTION_NOTE_DEFAULTS } from '../src/section-notes.js';
 import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from '../src/ownership-filter.js';
@@ -555,6 +555,21 @@ test('star ratings use owner-only half-star values from 0.5 through 5', async ()
   assert.match(migration, /c\.owner_id = auth\.uid\(\)/);
   assert.match(migration, /before update of star_rating/);
   assert.doesNotMatch(app, /Rating \(0–10\)/);
+});
+
+test('star rating updates match hearts while remaining scoped to one collection', () => {
+  const work = { type: 'film', title: 'The Film', year: 2014 };
+  const snapshot = { collectionId: 'a', media: [
+    { ...work, collection_id: 'a', star_rating: 4 },
+    { ...work, title: 'Film!', collection_id: 'a', star_rating: null },
+    { ...work, collection_id: 'b', star_rating: 2 },
+    { ...work, collection_id: 'a', year: 2015, star_rating: 3 },
+  ] };
+  const key = mediaReactionIdentity(work);
+  const updated = applyMatchingStarRating(snapshot, 'a', key, () => 4.5);
+  assert.deepEqual(updated.media.map((item) => item.star_rating), [4.5, 4.5, 2, 3]);
+  assert.deepEqual(applyMatchingStarRating(updated, 'a', key, () => null).media.map((item) => item.star_rating), [null, null, 2, 3]);
+  assert.equal(applyMatchingStarRating(snapshot, 'b', key, () => null), snapshot);
 });
 
 test('the KM browser icon is included in the Vite document', async () => {
@@ -1502,29 +1517,31 @@ test('all single-item additions require a shelf and foreign imports open and sav
   const data = await read('src/supabase-data.js');
   const styles = await read('src/public.css');
   const importFlow = app.slice(app.indexOf('{importDraft &&'), app.indexOf('{searchOpen &&'));
+  const importSave = app.slice(app.indexOf('const saveImportedMedia'), app.indexOf('const canEditCollection'));
   assert.match(data, /collection_id: item\.collection_id/);
   assert.match(app, /selectedMediaCollectionId !== ownCollection\.id/);
-  assert.match(app, /loadMediaSnapshot\(\{ fresh: true, collectionId: destinationCollectionId, section: destinationSection, accessToken \}\)/);
+  assert.match(app, /loadCompatibleShelves\(destinationCollectionId, libraries\.map\(\(library\) => library\.id\), accessToken\)/);
   assert.match(app, /sourceCollectionTitle=\{selectedSourceCollectionTitle\}/);
   assert.match(app, />Import to Your Collection<\/Button>/);
-  assert.match(app, /setImportDraft\(\{[\s\S]*destination: cachedDestination[\s\S]*shelvesLoading: !destinationReady/);
-  assert.match(app, /setSelectedMediaId\(null\);[\s\S]*if \(!destinationReady\) loadImportDestination\(draftKey, ownCollection\.id, destinationSection, cachedDestination\)/);
+  assert.match(app, /setImportDraft\(\{[\s\S]*?libraries: \[\],[\s\S]*?shelvesLoading: true/);
+  assert.match(app, /setSelectedMediaId\(null\);[\s\S]*?void loadImportDestination\(draftKey, ownCollection\.id, destinationSection\)/);
   assert.match(app, /initialItem=\{importDraft\.item\}/);
   assert.match(app, /mediaForm\(initialItem \|\| \{\}, section === 'screen' \? 'film' : section\)/);
   assert.match(app, /if \(!shelfIds\.length\) \{ setError\('Choose at least one shelf\.'/);
   assert.match(app, /disabled=\{saving \|\| shelvesLoading \|\| Boolean\(shelvesError\) \|\| !shelfIds\.length\}/);
   assert.match(app, /fixedShelf \? 'Collaborative shelf' : 'Choose at least one shelf'/);
-  assert.match(app, /createMediaItem\(accessToken, \{ \.\.\.item, collection_id: draft\.destination\.collectionId, library_id: draft\.destination\.selectedLibrary\?\.id \}\)/);
-  assert.match(app, /createdId = created\[0\]\.id;[\s\S]*replaceMediaShelfMemberships\(accessToken, createdId, \[\], shelfIds\)/);
-  assert.match(app, /cacheSnapshot\(optimisticDestination, draft\.destination\.collectionId\)/);
-  assert.match(app, /added to your collection\.`\);[\s\S]*createMediaItem/);
-  assert.match(app, /The item could not be imported\. Your collection was restored/);
-  assert.match(app, /permanentlyDeleteMedia\(accessToken, createdId\)/);
-  assert.match(app, /currentDestination\.media\.filter\(\(entry\) => entry\.database_id !== temporaryId\)/);
+  assert.match(importFlow, /shelfLibraries=\{importDraft\.libraries\}/);
+  assert.match(importSave, /draft\.shelves\.find\(\(shelf\) => shelf\.shelf_id === shelfIds\[0\]\)\?\.library_id/);
+  assert.match(importSave, /createMediaItem\(accessToken, \{ \.\.\.item, collection_id: destinationCollectionId, library_id: destinationLibraryId \}\)/);
+  assert.match(importSave, /await replaceMediaShelfMemberships\(accessToken, created\.id, \[\], shelfIds\)/);
+  assert.match(importSave, /updateDestination\(\(media\) => \[\.\.\.media, temporaryItem\]\);\s*setImportDraft\(null\)/);
+  assert.match(importSave, /The item could not be imported\./);
+  assert.match(importSave, /permanentlyDeleteMedia\(accessToken, created\.id\)/);
+  assert.match(importSave, /media\.filter\(\(row\) => row\.database_id !== temporaryId\)/);
   assert.match(app, /ShelfMembershipDialog key=\{item\.database_id\} collectionTitle=\{sourceCollectionTitle\}/);
   assert.match(styles, /\.drawer-import-button\{[^}]*min-height:32px[^}]*background:transparent/);
   assert.doesNotMatch(styles, /\.drawer-import-button\{[^}]*background:#6f302d/);
-  assert.doesNotMatch(importFlow, /setMediaReaction|media_interest|MAIN_WATCHLIST_ID.*createMediaItem/);
+  assert.doesNotMatch(importSave, /setMediaReaction|media_interest/);
 });
 
 test('signup email rate limits are friendly and only count down reliable server timing', async () => {
@@ -2172,7 +2189,7 @@ test('static fallback snapshots cannot trigger live-only search or background re
   assert.match(app, /data\.storage !== 'supabase'/);
   assert.doesNotMatch(app, /startupKitRequest|warmCollectionFromNav/);
   assert.match(app, /data\?\.loadedSections\?\.includes\(rememberedSection\.current\)/);
-  assert.match(cache, /SECTION_CACHE_VERSION = 8/);
+  assert.match(cache, /SECTION_CACHE_VERSION = 9/);
 });
 
 test('shelf indexing performs one membership pass while preserving positions and source order', () => {

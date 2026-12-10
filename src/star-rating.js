@@ -1,3 +1,5 @@
+import { mediaReactionIdentity } from './media-reactions.js';
+
 export const STAR_RATING_STEPS = Array.from({ length: 10 }, (_, index) => (index + 1) / 2);
 
 export function normalizeStarRating(value) {
@@ -11,4 +13,17 @@ export function matchesStarRatings(value, selectedRatings) {
   if (!selectedRatings.length) return true;
   const rating = normalizeStarRating(value);
   return rating !== null && selectedRatings.includes(String(rating));
+}
+
+export function applyMatchingStarRating(snapshot, collectionId, workKey, ratingForItem) {
+  if (snapshot?.mainWatchlist || snapshot?.collectionId !== collectionId || !snapshot?.media?.length) return snapshot;
+  let changed = false;
+  const media = snapshot.media.map((item) => {
+    if ((item.collection_id ?? snapshot.collectionId) !== collectionId || mediaReactionIdentity(item) !== workKey) return item;
+    const rating = ratingForItem(item);
+    if (rating === item.star_rating) return item;
+    changed = true;
+    return { ...item, star_rating: rating };
+  });
+  return changed ? { ...snapshot, media } : snapshot;
 }
