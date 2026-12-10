@@ -745,20 +745,19 @@
 }
 
 .drawer-metadata .star-half {
-  width: 8px;
+  width: 11px;
   height: 24px;
   line-height: 24px;
 }
 
 .drawer-metadata .star-half::before {
-  width: 16px;
-  font-size: inherit;
+  width: 22px;
+  font-size: 22px;
   line-height: 24px;
-  text-align: center;
 }
 
 .drawer-metadata .star-half[data-side="right"]::before {
-  left: -8px;
+  left: -11px;
 }
 
 /* Format/platform and year sit together with a restrained dash. */
@@ -1050,9 +1049,6 @@
   .drawer-copy .drawer-year { color: #81786c; font-weight: 500; white-space: nowrap; }
   .drawer-copy h1 { margin: 8px 0 10px; line-height: normal; }
   .drawer-metadata { display: contents; font-weight: inherit; letter-spacing: normal; }
-  .drawer-metadata .star-half { width: 11px; }
-  .drawer-metadata .star-half::before { width: 22px; font-size: 22px; text-align: left; }
-  .drawer-metadata .star-half[data-side="right"]::before { left: -11px; }
 }
 
 @container shelf-card (max-width: 150px) {
