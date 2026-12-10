@@ -181,14 +181,14 @@ export async function loadCollectionLibraries({ collectionId, includeDeleted = f
 
 export async function loadCompatibleShelves(collectionId, libraryIds, accessToken) {
   if (!libraryIds.length) return [];
-  const rows = await supabaseSelect(query('shelves', {
+  const rows = await selectWithOptionalColumn('shelves', {
     collection_id: 'eq.' + collectionId,
     library_id: `in.(${libraryIds.join(',')})`,
     deleted_at: 'is.null',
     select: 'id,library_id,name,section,position,is_queue_list',
     order: 'position.asc,id.asc',
-  }), { fresh: true, accessToken });
-  return rows.map(({ id, is_queue_list, ...shelf }) => ({ ...shelf, shelf_id: id, queueList: is_queue_list }));
+  }, 'is_dated', { fresh: true, accessToken });
+  return rows.map(({ id, is_queue_list, is_dated, ...shelf }) => ({ ...shelf, shelf_id: id, queueList: is_queue_list, datedItems: Boolean(is_dated) }));
 }
 
 export async function loadLibraryDeletionImpact({ libraryId, fresh = true, accessToken } = {}) {

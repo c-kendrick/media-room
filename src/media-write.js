@@ -47,22 +47,13 @@ export async function updateMediaItem(accessToken, databaseId, changes) {
   return updated[0];
 }
 
-export async function setMediaStarRating(accessToken, databaseId, starRating) {
+export function setMediaStarRating(accessToken, databaseId, starRating) {
   if (!accessToken || !databaseId) throw new Error('You must be signed in to rate this item.');
-
-  const updated = await supabaseRequest('/rest/v1/media_items?id=eq.' + encodeURIComponent(databaseId), {
-    method: 'PATCH',
-    fresh: true,
-    body: { star_rating: starRating },
-    headers: {
-      Authorization: 'Bearer ' + accessToken,
-      'Content-Type': 'application/json',
-      Prefer: 'return=representation',
-    },
+  return supabaseRequest('/rest/v1/rpc/set_media_star_rating', {
+    method: 'POST', fresh: true,
+    body: { target_media_item_id: databaseId, rating_value: starRating },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
   });
-
-  if (!updated?.[0]) throw new Error('The star rating was not updated.');
-  return updated[0];
 }
 
 export async function replaceMediaShelfMemberships(accessToken, databaseId, currentShelfIds, selectedShelfIds) {
