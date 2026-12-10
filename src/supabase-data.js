@@ -145,7 +145,7 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
         contributor: item.contributor_id ? profileById.get(item.contributor_id) || null : null,
         lists: membership.map((entry) => entry.shelf_id),
         list_positions: Object.fromEntries(membership.map((entry) => [entry.shelf_id, entry.position])),
-        external_ids: item.external_ids || {},
+        external_ids: item.external_ids,
         interests: interests.filter((entry) => entry.media_item_id === item.id).map((entry) => publicProfiles.find((profile) => profile.id === entry.user_id)).filter(Boolean),
         likes: workReactions.like,
         priorities: workReactions.priority,
@@ -220,7 +220,7 @@ export function mergeSectionSnapshot(current, sectionSnapshot) {
   const currentMediaById = new Map(current.media.map((row) => [row.database_id, row]));
   const nextSectionMedia = (sectionSnapshot.media || []).map((row) => {
     const previous = currentMediaById.get(row.database_id);
-    return previous?.details_loaded ? { ...row, notes: previous.notes, creator: previous.creator, director: previous.director, description: previous.description, genres: previous.genres, runtime: previous.runtime, details_loaded: true } : row;
+    return previous?.details_loaded ? { ...row, notes: previous.notes, creator: previous.creator, director: previous.director, description: previous.description, genres: previous.genres, runtime: previous.runtime, external_ids: row.external_ids ?? previous.external_ids, details_loaded: true } : row;
   });
   const replacedShelfIds = new Set((current.mediaShelves || []).filter(replacesIncomingSection).map((shelf) => shelf.shelf_id));
   const retainedMedia = (current.media || []).filter((row) => !replacesIncomingSection(row)).map((row) => {
@@ -496,16 +496,16 @@ export async function loadCollectionFromSupabase({ collectionId, libraryId = nul
 }
 
 export async function loadMediaDetails({ mediaItemId, fresh = false, accessToken } = {}) {
-  const rows = await supabaseSelect(query('media_items', { id: 'eq.' + mediaItemId, select: MEDIA_DETAIL_SELECT, limit: '1' }), { fresh, accessToken });
+  const rows = await selectWithOptionalColumn('media_items', { id: 'eq.' + mediaItemId, select: MEDIA_DETAIL_SELECT, limit: '1' }, 'external_ids', { fresh, accessToken });
   return rows[0] ? { ...rows[0], details_loaded: true } : null;
 }
 
 export async function loadSectionDetails({ collectionId, section, libraryId = null, fresh = false, accessToken } = {}) {
-  return supabaseSelect(query('media_items', {
+  return selectWithOptionalColumn('media_items', {
     collection_id: 'eq.' + collectionId,
     ...(libraryId ? { library_id: 'eq.' + libraryId } : { type: sectionMediaFilter(section) }),
     select: MEDIA_DETAIL_SELECT,
-  }), { fresh, accessToken });
+  }, 'external_ids', { fresh, accessToken });
 }
 
 export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken, ownerIds } = {}) {
