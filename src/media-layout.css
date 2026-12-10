@@ -742,7 +742,6 @@
 .drawer-metadata .star-rating {
   min-height: 24px;
   margin-top: 0;
-  color: inherit;
 }
 
 .drawer-metadata .star-half {
@@ -756,14 +755,6 @@
   font-size: inherit;
   line-height: 24px;
   text-align: center;
-}
-
-.drawer-metadata .star-half:not(.is-filled)::before {
-  opacity: .35;
-}
-
-.drawer-metadata .star-half.is-filled {
-  color: inherit;
 }
 
 .drawer-metadata .star-half[data-side="right"]::before {
@@ -1059,11 +1050,8 @@
   .drawer-copy .drawer-year { color: #81786c; font-weight: 500; white-space: nowrap; }
   .drawer-copy h1 { margin: 8px 0 10px; line-height: normal; }
   .drawer-metadata { display: contents; font-weight: inherit; letter-spacing: normal; }
-  .drawer-metadata .star-rating { color: #c8c0b4; }
   .drawer-metadata .star-half { width: 11px; }
-  .drawer-metadata .star-half.is-filled { color: #d7a51b; }
   .drawer-metadata .star-half::before { width: 22px; font-size: 22px; text-align: left; }
-  .drawer-metadata .star-half:not(.is-filled)::before { opacity: 1; }
   .drawer-metadata .star-half[data-side="right"]::before { left: -11px; }
 }
 
