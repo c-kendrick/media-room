@@ -596,6 +596,7 @@
 .shelf-heading-copy{min-width:0;display:grid;gap:2px}
 .shelf-subtitle{margin:0;max-width:620px;color:#82786d;font-family:var(--serif);font-size:10px;line-height:1.4;font-weight:400}
 .shelf-edit-dialog{width:min(520px,calc(100vw - 32px))}
+.shelf-edit-dialog:not(.create-shelf-dialog){width:min(650px,calc(100vw - 32px))}
 .shelf-edit-dialog>label{display:grid;gap:7px;margin-top:15px;color:#62594f;font-size:10px;font-weight:700}
 .shelf-edit-dialog input{width:100%;height:42px;border:1px solid #d4c7b7;background:#fffdf8;padding:0 12px;color:#302b26;font-size:12px}
 .field-hint{margin-left:5px;color:#998d81;font-size:8px;font-weight:500;text-transform:uppercase;letter-spacing:.08em}
@@ -604,6 +605,7 @@
 .reading-list-designation input,.inline-shelf-designation input{width:auto!important;height:auto!important;margin:2px 0 0!important;accent-color:var(--clay)}
 .reading-list-designation>span{display:grid;gap:3px}.reading-list-designation b{font-size:10px}.reading-list-designation small{color:#81776d;font-size:8px;font-weight:400}
 .shelf-option-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:15px}
+.shelf-option-grid.three-options{grid-template-columns:repeat(3,minmax(0,1fr))}
 .shelf-option-grid .reading-list-designation{box-sizing:border-box;min-width:0;min-height:76px;margin:0;padding:10px}
 .shelf-option-grid .reading-list-designation:focus-within{border-color:#9a6553;box-shadow:0 0 0 2px rgba(111,67,47,.1)}
 .create-shelf-dialog .reading-list-designation{margin-top:2px}
@@ -888,7 +890,9 @@
 
 /* Fixed seven-position shelf arranger. */
 .fixed-set-arranger{max-height:calc(100vh - 32px);overflow:hidden!important}
-.arrange-history{display:flex;align-items:center;gap:7px;margin:2px 0 14px}
+.arrange-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:7px 15px;margin:2px 0 14px}
+.arrange-history{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.arrange-date-order>span{color:#746a60;font-size:10px;font-weight:700}
 .arrange-history button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:78px;height:32px;border:1px solid #cbbdad;border-radius:4px;background:#fffaf3;color:#665b52;font-size:9px;font-weight:800;cursor:pointer}
 .arrange-history button:hover:not(:disabled){border-color:#968174;background:#f2e7da}.arrange-history button:disabled{opacity:.38;cursor:default}
 .arrange-lanes{display:flex;flex-direction:column;gap:14px;min-height:0;overflow:auto;padding:2px 4px 12px 2px}
@@ -903,6 +907,8 @@
 .arrange-entry:last-child{border-bottom:0}
 .arrange-entry.dragging{opacity:.35;background:#eadfd3}
 .arrange-entry img,.arrange-entry .arrange-poster-fallback{width:28px;height:38px;object-fit:cover;border:1px solid #d4c8b9;background:#eee4d7}
+.arrange-item-label{display:grid;gap:2px;min-width:0}
+.arrange-item-label time{color:#765747;font-size:9px}
 .arrange-entry strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--serif);font-size:11px}
 .arrange-entry:is(.drop-before,.drop-after){background:#f0e6da}
 .arrange-entry:is(.drop-before,.drop-after)::after{content:"";position:absolute;z-index:1;inset-inline:6px;height:3px;border-radius:2px;background:#835746;pointer-events:none}
@@ -1186,8 +1192,7 @@
 }
 
 @media(max-width:390px){
-  .shelf-option-grid,.shelf-transfer-actions{grid-template-columns:1fr}
-  .shelf-option-grid .reading-list-designation{min-height:58px}
+  .shelf-transfer-actions{grid-template-columns:1fr}
 }
 
 .add-enrichment-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
@@ -1219,3 +1224,13 @@
 .collection-nav-entry:is(.drop-before,.drop-after)::after{content:"";position:absolute;inset-inline:2px;height:3px;border-radius:2px;background:var(--clay);pointer-events:none}
 .collection-nav-entry.drop-before::after{top:0}
 .collection-nav-entry.drop-after::after{bottom:0}
+
+.media-card-meta>.media-logged-date{flex:0 0 100%;color:#735442;font-weight:700;font-size:clamp(8px,1vw,10px)}
+.media-edit-dialog .date-logged-field{display:block;max-width:220px;margin:12px 0}
+.date-logged-field input[type="date"]{display:block;margin-top:5px;color-scheme:light}
+@media(max-width:560px){
+  .shelf-edit-dialog:not(.create-shelf-dialog){padding-inline:18px!important}
+  .shelf-option-grid{gap:6px}
+  .shelf-option-grid .reading-list-designation{grid-template-columns:minmax(0,1fr)!important;align-content:start;gap:5px;padding:8px;min-height:82px}
+  .shelf-option-grid .reading-list-designation input{justify-self:start}
+}

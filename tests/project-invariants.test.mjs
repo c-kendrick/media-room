@@ -21,7 +21,8 @@ import {
 } from '../src/supabase-data.js';
 import { completeShelfOrder } from '../src/media-write.js';
 import { canPersistSnapshot, invalidateLibrarySnapshot, librarySnapshot, sectionSnapshot } from '../src/section-cache.js';
-import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, validateShelfDraft } from '../src/shelf-order.js';
+import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, sortShelfDraftByLoggedDate, validateShelfDraft } from '../src/shelf-order.js';
+import { formatLoggedDate, normalizeLoggedDate } from '../src/logged-date.js';
 import { sortLibraries } from '../src/library-system.js';
 import { getDrawerNavigationTargets } from '../src/media-drawer-navigation.js';
 import { indexShelfItems, sortShelfItems } from '../src/media-index.js';
@@ -2171,7 +2172,7 @@ test('static fallback snapshots cannot trigger live-only search or background re
   assert.match(app, /data\.storage !== 'supabase'/);
   assert.doesNotMatch(app, /startupKitRequest|warmCollectionFromNav/);
   assert.match(app, /data\?\.loadedSections\?\.includes\(rememberedSection\.current\)/);
-  assert.match(cache, /SECTION_CACHE_VERSION = 7/);
+  assert.match(cache, /SECTION_CACHE_VERSION = 8/);
 });
 
 test('shelf indexing performs one membership pass while preserving positions and source order', () => {
@@ -2519,6 +2520,29 @@ test('matching titles remain distinct while membership cloning or loss is reject
   assert.ok(validateShelfDraft(corrupted).some((error) => /membership unexpectedly/.test(error)));
 });
 
+test('shelf date ordering is stable for ties and appends undated entries in their current order', () => {
+  const items = shelfItems(8);
+  const dates = [null, '2026-02-10', '2025-02-10', null, '2026-02-10', '2026-11-10', '', '2026-02-30'];
+  const initial = createShelfDraft(items.map((item, index) => ({ ...item, logged_on: dates[index] })));
+  const ranks = (draft) => serializeShelfDraft(draft).map((item) => item.database_id);
+  const recent = sortShelfDraftByLoggedDate(initial, 'recent');
+  const earliest = sortShelfDraftByLoggedDate(initial, 'earliest');
+  assert.deepEqual(ranks(recent), ['media-6', 'media-2', 'media-5', 'media-3', 'media-1', 'media-4', 'media-7', 'media-8']);
+  assert.deepEqual(ranks(earliest), ['media-3', 'media-2', 'media-5', 'media-6', 'media-1', 'media-4', 'media-7', 'media-8']);
+  assert.deepEqual(ranks(initial), items.map((item) => item.database_id));
+  assert.equal(sortShelfDraftByLoggedDate(recent, 'recent'), recent);
+});
+
+test('logged dates are calendar days and use a full day-month-year label', () => {
+  assert.equal(formatLoggedDate('2026-02-10'), '10 February 2026');
+  assert.equal(formatLoggedDate('2026-01-01'), '1 January 2026');
+  assert.equal(normalizeLoggedDate('2024-02-29'), '2024-02-29');
+  for (const value of [null, '', '2026-02-29', '2026-2-9', '0000-01-01', '2026-02-10T00:00:00Z']) {
+    assert.equal(normalizeLoggedDate(value), null);
+    assert.equal(formatLoggedDate(value), '');
+  }
+});
+
 test('library navigation groups by type until a custom order is saved', () => {
   const books = { id: 'books', type: 'book', created_at: '2026-01-01' };
   const films = { id: 'films', type: 'screen', created_at: '2026-01-02' };
@@ -2592,7 +2616,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(app, /shelf\.ownerName && 'main-watchlist-shelf'/);
   assert.match(app, /function ShelfEditDialog\(\{ shelf, collaborationCandidates = \[\], onCollaborationChange, canArrange, onArrange, canCurateMain, onToggleMain, canTransfer, onTransfer, onClose, onSave \}\)/);
   assert.match(app, /canTransfer && <section className="shelf-transfer-section" aria-labelledby="shelf-transfer-options-title">/);
-  assert.match(app, /className="shelf-option-grid"[\s\S]*>Numbered shelf<[\s\S]*>Include this in Main Watchlist</);
+  assert.match(app, /className=\{cls\('shelf-option-grid', canCurateMain && 'three-options'\)\}[\s\S]*>Numbered shelf<[\s\S]*>Include this in Main Watchlist<[\s\S]*>Dated items</);
   assert.match(app, />Move shelf<[\s\S]*>Copy shelf</);
   assert.doesNotMatch(app.slice(app.indexOf('function ShelfEditDialog'), app.indexOf('function ShelfTransferDialog')), /shelf-collaboration-dotted-strip/);
   assert.match(styles, /Shared popup shell:[\s\S]*fight-club-dotted-strip[\s\S]*background-color:#8b493e;[\s\S]*background-size:7px 7px/);

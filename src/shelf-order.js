@@ -1,3 +1,5 @@
+import { normalizeLoggedDate } from './logged-date.js';
+
 export const SHELF_SET_SIZE = 7;
 
 export function membershipIdentity(item) {
@@ -28,6 +30,16 @@ export function moveToPosition(draft, identity, position) {
   const [item] = items.splice(source, 1);
   items.splice(target, 0, item);
   return { ...draft, items };
+}
+
+export function sortShelfDraftByLoggedDate(draft, direction) {
+  const sorted = draft.items.map((item) => ({ item, date: normalizeLoggedDate(item.logged_on) }));
+  sorted.sort((left, right) => {
+    if (!left.date || !right.date) return Number(!left.date) - Number(!right.date);
+    return direction === 'recent' ? right.date.localeCompare(left.date) : left.date.localeCompare(right.date);
+  });
+  const items = sorted.map(({ item }) => item);
+  return items.every((item, index) => item === draft.items[index]) ? draft : { ...draft, items };
 }
 
 export function validateShelfDraft(draft) {
