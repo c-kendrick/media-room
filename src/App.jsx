@@ -3301,7 +3301,10 @@ function ReactionButton({ item, kind, people = [], interestPeople, interestPrior
     {heartTransformation
       ? <HeartEasterEgg variant={heartTransformation} size={labelled ? 15 : 14} />
       : <Icon size={labelled ? 15 : 14} fill={isLike && active ? 'currentColor' : 'none'} />}
-    {labelled && <span>{label}</span>}
+    {labelled && (!isLike && !active ? <>
+      <span className="drawer-desktop-only">{label}</span>
+      <span className="drawer-mobile-only">Mark Priority</span>
+    </> : <span>{label}</span>)}
     {count > 0 && <small>{count}</small>}
     {!isLike && priorityPresentation.detailed && <span className="reaction-interest-tooltip" role="tooltip">
       <strong>Interest: {priorityPresentation.count}</strong>
@@ -3400,7 +3403,7 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
   const tags = mediaDisplayTags(item);
   const title = cleanImportedMediaTitle(item.title);
   const creator = item.director || item.creator;
-  const hasTags = tags.length > 0 || item.priorities?.length > 0;
+  const priorityInitials = item.priorities?.map((person) => <span className="interest-initial" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>);
   const easterEggQuote = drawerQuoteFor(item, { randomizer: randomizerSelected });
   return (
     <div className="drawer-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
@@ -3421,8 +3424,9 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
               {creator && <span className="drawer-desktop-only">{creator}</span>}
               {item.runtime && <span className="drawer-desktop-only">{item.runtime} min</span>}
               {item.year && <span className="drawer-desktop-only">{item.year}</span>}
+              {priorityInitials?.length > 0 && <span className="drawer-desktop-only drawer-priority-initials">{priorityInitials}</span>}
             </div>
-            <div className={cls('drawer-meta-tags', !hasTags && 'drawer-mobile-only')}>
+            <div className={cls('drawer-meta-tags', !tags.length && 'drawer-mobile-only')}>
               {tags.length > 0 && (
                 <span className="drawer-format-list">
                   {tags.map((tag) => <span className={cls('drawer-format-tag', mediaTagTone(tag, item.type === 'game'))} key={tag}>{tag}</span>)}
@@ -3430,7 +3434,7 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
               )}
               {tags.length > 0 && item.year && <span className="drawer-mobile-only media-meta-dash">—</span>}
               {item.year && <span className="drawer-mobile-only drawer-year">{item.year}</span>}
-              {item.priorities?.map((person) => <span className="interest-initial" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>)}
+              {priorityInitials?.length > 0 && <span className="drawer-mobile-only drawer-priority-initials">{priorityInitials}</span>}
             </div>
             {creator && <p className="drawer-mobile-only creator">{creator}</p>}
             <div className="drawer-status-actions">
