@@ -409,6 +409,8 @@
 .optional-media-section>.optional-detail-grid{margin:0;padding:14px;border-top:1px solid #e3d8cb}
 .optional-detail-grid{gap:10px;margin-bottom:10px}
 .add-status-options{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;margin:10px 0 13px}
+.media-form-rating-and-ownership{display:inline-flex;align-items:center;gap:12px}
+.media-form-rating-and-ownership .star-rating{margin:0}
 .add-status-option{min-width:0;border:0;background:transparent;padding:3px 0;display:inline-flex;align-items:center;gap:7px;text-align:left;color:#6d645b;cursor:pointer}
 .add-status-option>span{width:19px;height:19px;border:1px solid #b8aca0;border-radius:50%;display:grid;place-items:center}
 .add-status-option strong{font-size:9px}.add-status-option:hover{color:#3f3731}
