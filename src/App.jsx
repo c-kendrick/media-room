@@ -3271,6 +3271,7 @@ function ReactionButton({ item, kind, people = [], interestPeople, interestPrior
   const names = people.map((person) => person.display_name || person.username).filter(Boolean);
   const isLike = kind === 'like';
   const label = isLike ? (active ? 'Loved' : 'Love') : (active ? 'Priority Watch' : 'Mark Priority Watch');
+  const mobileLabel = isLike ? 'Love' : (active ? label : 'Mark Priority');
   const summary = names.length
     ? `${isLike ? 'Loved' : 'Priority Watch'} by ${names.join(', ')}`
     : (isLike ? 'No loves yet' : 'No Priority Stamps yet');
@@ -3301,11 +3302,11 @@ function ReactionButton({ item, kind, people = [], interestPeople, interestPrior
     {heartTransformation
       ? <HeartEasterEgg variant={heartTransformation} size={labelled ? 15 : 14} />
       : <Icon size={labelled ? 15 : 14} fill={isLike && active ? 'currentColor' : 'none'} />}
-    {labelled && (!isLike && !active ? <>
+    {labelled && (mobileLabel !== label ? <>
       <span className="drawer-desktop-only">{label}</span>
-      <span className="drawer-mobile-only">Mark Priority</span>
+      <span className="drawer-mobile-only">{mobileLabel}</span>
     </> : <span>{label}</span>)}
-    {count > 0 && <small>{count}</small>}
+    {count > 0 && <small className={labelled && isLike ? 'drawer-desktop-only' : undefined}>{count}</small>}
     {!isLike && priorityPresentation.detailed && <span className="reaction-interest-tooltip" role="tooltip">
       <strong>Interest: {priorityPresentation.count}</strong>
       <span className="reaction-tooltip-section">
@@ -3410,7 +3411,6 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
     <div className="drawer-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <aside className="media-drawer public-drawer">
         <button className="close" onClick={onClose} aria-label="Close media details"><X /></button>
-        <button className="drawer-mobile-back" type="button" onClick={onClose}><ChevronLeft size={16} aria-hidden="true" />Back</button>
         <div className="drawer-layout">
           <div className="drawer-poster">
             {easterEggQuote && <blockquote className="drawer-easter-quote">{easterEggQuote}</blockquote>}
