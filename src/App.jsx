@@ -3441,7 +3441,10 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
               <ReactionControls item={item} canReact={canReact} currentUserId={currentUserId} onReaction={(_item, kind, enabled) => onReaction(kind, enabled)} labelled>
                 {canEdit && <Button className="drawer-edit-button primary" icon={Pencil} onClick={() => setEditing(true)}>Edit</Button>}
               </ReactionControls>
-              {canEdit && <button className={cls('owned-toggle', optimisticOwned && 'active')} onClick={async () => { const previous = optimisticOwned; const next = !previous; setOptimisticOwned(next); try { await onUpdate({ owned: next }, { success: next ? 'Marked as owned.' : 'Owned tag removed.', failure: 'Owned status could not be saved.' }); } catch { setOptimisticOwned(previous); } }}><span>{optimisticOwned ? <Check size={12} /> : <Plus size={12} />}</span>{optimisticOwned ? 'Owned' : 'Mark as Owned'}</button>}
+              {canEdit && <button className={cls('owned-toggle', optimisticOwned && 'active')} onClick={async () => { const previous = optimisticOwned; const next = !previous; setOptimisticOwned(next); try { await onUpdate({ owned: next }, { success: next ? 'Marked as owned.' : 'Owned tag removed.', failure: 'Owned status could not be saved.' }); } catch { setOptimisticOwned(previous); } }}>
+                <span className="owned-toggle-icon">{optimisticOwned ? <Check size={12} /> : <Plus size={12} />}</span>
+                <OwnershipLabel owned={optimisticOwned} />
+              </button>}
             </div>
             <LightweightMarkdown className="drawer-description">{item.description || 'No description has been added yet.'}</LightweightMarkdown>
             {item.notes?.trim() && <LightweightMarkdown className="drawer-description drawer-notes">{item.notes}</LightweightMarkdown>}
@@ -4584,11 +4587,19 @@ function MediaDetailFields({ form, setForm, section, terminology, compact = fals
   </div>;
 }
 
+function OwnershipLabel({ owned }) {
+  if (owned) return 'Owned';
+  return <>
+    <span className="owned-label-desktop">Mark as Owned</span>
+    <span className="owned-label-mobile">Mark Owned</span>
+  </>;
+}
+
 function MediaRatingAndOwnership({ form, setForm, canRate, saving, ratingPending = false }) {
   return <div className="media-form-rating-and-ownership">
     {canRate && <StarRating value={form.star_rating} editable pending={saving || ratingPending} onChange={(rating) => setForm((current) => ({ ...current, star_rating: rating }))} />}
     <button type="button" className={cls('add-status-option owned', form.owned && 'active')} aria-pressed={form.owned} disabled={saving} onClick={() => setForm((current) => ({ ...current, owned: !current.owned }))}>
-      <span>{form.owned ? <Check size={12} /> : <Plus size={12} />}</span><strong>{form.owned ? 'Owned' : 'Mark as Owned'}</strong>
+      <span>{form.owned ? <Check size={12} /> : <Plus size={12} />}</span><strong><OwnershipLabel owned={form.owned} /></strong>
     </button>
   </div>;
 }

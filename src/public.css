@@ -305,9 +305,10 @@
 .drawer-status-actions .reaction-button.labelled.like-reaction.active{border-color:#c87470;background:#fff4f1;color:#c43c3c}
 .drawer-status-actions .reaction-button.labelled small{position:static;min-width:0;height:auto;border-radius:0;background:transparent;color:inherit;font-size:inherit;line-height:inherit;font-weight:inherit}
 .owned-toggle{border:0;background:transparent;color:#746b61;display:inline-flex;align-items:center;gap:7px;padding:6px 0;font-size:10px;font-weight:700;cursor:pointer}
-.owned-toggle span{width:19px;height:19px;border:1px solid #a99e91;border-radius:50%;display:grid;place-items:center;color:#81786c}
+.owned-toggle-icon{width:19px;height:19px;border:1px solid #a99e91;border-radius:50%;display:grid;place-items:center;color:#81786c}
 .owned-toggle.active{color:#514a43}
-.owned-toggle.active span{background:#ddd5ca;border-color:#9a9084;color:#514a43}
+.owned-toggle.active .owned-toggle-icon{background:#ddd5ca;border-color:#9a9084;color:#514a43}
+.owned-label-mobile{display:none}
 .drawer-notes{color:#6f655b}
 .drawer-poster>.drawer-easter-quote{box-sizing:border-box;width:100%;margin:0 0 14px;padding:0 12px;border:0;color:#82776d;font-family:var(--serif);font-size:10px;font-style:italic;line-height:1.5;text-align:center;overflow-wrap:anywhere;word-break:normal}
 .drawer-description>p,.drawer-description>blockquote,.drawer-description>ul,.drawer-description>ol{margin:0 0 .8em}
@@ -363,6 +364,8 @@
 .drawer-item-actions button:hover{color:#8e3d35}
 .drawer-collection-name{padding-block:5px;color:var(--brand-brown);font-weight:700}
 @media (max-width:760px), (hover:none) and (pointer:coarse) {
+  .owned-label-desktop{display:none}
+  .owned-label-mobile{display:inline}
   .drawer-status-actions{margin:2px 0 8px}
   .drawer-notes{margin-top:12px;padding-top:12px;border-top:1px solid #e5dacd}
   .drawer-watch-providers{margin-top:16px;padding-top:13px;border-top:1px solid #e5dacd}
