@@ -3403,12 +3403,14 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
   const tags = mediaDisplayTags(item);
   const title = cleanImportedMediaTitle(item.title);
   const creator = item.director || item.creator;
+  const mobileMetadata = [item.type, item.runtime ? `${item.runtime} min` : null, item.year].filter(Boolean).join(' · ');
   const priorityInitials = item.priorities?.map((person) => <span className="interest-initial" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>);
   const easterEggQuote = drawerQuoteFor(item, { randomizer: randomizerSelected });
   return (
     <div className="drawer-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <aside className="media-drawer public-drawer">
         <button className="close" onClick={onClose} aria-label="Close media details"><X /></button>
+        <button className="drawer-mobile-back" type="button" onClick={onClose}><ChevronLeft size={16} aria-hidden="true" />Back</button>
         <div className="drawer-layout">
           <div className="drawer-poster">
             {easterEggQuote && <blockquote className="drawer-easter-quote">{easterEggQuote}</blockquote>}
@@ -3417,7 +3419,7 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
               : <div className="poster-fallback"><Clapperboard /><span>{title}</span></div>}
           </div>
           <div className="drawer-copy">
-            <span className="drawer-mobile-only eyebrow">{item.type}{item.runtime ? ` · ${item.runtime} min` : ''}</span>
+            <span className="drawer-mobile-only eyebrow">{mobileMetadata}</span>
             <h1>{title}</h1>
             <div className="drawer-metadata eyebrow">
               <StarRating value={item.star_rating} editable={canRate} pending={starRatingPending} onChange={onStarRatingChange} label={`${title} rating`} />
@@ -3426,16 +3428,14 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
               {item.year && <span className="drawer-desktop-only">{item.year}</span>}
               {priorityInitials?.length > 0 && <span className="drawer-desktop-only drawer-priority-initials">{priorityInitials}</span>}
             </div>
-            <div className={cls('drawer-meta-tags', !tags.length && 'drawer-mobile-only')}>
+            {(tags.length > 0 || priorityInitials?.length > 0) && <div className={cls('drawer-meta-tags', !tags.length && 'drawer-mobile-only')}>
               {tags.length > 0 && (
                 <span className="drawer-format-list">
                   {tags.map((tag) => <span className={cls('drawer-format-tag', mediaTagTone(tag, item.type === 'game'))} key={tag}>{tag}</span>)}
                 </span>
               )}
-              {tags.length > 0 && item.year && <span className="drawer-mobile-only media-meta-dash">—</span>}
-              {item.year && <span className="drawer-mobile-only drawer-year">{item.year}</span>}
               {priorityInitials?.length > 0 && <span className="drawer-mobile-only drawer-priority-initials">{priorityInitials}</span>}
-            </div>
+            </div>}
             {creator && <p className="drawer-mobile-only creator">{creator}</p>}
             <div className="drawer-status-actions">
               <ReactionControls item={item} canReact={canReact} currentUserId={currentUserId} onReaction={(_item, kind, enabled) => onReaction(kind, enabled)} labelled>
