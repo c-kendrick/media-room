@@ -1048,6 +1048,19 @@ test('shelf arranging saves every active item independently of filters and treat
   assert.match(app, /The shelf order could not be saved: \$\{error\.message\}/);
 });
 
+test('historical cross-type shelf links are excluded from library views and ordering', async () => {
+  const [app, data, migration] = await Promise.all([
+    read('src/App.jsx'),
+    read('src/supabase-data.js'),
+    read('supabase/migrations/20260818010000_ignore_incompatible_shelf_links.sql'),
+  ]);
+  assert.match(app, /mediaSection\(item\) === \(currentLibrary\?\.type \|\| section\)\s*&& \(!currentLibrary \|\| item\.library_id === currentLibrary\.id \|\| item\.lists/);
+  assert.match(data, /id: 'in\.\(' \+ linkedIds\.join\(','\) \+ '\)', collection_id: 'eq\.' \+ collection\.id, type: mediaTypeFilter/);
+  assert.match(migration, /home\.id=m\.library_id and home\.type=l\.type/);
+  assert.match(migration, /with compatible as materialized[\s\S]*?home\.type=target_library_type[\s\S]*?from compatible c/);
+  assert.doesNotMatch(migration, /delete from public\.(shelf_media_items|media_items)/i);
+});
+
 test('every shelf has a compact random picker scoped to its visible items', async () => {
   const app = await read('src/App.jsx');
   const styles = await read('src/public.css');

@@ -381,6 +381,7 @@ async function loadSectionDirect(collection, section, options) {
 
 async function loadLibraryDirect(collection, library, options) {
   const { fresh, accessToken } = options;
+  const mediaTypeFilter = library.type === 'other' ? 'eq.other' : sectionMediaFilter(library.type);
   const [shelves, homeItems] = await Promise.all([
     selectWithOptionalColumn('shelves', {
       collection_id: 'eq.' + collection.id,
@@ -391,6 +392,7 @@ async function loadLibraryDirect(collection, library, options) {
     selectMediaItems({
       collection_id: 'eq.' + collection.id,
       library_id: 'eq.' + library.id,
+      type: mediaTypeFilter,
       order: 'created_at.asc',
     }, { fresh, accessToken }),
   ]);
@@ -402,7 +404,7 @@ async function loadLibraryDirect(collection, library, options) {
   const homeIds = new Set(homeItems.map((item) => item.id));
   const linkedIds = [...new Set(localMemberships.map((row) => row.media_item_id).filter((id) => !homeIds.has(id)))];
   const linkedItems = linkedIds.length ? await selectMediaItems({
-    id: 'in.(' + linkedIds.join(',') + ')', collection_id: 'eq.' + collection.id, deleted_at: 'is.null', order: 'created_at.asc',
+    id: 'in.(' + linkedIds.join(',') + ')', collection_id: 'eq.' + collection.id, type: mediaTypeFilter, deleted_at: 'is.null', order: 'created_at.asc',
   }, { fresh, accessToken }) : [];
   const mediaItems = [...homeItems, ...linkedItems];
   const mediaIds = mediaItems.map((item) => item.id);

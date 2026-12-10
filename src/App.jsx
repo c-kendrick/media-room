@@ -2386,7 +2386,10 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
     : null;
   const addMediaShelves = collaborativeAddShelf ? [collaborativeAddShelf] : shelves;
   const items = [...active(data.media), ...optimisticMediaItems]
-    .filter((item) => data.mainWatchlist || (currentLibrary ? item.library_id === currentLibrary.id || item.lists?.some((id) => shelfIndex.has(id)) : mediaSection(item) === section))
+    .filter((item) => data.mainWatchlist || (
+      mediaSection(item) === (currentLibrary?.type || section)
+      && (!currentLibrary || item.library_id === currentLibrary.id || item.lists?.some((id) => shelfIndex.has(id)))
+    ))
     .map((item) => ({ ...item, starRatingPending: isStarRatingPending(item), reactionControl: { canReact, currentUserId, onReaction } }));
   const deletedMedia = (data.media || []).filter((item) => item.deleted_at && (!currentLibrary || item.library_id === currentLibrary.id));
   const deletedShelves = (data.mediaShelves || []).filter((shelf) => shelf.deleted_at);
