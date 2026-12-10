@@ -17,9 +17,18 @@ function query(table, parameters) {
   return table + '?' + new URLSearchParams(parameters).toString();
 }
 
+async function selectWithOptionalColumn(table, parameters, column, options) {
+  try {
+    return await supabaseSelect(query(table, { ...parameters, select: `${parameters.select},${column}` }), options);
+  } catch (error) {
+    if (error?.code !== '42703' || !error.message.includes(column)) throw error;
+    return supabaseSelect(query(table, parameters), options);
+  }
+}
+
 async function selectMediaItems(parameters, options) {
   try {
-    return await supabaseSelect(query('media_items', { ...parameters, select: COLLABORATIVE_MEDIA_SELECT }), options);
+    return await selectWithOptionalColumn('media_items', { ...parameters, select: COLLABORATIVE_MEDIA_SELECT }, 'logged_on', options);
   } catch {
     try {
       return await supabaseSelect(query('media_items', { ...parameters, select: MEDIA_SELECT }), options);
@@ -35,7 +44,7 @@ async function selectMediaItems(parameters, options) {
 
 async function selectMediaCards(parameters, options) {
   try {
-    return await supabaseSelect(query('media_items', { ...parameters, select: COLLABORATIVE_MEDIA_CARD_SELECT }), options);
+    return await selectWithOptionalColumn('media_items', { ...parameters, select: COLLABORATIVE_MEDIA_CARD_SELECT }, 'logged_on', options);
   } catch {
     return supabaseSelect(query('media_items', { ...parameters, select: MEDIA_CARD_SELECT }), options);
   }
@@ -82,6 +91,7 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
       name: shelf.name,
       subtitle: shelf.subtitle || '',
       numbered: Boolean(shelf.is_numbered),
+      datedItems: Boolean(shelf.is_dated),
       queueList: Boolean(shelf.is_queue_list),
       readingList: Boolean(shelf.is_queue_list),
       section: shelf.section,
@@ -125,6 +135,7 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
         star_rating: item.star_rating ?? null,
         owned: item.owned ?? false,
         runtime: item.runtime,
+        logged_on: item.logged_on ?? null,
         details_loaded: Boolean(item.details_loaded ?? Object.hasOwn(item, 'description')),
         added_at: item.created_at,
         updated_at: item.updated_at,
@@ -318,10 +329,10 @@ async function loadSectionDirect(collection, section, options) {
   const loadShelves = async () => {
     const filters = { collection_id: 'eq.' + collection.id, section: 'eq.' + section, order: 'position.asc' };
     try {
-      return await supabaseSelect(query('shelves', {
+      return await selectWithOptionalColumn('shelves', {
         ...filters,
         select: 'id,section,name,subtitle,is_queue_list,is_reading_list,is_numbered,position,deleted_at,is_required,show_in_main_watchlist,main_watchlist_position',
-      }), { fresh, accessToken });
+      }, 'is_dated', { fresh, accessToken });
     } catch {
       return supabaseSelect(query('shelves', {
         ...filters,
@@ -371,12 +382,12 @@ async function loadSectionDirect(collection, section, options) {
 async function loadLibraryDirect(collection, library, options) {
   const { fresh, accessToken } = options;
   const [shelves, homeItems] = await Promise.all([
-    supabaseSelect(query('shelves', {
+    selectWithOptionalColumn('shelves', {
       collection_id: 'eq.' + collection.id,
       library_id: 'eq.' + library.id,
       select: 'id,library_id,section,name,subtitle,is_queue_list,is_reading_list,is_numbered,position,deleted_at,is_required,show_in_main_watchlist,main_watchlist_position',
       order: 'position.asc',
-    }), { fresh, accessToken }),
+    }, 'is_dated', { fresh, accessToken }),
     selectMediaItems({
       collection_id: 'eq.' + collection.id,
       library_id: 'eq.' + library.id,
@@ -513,7 +524,7 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
   }
   const loadShelves = async () => {
     try {
-      return await supabaseSelect(query('shelves', {
+      return await selectWithOptionalColumn('shelves', {
         collection_id: 'in.(' + collectionIds.join(',') + ')',
         ...(filmLibraryIds.length ? { library_id: 'in.(' + filmLibraryIds.join(',') + ')' } : {}),
         show_in_main_watchlist: 'eq.true',
@@ -521,7 +532,7 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
         deleted_at: 'is.null',
         select: 'id,collection_id,library_id,section,name,subtitle,is_queue_list,is_reading_list,is_numbered,position,deleted_at,show_in_main_watchlist,main_watchlist_position,is_required',
         order: 'main_watchlist_position.asc',
-      }), { fresh, accessToken });
+      }, 'is_dated', { fresh, accessToken });
     } catch {
       try {
         return await supabaseSelect(query('shelves', {

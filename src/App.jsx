@@ -56,7 +56,8 @@ import { acknowledgeShelfCollaboration, cancelFriendRequest, createMemberClub, i
 import { applyMainWatchlistInterest, applyReactionToSnapshot, mediaReactionIdentity, priorityInterestPresentation, setMediaLoveBatch, setMediaReaction } from './media-reactions.js';
 import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayName, personInitial } from './identity.js';
 import { clearCachedAccount, deleteCachedSection, invalidateLibrarySnapshot, readCachedSection, writeCachedSnapshot } from './section-cache.js';
-import { canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, SHELF_SET_SIZE, validateShelfDraft } from './shelf-order.js';
+import { canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, SHELF_SET_SIZE, sortShelfDraftByLoggedDate, validateShelfDraft } from './shelf-order.js';
+import { formatLoggedDate, normalizeLoggedDate } from './logged-date.js';
 import { getDrawerNavigationTargets } from './media-drawer-navigation.js';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
 import { observeNearbyPoster } from './poster-observer.js';
@@ -2891,7 +2892,7 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
           notify(collaborationError?.message || 'Collaboration access could not be changed.');
           throw collaborationError;
         }
-      }} canArrange={shelfEditor.canArrange} onArrange={() => { const openArrange = shelfEditor.onArrange; setShelfEditor(null); openArrange?.(); }} canCurateMain={shelfEditor.canCurateMain} onToggleMain={shelfEditor.onToggleMain} canTransfer={Boolean((data.libraries || []).some((library) => library.type === currentLibrary?.type))} onTransfer={(mode) => { const transferShelf = shelfEditor; setShelfEditor(null); setShelfTransfer({ mode, shelf: transferShelf, itemCount: (data.media || []).filter((item) => !item.deleted_at && item.lists?.includes(transferShelf.shelf_id)).length }); }} onClose={() => setShelfEditor(null)} onSave={(changes) => { const shelfId = shelfEditor.shelf_id; setOptimisticShelfDetails((current) => ({ ...current, [shelfId]: { ...(current[shelfId] || {}), ...changes, queueList: changes.is_queue_list ?? shelfEditor.queueList, numbered: changes.is_numbered ?? shelfEditor.numbered } })); updateShelf(accessToken, shelfId, changes).then(async () => { await refresh({ fresh: true }); notify('Shelf saved.'); }).catch(() => { setOptimisticShelfDetails((current) => { const next = { ...current }; delete next[shelfId]; return next; }); notify('The shelf could not be saved. Previous details restored.'); }); }} />}
+      }} canArrange={shelfEditor.canArrange} onArrange={() => { const openArrange = shelfEditor.onArrange; setShelfEditor(null); openArrange?.(); }} canCurateMain={shelfEditor.canCurateMain} onToggleMain={shelfEditor.onToggleMain} canTransfer={Boolean((data.libraries || []).some((library) => library.type === currentLibrary?.type))} onTransfer={(mode) => { const transferShelf = shelfEditor; setShelfEditor(null); setShelfTransfer({ mode, shelf: transferShelf, itemCount: (data.media || []).filter((item) => !item.deleted_at && item.lists?.includes(transferShelf.shelf_id)).length }); }} onClose={() => setShelfEditor(null)} onSave={(changes) => { const shelfId = shelfEditor.shelf_id; setOptimisticShelfDetails((current) => ({ ...current, [shelfId]: { ...(current[shelfId] || {}), ...changes, queueList: changes.is_queue_list ?? shelfEditor.queueList, numbered: changes.is_numbered ?? shelfEditor.numbered, datedItems: changes.is_dated ?? shelfEditor.datedItems } })); updateShelf(accessToken, shelfId, changes).then(async () => { await refresh({ fresh: true }); notify('Shelf saved.'); }).catch(() => { setOptimisticShelfDetails((current) => { const next = { ...current }; delete next[shelfId]; return next; }); notify('The shelf could not be saved. Previous details restored.'); }); }} />}
       {shelfTransfer && <ShelfTransferDialog transfer={shelfTransfer} sourceLibrary={currentLibrary} sourceOwnerName={sourceOwnerName} ownerData={shelfTransfer.mode === 'copy-visitor' ? null : data} loadDestinations={loadCopyDestinations} ownCollection={ownCollection} onClose={() => setShelfTransfer(null)} onConfirm={async ({ mode, shelf, destinationLibraryId, name }) => {
         const sourceLibraryId = currentLibrary?.id;
         const result = mode === 'move'
@@ -2972,7 +2973,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, 
   const [mobileScrollState, setMobileScrollState] = useState({ canPrevious: false, canNext: false });
   const [eagerPosters, setEagerPosters] = useState(false);
   const [uniformReactionWrap, setUniformReactionWrap] = useState(false);
-  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.star_rating ?? ''}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
+  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
   useEffect(() => { setDisplayItems(items); }, [serverOrderKey]);
   const displaySegments = pairedShelfSegments(displayItems);
   const segmentCount = displaySegments.length;
@@ -3056,7 +3057,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, 
     <div className="poster-track" ref={trackRef} onScroll={(event) => { const track = event.currentTarget; const segment = track.querySelector('.poster-segment'); const width = (segment?.offsetWidth || track.clientWidth) + 24; const maximumScroll = Math.max(track.scrollWidth - track.clientWidth, 0); setMobileScrollState({ canPrevious: track.scrollLeft > 1, canNext: track.scrollLeft < maximumScroll - 1 }); if (width > 0) setCurrentSegment(Math.max(0, Math.min(Math.round(track.scrollLeft / width), Math.max(segmentCount - 1, 0)))); }}>
       {displaySegments.map((segmentRows, segmentIndex) => {
         const renderSegment = mobileShelfPaging || Math.abs(segmentIndex - currentSegment) <= 1;
-        return <div className={cls('poster-segment', segmentIndex < displaySegments.length - 1 && 'has-divider', !renderSegment && 'is-deferred')} aria-hidden={!renderSegment || undefined} key={segmentIndex}>{renderSegment && segmentRows.map((row, rowIndex) => row.length > 0 && <div className="poster-set-row" data-set={segmentIndex * 2 + rowIndex + 1} key={rowIndex}>{row.map((item, itemIndex) => <MediaCard key={item.item_id} item={item} shelfRank={shelf.numbered ? segmentIndex * 14 + rowIndex * 7 + itemIndex + 1 : null} eagerPoster={eagerPosters && segmentIndex === 0} onClick={() => !item.optimistic && onOpen(item.item_id)} canRate={canRate && !item.optimistic} onRate={(starRating) => onRate(item.database_id, starRating)} />)}</div>)}</div>;
+        return <div className={cls('poster-segment', segmentIndex < displaySegments.length - 1 && 'has-divider', !renderSegment && 'is-deferred')} aria-hidden={!renderSegment || undefined} key={segmentIndex}>{renderSegment && segmentRows.map((row, rowIndex) => row.length > 0 && <div className="poster-set-row" data-set={segmentIndex * 2 + rowIndex + 1} key={rowIndex}>{row.map((item, itemIndex) => <MediaCard key={item.item_id} item={item} shelfRank={shelf.numbered ? segmentIndex * 14 + rowIndex * 7 + itemIndex + 1 : null} showLoggedDate={shelf.datedItems} eagerPoster={eagerPosters && segmentIndex === 0} onClick={() => !item.optimistic && onOpen(item.item_id)} canRate={canRate && !item.optimistic} onRate={(starRating) => onRate(item.database_id, starRating)} />)}</div>)}</div>;
       })}
       {!displayItems.length && <div className="empty-poster">No items on this shelf yet.</div>}
     </div>
@@ -3091,13 +3092,16 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
       (button?.disabled ? buttons[direction < 0 ? 1 : 0] : button)?.focus();
     });
   };
-  const move = (identity, position) => {
+  const applyDraft = (update) => {
     setHistory((current) => {
-      const next = moveToPosition(current.present, identity, position);
+      const next = update(current.present);
       return next === current.present ? current : { past: [...current.past, current.present], present: next, future: [] };
     });
     setFeedback([]);
   };
+  const move = (identity, position) => applyDraft((current) => moveToPosition(current, identity, position));
+  const sortByDate = (direction) => applyDraft((current) => sortShelfDraftByLoggedDate(current, direction));
+  const hasLoggedDates = shelf.datedItems && draft.items.some((item) => normalizeLoggedDate(item.logged_on));
   const undo = () => {
     setHistory((current) => current.past.length ? { past: current.past.slice(0, -1), present: current.past.at(-1), future: [current.present, ...current.future] } : current);
     setPositionDrafts({});
@@ -3124,6 +3128,7 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
         const identity = membershipIdentity(item);
         const title = cleanImportedMediaTitle(item.title);
         const position = start + slotIndex;
+        const loggedDate = shelf.datedItems ? formatLoggedDate(item.logged_on) : '';
         const dropMarker = drag?.target === position && drag.position !== position
           ? drag.position < position ? 'drop-after' : 'drop-before'
           : '';
@@ -3150,7 +3155,7 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
           <GripVertical className="arrange-grip" size={14} aria-hidden="true" />
           <input className="arrange-position" aria-label={`Position for ${title}`} inputMode="numeric" disabled={saving} value={positionDrafts[identity] ?? position} onChange={(event) => setPositionDrafts((current) => ({ ...current, [identity]: event.target.value.replace(/\D/g, '') }))} onBlur={() => commitPosition(identity)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
           {item.poster_url ? <img src={cardPosterUrl(item.poster_url)} alt="" draggable={false} /> : <span className="arrange-poster-fallback"><Clapperboard size={13} /></span>}
-          <strong title={title}>{title}</strong>
+          <span className="arrange-item-label"><strong title={title}>{title}</strong>{loggedDate && <time dateTime={item.logged_on}>{loggedDate}</time>}</span>
           <OrderButtons label={title} canMoveUp={position > 1} canMoveDown={position < draft.items.length} disabled={saving} onMove={(direction, event) => moveByButton(identity, position, direction, event)} />
         </li>;
       })}</ol>
@@ -3158,7 +3163,14 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
   };
   const errors = feedback.length ? feedback : validateShelfDraft(draft);
   return createPortal(<div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><section className="media-edit-dialog arrange-dialog fixed-set-arranger" role="dialog" aria-modal="true" aria-labelledby="arrange-fixed-shelf-title"><button className="close" type="button" onClick={onClose} disabled={saving} aria-label="Close arranger"><X /></button><span className="eyebrow">ARRANGE SHELF</span><h2 id="arrange-fixed-shelf-title">{shelf.name}</h2>
+    <div className="arrange-toolbar">
     <div className="arrange-history" role="toolbar" aria-label="Arrangement history"><button type="button" disabled={saving || !history.past.length} onClick={undo}><Undo2 size={14} />Undo</button><button type="button" disabled={saving || !history.future.length} onClick={redo}><Redo2 size={14} />Redo</button></div>
+      {shelf.datedItems && <div className="arrange-history arrange-date-order" role="group" aria-label="Order by date">
+        <span>Order by date</span>
+        <button type="button" disabled={saving || !hasLoggedDates} onClick={() => sortByDate('recent')}>Most recent first</button>
+        <button type="button" disabled={saving || !hasLoggedDates} onClick={() => sortByDate('earliest')}>Earliest first</button>
+      </div>}
+    </div>
     <div className="arrange-lanes" ref={orderListRef}>
       <div className="arrange-lane-headings"><h3>ROW 1 SETS</h3><h3>ROW 2 SETS</h3></div>
       {Array.from({ length: Math.ceil(sets.length / 2) }, (_, pairIndex) => <div className="arrange-set-pair" key={pairIndex}>
@@ -3291,9 +3303,10 @@ function ProgressivePoster({ src, alt, eager = false }) {
   return <img ref={imageRef} src={shouldLoad ? src : undefined} alt={alt} loading={eager ? 'eager' : 'lazy'} fetchPriority={eager ? 'high' : 'auto'} decoding="async" />;
 }
 
-function MediaCard({ item, shelfRank = null, eagerPoster = false, onClick, canRate, onRate, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
+function MediaCard({ item, shelfRank = null, showLoggedDate = false, eagerPoster = false, onClick, canRate, onRate, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
   const tags = mediaCardDisplayTags(item);
   const title = cleanImportedMediaTitle(item.title);
+  const loggedDate = showLoggedDate ? formatLoggedDate(item.logged_on) : '';
   return (
     <article className={cls('media-card', dragging && 'is-dragging', item.optimistic && 'is-optimistic')} onClick={onClick} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragOver={(event) => draggable && event.preventDefault()} onDrop={(event) => { event.preventDefault(); onDrop?.(); }}>
       <button className="media-card-open" type="button" title="Open item">
@@ -3304,6 +3317,7 @@ function MediaCard({ item, shelfRank = null, eagerPoster = false, onClick, canRa
       </button>
       <div className="media-card-rating-row"><StarRating value={item.star_rating} editable={canRate} onChange={onRate} label={`${title} rating`} /><ReactionControls item={item} {...item.reactionControl} /></div>
       <button className="media-card-meta media-card-open-meta" type="button" title="Open item">
+        {loggedDate && <time className="media-logged-date" dateTime={item.logged_on}>{loggedDate}</time>}
         {tags.length > 0 && (
           <span className="media-format-list">
             {tags.map((tag) => <span className={cls('media-format-tag', mediaTagTone(tag, item.type === 'game'))} key={tag}>{tag}</span>)}
@@ -3396,7 +3410,7 @@ function MediaDrawer({ item, randomizerSelected = false, shelves, membershipShel
           </div>
         </div>
       </aside>
-      {editing && <EditMediaDialog item={item} onClose={() => setEditing(false)} onSave={async (changes) => {
+      {editing && <EditMediaDialog item={item} showLoggedDate={Boolean(item.logged_on || membershipShelves?.some((shelf) => shelf.datedItems && item.lists?.includes(shelf.shelf_id)))} onClose={() => setEditing(false)} onSave={async (changes) => {
         await onUpdate(changes);
         setEditing(false);
       }} />}
@@ -4011,6 +4025,7 @@ function ShelfEditDialog({ shelf, collaborationCandidates = [], onCollaborationC
   const [name, setName] = useState(shelf.name);
   const [subtitle, setSubtitle] = useState(shelf.subtitle || '');
   const [numbered, setNumbered] = useState(Boolean(shelf.numbered));
+  const [datedItems, setDatedItems] = useState(Boolean(shelf.datedItems));
   const [mainWatchlist, setMainWatchlist] = useState(Boolean(shelf.showInMainWatchlist));
   const [collaboratorsOpen, setCollaboratorsOpen] = useState(false);
   const [collaborationBusy, setCollaborationBusy] = useState([]);
@@ -4025,14 +4040,15 @@ function ShelfEditDialog({ shelf, collaborationCandidates = [], onCollaborationC
     catch (error) { setCollaborationError(error?.message || 'Collaboration access could not be changed.'); }
     finally { setCollaborationBusy((current) => current.filter((id) => id !== user.id)); }
   };
-  return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="media-edit-dialog shelf-edit-dialog" onSubmit={(event) => { event.preventDefault(); const cleanedName = name.trim(); const cleanedSubtitle = subtitle.trim(); if ((!shelf.required && !cleanedName) || cleanedSubtitle.length > 180) return; onSave({ ...(shelf.required ? {} : { name: cleanedName }), subtitle: cleanedSubtitle || null, is_numbered: numbered }); onClose(); }}>
+  return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="media-edit-dialog shelf-edit-dialog" onSubmit={(event) => { event.preventDefault(); const cleanedName = name.trim(); const cleanedSubtitle = subtitle.trim(); if ((!shelf.required && !cleanedName) || cleanedSubtitle.length > 180) return; onSave({ ...(shelf.required ? {} : { name: cleanedName }), subtitle: cleanedSubtitle || null, is_numbered: numbered, ...(datedItems !== Boolean(shelf.datedItems) ? { is_dated: datedItems } : {}) }); onClose(); }}>
     <button className="close" type="button" onClick={onClose} aria-label="Close shelf editor"><X /></button>
     <span className="eyebrow">EDIT SHELF</span><h2>{shelf.name}</h2>
     {!shelf.required && <label>Shelf name<input autoFocus value={name} maxLength="100" onChange={(event) => setName(event.target.value)} required /></label>}
     <label>Subtitle <span className="field-hint">Optional</span><input autoFocus={shelf.required} value={subtitle} maxLength="180" onChange={(event) => setSubtitle(event.target.value)} placeholder="Add a short note beneath this shelf title" /></label>
-    <div className="shelf-option-grid">
-      <label className="reading-list-designation"><input type="checkbox" checked={numbered} onChange={(event) => setNumbered(event.target.checked)} /><span><b>Numbered shelf</b><small>Show each item's shelf position beneath its card.</small></span></label>
-      {canCurateMain && <label className="reading-list-designation shelf-edit-main-watchlist"><input type="checkbox" checked={mainWatchlist} onChange={async (event) => { const previous = mainWatchlist; const enabled = event.target.checked; setMainWatchlist(enabled); try { await onToggleMain(enabled); } catch { setMainWatchlist(previous); } }} /><span><b>Include this in Main Watchlist</b><small>Mirror this Film & TV shelf in the shared Main Watchlist.</small></span></label>}
+    <div className={cls('shelf-option-grid', canCurateMain && 'three-options')}>
+      <label className="reading-list-designation"><input type="checkbox" checked={numbered} onChange={(event) => setNumbered(event.target.checked)} /><span><b>Numbered shelf</b><small>Show each item’s shelf position.</small></span></label>
+      {canCurateMain && <label className="reading-list-designation shelf-edit-main-watchlist"><input type="checkbox" checked={mainWatchlist} onChange={async (event) => { const previous = mainWatchlist; const enabled = event.target.checked; setMainWatchlist(enabled); try { await onToggleMain(enabled); } catch { setMainWatchlist(previous); } }} /><span><b>Include this in Main Watchlist</b><small>Share this shelf with your club.</small></span></label>}
+      <label className="reading-list-designation"><input type="checkbox" checked={datedItems} onChange={(event) => setDatedItems(event.target.checked)} /><span><b>Dated items</b><small>Show a logged date on item cards.</small></span></label>
     </div>
     <section className={cls('shelf-collaboration-editor', collaboratorsOpen && 'open')}>
       <button className="shelf-collaboration-toggle" type="button" aria-expanded={collaboratorsOpen} onClick={() => setCollaboratorsOpen((open) => !open)}>
@@ -4516,8 +4532,15 @@ function DraftPosterReview({ item, onClose, onLoad, onChoose }) {
   return <PosterEnrichmentDialog item={item} candidates={candidates} busy={busy} error={error} onClose={onClose} onLoad={load} onChoose={onChoose} draft />;
 }
 
+function LoggedDateField({ value, onChange }) {
+  return <label className="date-logged-field">Date logged <span className="field-hint">Optional</span>
+    <input type="date" min="0001-01-01" max="9999-12-31" value={value} onChange={(event) => onChange(event.target.value)} />
+  </label>;
+}
+
 function AddMediaDialog({ accessToken, section, terminology, shelves, initialShelfIds = [], initialItem = null, sourceCollectionTitle = '', importMode = false, fixedShelf = false, shelvesLoading = false, shelvesError = '', onRetryShelves, onClose, onSave }) {
   const [form, setForm] = useState(() => mediaForm(initialItem || {}, section === 'screen' ? 'film' : section));
+  const [loggedDate, setLoggedDate] = useState('');
   const [priorityWatch, setPriorityWatch] = useState(false);
   const [shelfIds, setShelfIds] = useState(initialShelfIds);
   const [saving, setSaving] = useState(false);
@@ -4534,6 +4557,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, initialShe
     setEnrichment({ kind, item: { title: form.title.trim(), type: form.type, year } });
   };
   const closeEnrichment = () => setEnrichment(null);
+  const showLoggedDate = shelves.some((shelf) => shelf.datedItems && shelfIds.includes(shelf.shelf_id));
   const destination = shelves.find((shelf) => shelfIds.includes(shelf.shelf_id));
   const namePlaceholder = section === 'screen' ? 'Name of film or show' : section === 'book' ? 'Name of book' : section === 'game' ? 'Name of video game' : `Name of ${terminology?.singular?.toLocaleLowerCase() || 'item'}`;
   const submit = async (event) => {
@@ -4541,6 +4565,9 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, initialShe
     const item = mediaFormPayload(form);
     if (!item) { setError('Enter a name. If supplied, year must be 1000–3000 and runtime must be a positive whole number.'); return; }
     if (!shelfIds.length) { setError('Choose at least one shelf.'); return; }
+    const loggedOn = showLoggedDate ? normalizeLoggedDate(loggedDate) : null;
+    if (showLoggedDate && loggedDate && !loggedOn) { setError('Enter a valid date.'); return; }
+    if (loggedOn) item.logged_on = loggedOn;
     setSaving(true); setError('');
     try { await onSave(item, shelfIds, priorityWatch); }
     catch { setError('The media item could not be saved. Check the fields and try again.'); setSaving(false); }
@@ -4562,6 +4589,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, initialShe
       : shelvesError
         ? <div className="shelf-picker-state error"><span>{shelvesError}</span><Button type="button" onClick={onRetryShelves}>Try Again</Button></div>
         : shelves.map((shelf) => <label className={shelfIds.includes(shelf.shelf_id) ? 'selected' : ''} key={shelf.shelf_id}><input type="checkbox" checked={shelfIds.includes(shelf.shelf_id)} disabled={fixedShelf} onChange={() => setShelfIds((ids) => ids.includes(shelf.shelf_id) ? ids.filter((id) => id !== shelf.shelf_id) : [...ids, shelf.shelf_id])} /><span>{shelf.name}{fixedShelf ? ' · shared with you' : ''}</span></label>)}</fieldset>
+    {showLoggedDate && <LoggedDateField value={loggedDate} onChange={setLoggedDate} />}
     {accessToken && section !== 'other' && <div className="add-enrichment-actions">
       {form.poster_url && <img className="add-poster-preview" src={cardPosterUrl(form.poster_url)} alt="Draft poster" />}
       <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('details')}>Enrich details</Button>
@@ -4590,9 +4618,10 @@ function BulkImportDialog({ type, terminology, shelves, onClose, onImport }) {
   </form></div>;
 }
 
-function EditMediaDialog({ item, onClose, onSave }) {
+function EditMediaDialog({ item, showLoggedDate, onClose, onSave }) {
   useEscape(onClose);
   const [form, setForm] = useState(() => mediaForm(item, item.type));
+  const [loggedDate, setLoggedDate] = useState(item.logged_on || '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -4602,6 +4631,11 @@ function EditMediaDialog({ item, onClose, onSave }) {
     if (!changes) {
       setError('Enter a title, a whole year from 1000–3000, and a positive whole runtime.');
       return;
+    }
+    if (showLoggedDate) {
+      const loggedOn = normalizeLoggedDate(loggedDate);
+      if (loggedDate && !loggedOn) { setError('Enter a valid date.'); return; }
+      if (loggedOn !== (item.logged_on ?? null)) changes.logged_on = loggedOn;
     }
     setSaving(true);
     setError('');
@@ -4621,6 +4655,7 @@ function EditMediaDialog({ item, onClose, onSave }) {
       <div className="media-edit-grid">
         <label className="full">Name<input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} required /></label>
       </div>
+      {showLoggedDate && <LoggedDateField value={loggedDate} onChange={setLoggedDate} />}
       <MediaDetailFields form={form} setForm={setForm} section={mediaSection(item)} />
       {error && <p className="auth-error">{error}</p>}
       <div className="dialog-actions edit-media-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><Button type="submit" icon={Check} disabled={saving}>{saving ? 'Saving…' : 'Save Changes'}</Button></div>
