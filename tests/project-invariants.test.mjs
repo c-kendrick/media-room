@@ -2624,6 +2624,16 @@ test('numbered shelves and fixed segments are shelf-scoped, responsive and migra
   assert.doesNotMatch(writes.match(/export async function reorderShelfMedia[\s\S]*?\n\}/)?.[0] || '', /for \(let index/);
 });
 
+test('text fields only autofocus outside mobile and touch-first layouts', async () => {
+  const app = await read('src/App.jsx');
+  assert.match(app, /return !window\.matchMedia\('\(max-width: 580px\), \(hover: none\) and \(pointer: coarse\)'\)\.matches/);
+  const autofocusProps = [...app.matchAll(/\bautoFocus(?:=\{([^}]+)\})?/g)];
+  assert.ok(autofocusProps.length > 0);
+  for (const [, condition] of autofocusProps) {
+    assert.match(condition ?? '', /shouldAutoFocusTextField\(\)$/);
+  }
+});
+
 test('dialogs use browser history and shelf controls keep the requested phone layout', async () => {
   const app = await read('src/App.jsx');
   const styles = await read('src/public.css');
