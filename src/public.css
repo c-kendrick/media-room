@@ -1294,15 +1294,26 @@
 .date-logged-today:hover{background:#e6d3c3;border-color:#a98c7a}
 .logged-date-calendar{margin-top:7px;padding:9px;border:1px solid #d7c7b6;border-radius:6px;background:#fffaf2;box-shadow:0 3px 10px rgba(73,48,31,.08)}
 .logged-date-calendar-header{display:grid;grid-template-columns:auto 1fr auto;align-items:center;margin-bottom:5px;color:var(--brand-brown);text-align:center;font-family:var(--serif);font-size:17px}
+.logged-date-calendar-period{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px}
+.logged-date-calendar-period button{display:inline-flex;align-items:center;gap:3px;min-height:34px;padding:0 5px;border:0;border-radius:4px;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer}
+.logged-date-calendar-period button:hover{background:#efe2d4}
 .logged-date-calendar-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center}
+.logged-date-calendar-months,.logged-date-calendar-years{display:grid;gap:4px}
+.logged-date-calendar-months{grid-template-columns:repeat(3,minmax(0,1fr))}
+.logged-date-calendar-years{grid-template-columns:repeat(4,minmax(0,1fr))}
 .logged-date-weekday{padding:5px 0;color:#74665b;font-size:9px;font-weight:700}
-.logged-date-calendar-days button{min-height:33px;padding:0;border:1px solid transparent;border-radius:4px;background:transparent;color:#4d443d;font-size:12px;font-weight:600;cursor:pointer}
-.logged-date-calendar-days button:hover{background:#efe2d4}
+.logged-date-calendar :is(.logged-date-calendar-days,.logged-date-calendar-months,.logged-date-calendar-years) button{min-height:33px;padding:0 3px;border:1px solid transparent;border-radius:4px;background:transparent;color:#4d443d;font-size:12px;font-weight:600;cursor:pointer}
+.logged-date-calendar :is(.logged-date-calendar-days,.logged-date-calendar-months,.logged-date-calendar-years) button:hover{background:#efe2d4}
 .logged-date-calendar-days button[aria-current="date"]{border-color:#a98c7a;color:#674739}
-.logged-date-calendar-days button[aria-pressed="true"]{border-color:var(--brand-brown);background:var(--brand-brown);color:#fffaf2}
+.logged-date-calendar :is(.logged-date-calendar-days,.logged-date-calendar-months,.logged-date-calendar-years) button[aria-pressed="true"]{border-color:var(--brand-brown);background:var(--brand-brown);color:#fffaf2}
+.logged-date-year-entry{display:flex;align-items:center;gap:7px;margin-top:9px;padding-top:9px;border-top:1px solid #e5dacd}
+.media-edit-dialog .logged-date-year-entry label{flex:1;font-size:10px;font-weight:700}
+.media-edit-dialog .logged-date-year-entry input{width:66px;min-height:33px;border:1px solid #d2c6b7;border-radius:4px;padding:0 6px;background:#fffdf8}
+.logged-date-year-entry .date-logged-today{min-height:33px;padding:0 10px}
+.logged-date-year-entry .date-logged-today:disabled{opacity:.45;cursor:default}
 .date-logged-field button:focus-visible{outline:2px solid #9f6f5b;outline-offset:-2px}
 @media(max-width:560px){
-  .media-edit-dialog .date-logged-entry input{font-size:16px}
+  .media-edit-dialog .date-logged-entry input,.media-edit-dialog .logged-date-year-entry input{font-size:16px}
   .shelf-edit-dialog{padding-inline:18px!important}
   .shelf-option-grid{gap:6px}
   .shelf-option-grid .reading-list-designation{grid-template-columns:minmax(0,1fr)!important;align-content:start;gap:5px;padding:8px;min-height:82px}
