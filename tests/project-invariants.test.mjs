@@ -2604,9 +2604,8 @@ test('numbered shelves and fixed segments are shelf-scoped, responsive and migra
   assert.match(app, /shelfRank=\{shelf\.numbered \?/);
   assert.match(app, /segmentIndex \* 14 \+ rowIndex \* 7 \+ itemIndex \+ 1/);
   assert.match(app, /window\.matchMedia\('\(max-width: 580px\)'\)/);
-  assert.match(app, /mobileShelfPaging[\s\S]*direction \* track\.clientWidth/);
   assert.doesNotMatch(app, /<small>More items<\/small>/);
-  assert.match(app, /!mobileShelfPaging && segmentCount > 1 && <small>Sets/);
+  assert.match(app, /segmentCount > 1 && <small>Sets/);
   assert.match(app, /setDisplayItems\(nextItems\.filter\([\s\S]*try \{ await onReorder[\s\S]*setDisplayItems\(previous\); throw error/);
   assert.match(app, /Your draft is still here; try again or cancel to restore the last saved order/);
   assert.match(data, /numbered: Boolean\(shelf\.is_numbered\)/);
@@ -2666,6 +2665,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(styles, /@media\(max-width:580px\)[\s\S]*\.shelf-heading-copy\{justify-items:end\}/);
   assert.match(styles, /@media\(max-width:580px\)[\s\S]*\.shelf-actions\{[^}]*display:flex!important;flex-direction:column;flex-wrap:nowrap!important;align-items:flex-end!important;[^}]*gap:7px!important;[^}]*padding-left:0!important/);
   assert.match(styles, /@media\(max-width:580px\)[\s\S]*\.shelf-mobile-top-row,\.shelf-mobile-bottom-row\{display:flex;align-items:center;justify-content:flex-end;gap:7px;max-width:100%\}/);
+  assert.match(styles, /@media\(max-width:580px\)\{[^}]*\}(?:\s+[^{}]+\{[^}]*\})*?\s+\.shelf-set-actions\{display:none\}/);
   assert.match(styles, /@media\(max-width:580px\)[\s\S]*\.shelf-actions\.pager-only \.shelf-mobile-top-row\{display:none\}/);
   assert.match(styles, /@media\(max-width:580px\)[\s\S]*\.shelf-actions\.pager-only\{justify-content:end!important\}/);
   assert.match(styles, /@media\(max-width:580px\)[\s\S]*\.shelf-actions\{[^}]*display:flex!important;flex-direction:row;flex-wrap:nowrap!important;align-items:center!important;justify-content:flex-end!important;gap:7px!important;[^}]*padding-left:0!important/);
