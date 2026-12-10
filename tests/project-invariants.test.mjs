@@ -24,7 +24,6 @@ import { canPersistSnapshot, invalidateLibrarySnapshot, librarySnapshot, section
 import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, sortShelfDraftByLoggedDate, validateShelfDraft } from '../src/shelf-order.js';
 import { formatLoggedDate, normalizeLoggedDate, parseLoggedDateInput, todayLoggedDate } from '../src/logged-date.js';
 import { sortLibraries } from '../src/library-system.js';
-import { getDrawerNavigationTargets } from '../src/media-drawer-navigation.js';
 import { watchProviderLookup } from '../src/watch-providers.js';
 import { indexShelfItems, sortShelfItems } from '../src/media-index.js';
 import {
@@ -1076,7 +1075,7 @@ test('every shelf has a compact random picker scoped to its visible items', asyn
   const app = await read('src/App.jsx');
   const styles = await read('src/public.css');
   assert.match(app, /function pickRandomItem\(items\)[\s\S]*Math\.floor\(Math\.random\(\) \* items\.length\)/);
-  assert.match(app, /<MediaShelf[^>]*items=\{shelfItems\}[\s\S]*onRandomOpen=\{\(\) => openRandomPick\(shelfItems, drawerNavigation\)\}/);
+  assert.match(app, /<MediaShelf[^>]*items=\{shelfItems\}[\s\S]*onRandomOpen=\{\(\) => openRandomPick\(shelfItems, shelf\.shelf_id\)\}/);
   assert.match(app, /className="button random-pick shelf-pick-action"[\s\S]*disabled=\{!items\.length\}[\s\S]*onClick=\{onRandomOpen\}><span>Pick<\/span><Shuffle size=\{15\} \/><\/button>/);
   assert.match(styles, /\.shelf-pick-action\{align-self:center;flex:0 0 auto\}/);
   assert.match(styles, /@media\(min-width:581px\)\{\.shelf-pick-action\{flex-direction:row-reverse;font-size:11px\}\}/);
@@ -2737,23 +2736,11 @@ test('numbered ranks stay on memberships and can differ between source shelves',
   assert.equal(mapped.mediaShelves.every((shelf) => shelf.numbered), true);
   assert.deepEqual(mapped.media[0].list_positions, { 'shelf-a': 2000, 'shelf-b': 5000 });
 });
-test('media drawer navigation follows item and shelf display order while skipping empty shelves', () => {
-  const shelves = [
-    { shelfId: 'first', itemIds: ['one', 'two'] },
-    { shelfId: 'empty', itemIds: [] },
-    { shelfId: 'last', itemIds: ['three', 'four'] },
-  ];
-
-  assert.deepEqual(getDrawerNavigationTargets({ shelfId: 'first', shelves }, 'two'), {
-    previous: { itemId: 'one', shelfId: 'first' },
-    next: { itemId: 'three', shelfId: 'last' },
-  });
-  assert.deepEqual(getDrawerNavigationTargets({ shelfId: 'last', shelves }, 'three'), {
-    previous: { itemId: 'two', shelfId: 'first' },
-    next: { itemId: 'four', shelfId: 'last' },
-  });
-  assert.deepEqual(getDrawerNavigationTargets({ shelfId: 'first', shelves }, 'one').previous, null);
-  assert.deepEqual(getDrawerNavigationTargets({ shelfId: 'last', shelves }, 'four').next, null);
+test('the media drawer retains the opening shelf for item moves without browsing buttons', async () => {
+  const app = await read('src/App.jsx');
+  assert.doesNotMatch(app, /aria-label="(?:Previous|Next) media item"/);
+  assert.match(app, /originShelfId=\{selectedMediaOriginShelfId\}/);
+  assert.match(app, /sourceShelves\.find\(\(shelf\) => shelf\.shelf_id === originShelfId\)/);
 });
 
 test('Easter egg matching uses provider IDs and punctuation-tolerant bounded title fallbacks', () => {
@@ -2904,9 +2891,9 @@ test('drawer quote is conditionally rendered above the poster and Fight Club use
   assert.match(publicCss, /\.drawer-poster>\.drawer-easter-quote\{[^}]*width:100%[^}]*text-align:center[^}]*overflow-wrap:anywhere/);
   assert.match(app, /function FightClubDialog[\s\S]*role="alertdialog"[\s\S]*aria-modal="true"[\s\S]*<button ref=\{buttonRef\}[^>]*>OK<\/button>/);
   assert.match(app, /function FightClubDialog[\s\S]*event\.key === 'Escape'[\s\S]*event\.key === 'Tab'[\s\S]*previouslyFocused\.focus\(\)/);
-  assert.match(app, /const openMediaDrawer = \(itemId, navigation = null, sequence = null, randomizerSelected = false\)/);
-  assert.match(app, /onOpen=\{\(itemId\) => openMedia\(itemId, drawerNavigation\)\}/);
-  assert.match(app, /openMedia\(picked\.item_id, navigation, null, true\)/);
+  assert.match(app, /const openMediaDrawer = \(itemId, originShelfId = null, sequence = null, randomizerSelected = false\)/);
+  assert.match(app, /onOpen=\{\(itemId\) => openMedia\(itemId, shelf\.shelf_id\)\}/);
+  assert.match(app, /openMedia\(picked\.item_id, originShelfId, null, true\)/);
   assert.match(app, /setRandomizerSelectionId\(null\)/);
   assert.doesNotMatch(app.match(/function FightClubDialog[\s\S]*?\n\}/)?.[0] || '', />Cancel</);
   assert.doesNotMatch(app, /window\.alert/);
