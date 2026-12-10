@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowDown,
-  ArrowUp,
   Bell,
   BookOpen,
   CalendarDays,
@@ -11,6 +9,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clapperboard,
   Film,
   Eye,
@@ -44,8 +43,8 @@ import {
 } from 'lucide-react';
 import { loadMediaSnapshot } from './data.js';
 import { appSiteUrl, consumeRecoverySessionFromUrl, loadAuthenticatedAccount, registerWithPassword, requestPasswordRecovery, signInWithPassword, signOut, signupRateLimitDetails, updateDisplayName, updatePassword } from './auth.js';
-import { loadCollectionLibraries, loadLibraryDeletionImpact, loadMediaDetails, loadPublicCollections, loadSectionDetails, mergeSectionSnapshot } from './supabase-data.js';
-import { bulkImportMedia, chooseDetailCandidate, choosePosterCandidate, copyShelfToLibrary, createCollaborativeShelfItem, createLibrary, createMediaItem, createShelf, deleteShelf, enrichSectionDetails, enrichSectionPosters, importCollectionBackup, moveShelfToLibrary, permanentlyDeleteLibrary, permanentlyDeleteMedia, replaceMediaShelfMemberships, reorderCollections, reorderLibraryShelves, reorderMainWatchlist, reorderShelfMedia, searchDetailCandidates, searchPosterCandidates, setMediaDeleted, setMediaStarRating, updateLibrary, updateMediaItem, updateShelf } from './media-write.js';
+import { loadCollectionLibraries, loadCompatibleShelves, loadLibraryDeletionImpact, loadMediaDetails, loadPublicCollections, loadSectionDetails, mergeSectionSnapshot } from './supabase-data.js';
+import { bulkImportMedia, chooseDetailCandidate, choosePosterCandidate, copyShelfToLibrary, createCollaborativeShelfItem, createLibrary, createMediaItem, createShelf, deleteShelf, enrichSectionDetails, enrichSectionPosters, importCollectionBackup, moveMediaToShelf, moveShelfToLibrary, permanentlyDeleteLibrary, permanentlyDeleteMedia, replaceMediaShelfMemberships, reorderCollectionLibraries, reorderCollections, reorderLibraryShelves, reorderMainWatchlist, reorderShelfMedia, searchDetailCandidates, searchDraftEnrichment, searchPosterCandidates, setMediaDeleted, setMediaStarRating, updateLibrary, updateMediaItem, updateShelf } from './media-write.js';
 import { approveProfile, createClub, deactivateProfile, deleteClub, listClubs, listProfiles, rejectProfile, renameClub, restoreProfile, setUserClubs } from './admin.js';
 import { matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from './star-rating.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from './shelf-membership.js';
@@ -57,7 +56,7 @@ import { acknowledgeShelfCollaboration, cancelFriendRequest, createMemberClub, i
 import { applyMainWatchlistInterest, applyReactionToSnapshot, mediaReactionIdentity, priorityInterestPresentation, setMediaLoveBatch, setMediaReaction } from './media-reactions.js';
 import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayName, personInitial } from './identity.js';
 import { clearCachedAccount, deleteCachedSection, invalidateLibrarySnapshot, readCachedSection, writeCachedSnapshot } from './section-cache.js';
-import { appendShelfSet, createShelfDraft, dropIntoSlot, insertBeside, membershipIdentity, moveToOverflow, moveToPosition, pairedShelfSegments, removeEmptyShelfSet, serializeShelfDraft, SHELF_SET_SIZE, validateShelfDraft } from './shelf-order.js';
+import { canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, SHELF_SET_SIZE, validateShelfDraft } from './shelf-order.js';
 import { getDrawerNavigationTargets } from './media-drawer-navigation.js';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
 import { observeNearbyPoster } from './poster-observer.js';
@@ -83,7 +82,7 @@ import {
   respondWatchlistRequest,
   watchlistRequestMessage,
 } from './watchlist-requests.js';
-import { bulkImportTerminology, copiedShelfName, filmLibrary, libraryDefaults, libraryMemoryKey, libraryTypeLabel, LIBRARY_TYPE_DETAILS, LIBRARY_TYPES, validateLibraryDraft } from './library-system.js';
+import { bulkImportTerminology, copiedShelfName, filmLibrary, libraryDefaults, libraryMemoryKey, libraryTypeLabel, LIBRARY_TYPE_DETAILS, LIBRARY_TYPES, sortLibraries, validateLibraryDraft } from './library-system.js';
 
 function cls(...values) {
   return values.filter(Boolean).join(' ');
@@ -417,7 +416,7 @@ function LibrarySelector({ libraries = [], selectedLibrary, onChange }) {
   }}>
     <summary ref={summaryRef} aria-haspopup="menu"><span className="library-selector-label"><SelectedTypeIcon size={15} /><span>{selectedLibrary?.name || 'Choose library'}</span></span><ChevronDown size={19} /></summary>
     <div className="library-title-menu" role="menu">
-      {libraries.filter((library) => !library.deleted_at).map((library) => {
+      {sortLibraries(libraries.filter((library) => !library.deleted_at)).map((library) => {
         const TypeIcon = library.type === 'screen' ? Film : library.type === 'book' ? BookOpen : library.type === 'game' ? Gamepad2 : ListOrdered;
         return <button
           type="button"
@@ -566,6 +565,8 @@ export default function App() {
   const [ownCollection, setOwnCollection] = useState(null);
   const [importDraft, setImportDraft] = useState(null);
   const [draggedCollectionId, setDraggedCollectionId] = useState(null);
+  const [collectionDropTarget, setCollectionDropTarget] = useState(null);
+  const [savingCollectionOrder, setSavingCollectionOrder] = useState(false);
   const [collectionsLoading, setCollectionsLoading] = useState(() => !sharedMode);
   const [collectionId, setCollectionId] = useState(null);
   const [collectionLoading, setCollectionLoading] = useState(false);
@@ -783,7 +784,7 @@ export default function App() {
           if (cached?.snapshot) {
             const hydrated = targetCollectionId === MAIN_WATCHLIST_ID
               ? applyPendingLoves(cached.snapshot)
-              : mergeLoadedSection(targetCollectionId, cached.snapshot);
+              : mergeLoadedSection(targetCollectionId, cached.snapshot, { fromCache: true });
             if (targetCollectionId === MAIN_WATCHLIST_ID) {
               snapshotCache.current.set(targetCollectionId, hydrated);
               mainWatchlistMemoryScope.current = mainWatchlistScopeKey;
@@ -852,11 +853,13 @@ export default function App() {
     }
   };
 
-  const mergeLoadedSection = (collectionId, loaded) => {
+  const mergeLoadedSection = (collectionId, loaded, { fromCache = false } = {}) => {
     const current = dataRef.current?.collectionId === collectionId
       ? dataRef.current
       : snapshotCache.current.get(collectionId);
-    const sectionSnapshot = current ? mergeSectionSnapshot(current, loaded) : loaded;
+    // A cached library can carry older navigation settings than the collection already on screen.
+    const incoming = fromCache && current?.libraries?.length ? { ...loaded, libraries: current.libraries } : loaded;
+    const sectionSnapshot = current ? mergeSectionSnapshot(current, incoming) : incoming;
     const scopedSnapshot = applyMainWatchlistInterest(
       sectionSnapshot,
       mainWatchlistMemoryScope.current === mainWatchlistScopeKey
@@ -923,7 +926,7 @@ export default function App() {
     let cached = null;
     if (!fresh && !sharedMode) {
       cached = await readCachedSection({ accountScope, collectionId: requestedCollectionId, section });
-      if (cached?.snapshot) mergeLoadedSection(requestedCollectionId, cached.snapshot);
+      if (cached?.snapshot) mergeLoadedSection(requestedCollectionId, cached.snapshot, { fromCache: true });
     }
 
     const network = fetchSection(requestedCollectionId, section, { fresh });
@@ -983,7 +986,7 @@ export default function App() {
       setLibraryLoadStates((current) => ({ ...current, [loadKey]: { status: 'restoring', error: '', requestId: operationId } }));
       cached = await readCachedSection({ accountScope, collectionId: requestedCollectionId, libraryId });
       if (cached?.snapshot) {
-        memory = mergeLoadedSection(requestedCollectionId, cached.snapshot);
+        memory = mergeLoadedSection(requestedCollectionId, cached.snapshot, { fromCache: true });
         selectIfCurrent(memory);
         if (!cached.stale) {
           setLibraryLoadStates((current) => current[loadKey]?.requestId === operationId
@@ -1040,6 +1043,31 @@ export default function App() {
     }
     if (!sharedMode) void deleteCachedSection({ accountScope, collectionId: requestedCollectionId, libraryId });
   };
+
+  const saveLibraryOrder = async (targetCollectionId, ordered) => {
+    await reorderCollectionLibraries(accessToken, targetCollectionId, ordered);
+    const current = dataRef.current;
+    if (current?.collectionId !== targetCollectionId) return;
+    const positions = new Map(ordered.map((id, index) => [id, index + 1]));
+    const next = {
+      ...current,
+      libraries: (current.libraries || []).map((library) => positions.has(library.id)
+        ? { ...library, navigationPosition: positions.get(library.id) }
+        : library),
+    };
+    dataRef.current = next;
+    setData(next);
+    cacheSnapshot(next, targetCollectionId);
+    await Promise.all(next.libraries.filter((library) => !next.loadedLibraries?.includes(library.id))
+      .map((library) => deleteCachedSection({ accountScope, collectionId: targetCollectionId, libraryId: library.id })));
+    setToast('Library order saved.');
+  };
+
+  const clearUnloadedShelfCaches = (collection, type) => Promise.all(
+    (collection.libraries || [])
+      .filter((library) => library.type === type && !collection.loadedLibraries?.includes(library.id))
+      .map((library) => deleteCachedSection({ accountScope, collectionId: collection.collectionId, libraryId: library.id })),
+  );
 
   const ensureSectionDetails = async (section, requestedLibraryId = dataRef.current?.selectedLibrary?.id) => {
     const current = dataRef.current;
@@ -1814,24 +1842,30 @@ export default function App() {
       throw error;
     }
   };
-  const dropCollection = async (targetCollectionId) => {
-    if (!isAdmin || !draggedCollectionId || draggedCollectionId === targetCollectionId) return;
-    const previous = [...collections];
+  const moveCollection = async (sourceId, targetId) => {
+    if (!isAdmin || savingCollectionOrder || sourceId === targetId) return;
     const ordered = [...collections];
-    const from = ordered.findIndex((collection) => collection.id === draggedCollectionId);
-    const to = ordered.findIndex((collection) => collection.id === targetCollectionId);
+    const from = ordered.findIndex((collection) => collection.id === sourceId);
+    const to = ordered.findIndex((collection) => collection.id === targetId);
     if (from < 0 || to < 0) return;
     ordered.splice(to, 0, ordered.splice(from, 1)[0]);
     setCollections(ordered);
-    setDraggedCollectionId(null);
+    setSavingCollectionOrder(true);
     try {
       await reorderCollections(account.session.access_token, ordered.map((collection) => collection.id));
       setToast('Collection order saved.');
     } catch {
-      setCollections(previous);
+      setCollections(collections);
       setToast('Collection order could not be saved.');
+    } finally {
+      setSavingCollectionOrder(false);
     }
   };
+  const clearCollectionDrag = () => {
+    setDraggedCollectionId(null);
+    setCollectionDropTarget(null);
+  };
+  const draggedCollectionIndex = displayedCollections.findIndex((collection) => collection.id === draggedCollectionId);
 
   return (
     <div className={cls('app-shell media-only-shell public-media-shell', navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell')}>
@@ -1844,9 +1878,38 @@ export default function App() {
         {!sharedMode && <nav>
           {data?.storage === 'supabase' && <button className={data.mainWatchlist ? 'active' : ''} onClick={() => selectCollection(MAIN_WATCHLIST_ID)}><ListOrdered size={17} />Main Watchlist</button>}
           <small className="collection-nav-label">COLLECTIONS</small>
-          {data?.storage === 'supabase' && displayedCollections.map((collection) => <button key={collection.id} draggable={isAdmin} className={collection.id === (collectionId || data?.collectionId) ? 'active' : ''} onClick={() => selectCollection(collection.id)} onDragStart={(event) => { if (!isAdmin) return; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', collection.id); setDraggedCollectionId(collection.id); }} onDragEnd={() => setDraggedCollectionId(null)} onDragOver={(event) => { if (isAdmin && draggedCollectionId) event.preventDefault(); }} onDrop={(event) => { event.preventDefault(); dropCollection(collection.id); }}>
-            <UserAvatar person={collectionOwnerIdentity(collection, userHub?.users, account?.profile)} size="nav" />{collection.title}
-          </button>)}
+          {data?.storage === 'supabase' && displayedCollections.map((collection, index) => {
+            const dropMarker = collectionDropTarget === collection.id && draggedCollectionIndex !== index
+              ? draggedCollectionIndex < index ? 'drop-after' : 'drop-before'
+              : '';
+            return <div className={cls('collection-nav-entry', dropMarker)} key={collection.id}
+              onDragOver={(event) => {
+                if (!isAdmin || !draggedCollectionId || savingCollectionOrder) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                setCollectionDropTarget(collection.id);
+              }}
+              onDragLeave={(event) => {
+                if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                setCollectionDropTarget((target) => target === collection.id ? null : target);
+              }}
+              onDrop={(event) => {
+                if (!draggedCollectionId) return;
+                event.preventDefault();
+                void moveCollection(draggedCollectionId, collection.id);
+                clearCollectionDrag();
+              }}>
+              <button draggable={isAdmin && !savingCollectionOrder} className={collection.id === (collectionId || data?.collectionId) ? 'active' : ''} onClick={() => selectCollection(collection.id)} onDragStart={(event) => {
+                if (!isAdmin || savingCollectionOrder) return;
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', collection.id);
+                setDraggedCollectionId(collection.id);
+              }} onDragEnd={clearCollectionDrag}>
+                <UserAvatar person={collectionOwnerIdentity(collection, userHub?.users, account?.profile)} size="nav" /><span>{collection.title}</span>
+              </button>
+              {isAdmin && <OrderButtons label={collection.title} canMoveUp={index > 0} canMoveDown={index < displayedCollections.length - 1} disabled={savingCollectionOrder} onMove={(direction) => moveCollection(collection.id, displayedCollections[index + direction].id)} />}
+            </div>;
+          })}
         </nav>}
         {sharedMode && <div className="sidebar-bottom">
           <div className="drive-state">
@@ -1883,7 +1946,7 @@ export default function App() {
         {error && <div className="error-banner">{sharedMode ? 'The shared collection could not refresh. Access may have been closed or revoked.' : `The public collection could not refresh: ${error}`}</div>}
 
         <main className={cls(collectionLoading && 'collection-loading')} aria-busy={collectionLoading}>
-          <MediaView key={data.collectionId} data={data} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
+          <MediaView key={data.collectionId} data={data} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
         </main>
         <footer><span>Published from Kit’s Local Media Room.</span><span className="provider-credits">Poster data from <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer">TMDB</a>, <a href="https://books.google.com/" target="_blank" rel="noreferrer">Google Books</a>, <a href="https://openlibrary.org/" target="_blank" rel="noreferrer">Open Library</a> and <a href="https://www.steamgriddb.com/" target="_blank" rel="noreferrer">SteamGridDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB.</span></footer>
       </div>
@@ -1893,13 +1956,24 @@ export default function App() {
           item={selectedMedia}
           randomizerSelected={selectedMedia.item_id === randomizerSelectionId}
           shelves={active(data.mainWatchlist ? data.mediaShelves : (data.mediaShelves || []).filter((shelf) => shelf.library_id ? shelf.library_id === selectedMedia.library_id : shelf.section === mediaSection(selectedMedia)))}
+          membershipShelves={active(data.mainWatchlist ? data.mediaShelves : (data.mediaShelves || []).filter((shelf) => {
+            const library = data.libraries?.find((entry) => entry.id === shelf.library_id);
+            return library ? !library.deleted_at && library.type === mediaSection(selectedMedia) : shelf.section === mediaSection(selectedMedia);
+          }))}
+          libraries={data.mainWatchlist ? [] : data.libraries}
+          originShelfId={selectedMediaNavigation?.shelfId}
+          onLoadShelves={!sharedMode && !data.mainWatchlist && data.libraries?.length ? () => loadCompatibleShelves(
+            data.collectionId,
+            data.libraries.filter((entry) => !entry.deleted_at && entry.type === mediaSection(selectedMedia)).map((entry) => entry.id),
+            accessToken,
+          ) : undefined}
           onClose={closeSelectedMedia}
           previousItem={drawerNavigationTargets.previous}
           nextItem={drawerNavigationTargets.next}
           onPrevious={() => navigateDrawer(drawerNavigationTargets.previous)}
           onNext={() => navigateDrawer(drawerNavigationTargets.next)}
           canEdit={canEditSelectedMedia}
-          canManageShelves={canEditCollection}
+          canManageShelves={canEditCollection && !selectedMedia.deleted_at}
           onStarRatingChange={(starRating) => saveStarRating(selectedMedia.database_id, starRating)}
           canReviewPoster={Boolean((canEditSelectedMedia || isAdmin) && !data.mainWatchlist && selectedMedia.type !== 'other')}
           onFindPosters={() => searchPosterCandidates(account.session.access_token, selectedMedia.database_id)}
@@ -1952,11 +2026,33 @@ export default function App() {
               throw error;
             }
           }}
-          onUpdateShelves={async (currentShelfIds, selectedShelfIds) => {
+          onMoveShelf={async (source, destination) => {
+            const result = await persistThenScheduleEasterEgg(
+              () => moveMediaToShelf(accessToken, selectedMedia.database_id, source.shelf_id, destination.shelf_id),
+              !selectedMedia.lists.includes(destination.shelf_id) && isWatchlistShelf(destination) ? () => triggerFightClubEasterEgg(selectedMedia) : null,
+            );
+            const current = dataRef.current;
+            if (current?.collectionId === data.collectionId) {
+              const next = {
+                ...current,
+                media: current.media.map((item) => item.database_id === selectedMedia.database_id ? {
+                  ...item,
+                  library_id: result.library_id,
+                  lists: result.memberships.map((membership) => membership.shelf_id),
+                  list_positions: Object.fromEntries(result.memberships.map((membership) => [membership.shelf_id, membership.position])),
+                } : item),
+              };
+              dataRef.current = next;
+              setData(next);
+              cacheSnapshot(next, next.collectionId);
+            }
+            snapshotCache.current.delete(MAIN_WATCHLIST_ID);
+            await clearUnloadedShelfCaches(data, mediaSection(selectedMedia));
+            setToast(`Moved to ${destination.name}.`);
+          }}
+          onUpdateShelves={async (currentShelfIds, selectedShelfIds, changedShelf) => {
             const previousData = data;
-            const addedToWatchlist = selectedShelfIds
-              .filter((shelfId) => !currentShelfIds.includes(shelfId))
-              .some((shelfId) => (data.mediaShelves || []).some((shelf) => shelf.shelf_id === shelfId && isWatchlistShelf(shelf)));
+            const addedToWatchlist = !currentShelfIds.includes(changedShelf.shelf_id) && isWatchlistShelf(changedShelf);
             const optimisticData = applyShelfMemberships(data, selectedMedia.database_id, selectedShelfIds);
             setData(optimisticData);
             cacheSnapshot(optimisticData, data.collectionId);
@@ -1966,14 +2062,15 @@ export default function App() {
                 () => replaceMediaShelfMemberships(account.session.access_token, selectedMedia.database_id, currentShelfIds, selectedShelfIds),
                 addedToWatchlist ? () => triggerFightClubEasterEgg(selectedMedia) : null,
               );
-              setToast('Shelf membership saved.');
-              await refresh({ fresh: true });
             } catch (error) {
               setData((currentData) => currentData?.collectionId === previousData.collectionId ? previousData : currentData);
               cacheSnapshot(previousData, previousData.collectionId);
               setToast('Shelf membership could not be saved. Previous shelves restored.');
               throw error;
             }
+            await clearUnloadedShelfCaches(data, mediaSection(selectedMedia));
+            setToast('Shelf membership saved.');
+            void refresh({ fresh: true }).catch(() => setToast('Shelf membership saved. Reload to refresh shelf positions.'));
           }}
           canReact={canReact}
           currentUserId={account?.profile?.id}
@@ -2174,7 +2271,7 @@ function StarRating({ value, editable = false, onChange, label = 'Star rating' }
   </span>;
 }
 
-function MediaView({ data, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
+function MediaView({ data, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onSaveLibraryOrder, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
   const [section, setSection] = useState(() => data.selectedLibrary?.type || (MEDIA_SECTIONS.has(initialSection) ? initialSection : 'screen'));
   const [query, setQuery] = useState('');
   const [listFilters, setListFilters] = useState([]);
@@ -2256,9 +2353,9 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
     : null;
   const addMediaShelves = collaborativeAddShelf ? [collaborativeAddShelf] : shelves;
   const items = [...active(data.media), ...optimisticMediaItems]
-    .filter((item) => data.mainWatchlist || (currentLibrary ? item.library_id === currentLibrary.id : mediaSection(item) === section))
+    .filter((item) => data.mainWatchlist || (currentLibrary ? item.library_id === currentLibrary.id || item.lists?.some((id) => shelfIndex.has(id)) : mediaSection(item) === section))
     .map((item) => ({ ...item, reactionControl: { canReact, currentUserId, onReaction } }));
-  const deletedMedia = (data.media || []).filter((item) => item.deleted_at);
+  const deletedMedia = (data.media || []).filter((item) => item.deleted_at && (!currentLibrary || item.library_id === currentLibrary.id));
   const deletedShelves = (data.mediaShelves || []).filter((shelf) => shelf.deleted_at);
   const binCount = deletedMedia.length + deletedShelves.length + binLibraries.length;
   const formats = unique(items.flatMap(mediaDisplayTags)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -2695,7 +2792,7 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
           creatingShelfRequestRef.current = false;
         }
       }} />}
-      {addingMedia && <AddMediaDialog section={section} terminology={currentLibrary} shelves={addMediaShelves} initialShelfIds={addToShelfIds} fixedShelf={Boolean(collaborativeAddShelf)} onClose={() => { setAddingMedia(false); setAddToShelfIds([]); }} onSave={(item, shelfIds, priorityWatch) => {
+      {addingMedia && <AddMediaDialog accessToken={accessToken} section={section} terminology={currentLibrary} shelves={addMediaShelves} initialShelfIds={addToShelfIds} fixedShelf={Boolean(collaborativeAddShelf)} onClose={() => { setAddingMedia(false); setAddToShelfIds([]); }} onSave={(item, shelfIds, priorityWatch) => {
         const temporaryId = `optimistic-${Date.now()}`;
         const temporaryItem = { ...item, item_id: temporaryId, database_id: temporaryId, collection_id: data.collectionId, library_id: currentLibrary.id, lists: shelfIds, list_positions: Object.fromEntries(shelfIds.map((id) => [id, OPTIMISTIC_APPEND_POSITION])), interests: [], likes: [], priorities: [], optimistic: true, created_at: new Date().toISOString() };
         setOptimisticMediaItems((rows) => [...rows, temporaryItem]);
@@ -2833,7 +2930,7 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
           notify('The items could not be imported. Apply the latest Supabase migration and try again.');
         });
       }} />}
-      {libraryEditor && <LibraryEditorDialog library={libraryEditor.id ? libraryEditor : null} initialType={libraryEditor.type} libraries={data.libraries || []} hasHistory={Boolean(libraryEditor.id && ((data.mediaShelves || []).some((shelf) => shelf.library_id === libraryEditor.id) || (data.media || []).some((item) => item.library_id === libraryEditor.id)))} onClose={() => setLibraryEditor(null)} onSave={saveLibrary} />}
+      {libraryEditor && <LibraryEditorDialog library={libraryEditor.id ? libraryEditor : null} initialType={libraryEditor.type} libraries={data.libraries || []} hasHistory={Boolean(libraryEditor.id && ((data.mediaShelves || []).some((shelf) => shelf.library_id === libraryEditor.id) || (data.media || []).some((item) => item.library_id === libraryEditor.id)))} onClose={() => setLibraryEditor(null)} onSave={saveLibrary} onSaveOrder={onSaveLibraryOrder} />}
     </div>
   );
 }
@@ -2946,7 +3043,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, 
       <div className={cls('shelf-actions', pagerOnlyActions && 'pager-only')}>
         <span className="shelf-mobile-top-row">
           <span className="shelf-action-group shelf-edit-actions">{canEdit && <button aria-label={`Edit ${shelf.name}`} onClick={() => onRename({ canArrange: arrangeItems.length > 1, onArrange: () => setArranging(true) })}><Pencil size={15} /></button>}{canEdit && !shelf.required && <button className="delete-shelf" aria-label={`Move ${shelf.name} to Bin`} onClick={onDelete}><Trash2 size={15} /></button>}{canCopy && <button className="copy-foreign-shelf" aria-label={`Copy ${shelf.name} to your collection`} title="Copy shelf" onClick={onCopy}><Copy size={15} /><span>Copy shelf</span></button>}</span>
-          <span className="shelf-action-group shelf-order-actions">{canReorderShelf && <button aria-label={`Move ${shelf.name} up`} title="Move shelf up" disabled={!canMoveUp} onClick={() => moveShelfWithViewport(-1)}><ArrowUp size={15} /></button>}{canReorderShelf && <button aria-label={`Move ${shelf.name} down`} title="Move shelf down" disabled={!canMoveDown} onClick={() => moveShelfWithViewport(1)}><ArrowDown size={15} /></button>}</span>
+          <span className="shelf-action-group shelf-order-actions">{canReorderShelf && <button aria-label={`Move ${shelf.name} up`} title="Move shelf up" disabled={!canMoveUp} onClick={() => moveShelfWithViewport(-1)}><ChevronUp size={15} /></button>}{canReorderShelf && <button aria-label={`Move ${shelf.name} down`} title="Move shelf down" disabled={!canMoveDown} onClick={() => moveShelfWithViewport(1)}><ChevronDown size={15} /></button>}</span>
         </span>
         <span className="shelf-mobile-bottom-row">
           <button type="button" className="button random-pick shelf-pick-action" disabled={!items.length} aria-label={`Pick randomly from ${shelf.name}`} onClick={onRandomOpen}><span>Pick</span><Shuffle size={15} /></button>
@@ -2967,17 +3064,36 @@ function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, 
   </section>;
 }
 
+function OrderButtons({ label, canMoveUp, canMoveDown, onMove, disabled }) {
+  return <span className="order-buttons">
+    <button type="button" aria-label={`Move ${label} up`} title="Move up" disabled={disabled || !canMoveUp} onClick={(event) => onMove(-1, event)}><ChevronUp size={15} /></button>
+    <button type="button" aria-label={`Move ${label} down`} title="Move down" disabled={disabled || !canMoveDown} onClick={(event) => onMove(1, event)}><ChevronDown size={15} /></button>
+  </span>;
+}
+
 function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
-  useEscape(onClose);
   const [history, setHistory] = useState(() => ({ past: [], present: createShelfDraft(items), future: [] }));
   const [saving, setSaving] = useState(false);
-  const [draggedItemId, setDraggedItemId] = useState(null);
+  const [drag, setDrag] = useState(null);
   const [positionDrafts, setPositionDrafts] = useState({});
   const [feedback, setFeedback] = useState([]);
+  useEscape(onClose, !saving);
   const draft = history.present;
-  const applyDraft = (updater) => {
+  const sets = canonicalSets(draft.items);
+  const orderListRef = useRef(null);
+  const moveByButton = (identity, position, direction, event) => {
+    move(identity, position + direction);
+    if (event.detail !== 0) return;
+    window.requestAnimationFrame(() => {
+      const row = Array.from(orderListRef.current?.querySelectorAll('[data-arrange-item]') || []).find((entry) => entry.dataset.arrangeItem === identity);
+      const buttons = row?.querySelectorAll('.order-buttons button');
+      const button = buttons?.[direction < 0 ? 0 : 1];
+      (button?.disabled ? buttons[direction < 0 ? 1 : 0] : button)?.focus();
+    });
+  };
+  const move = (identity, position) => {
     setHistory((current) => {
-      const next = updater(current.present);
+      const next = moveToPosition(current.present, identity, position);
       return next === current.present ? current : { past: [...current.past, current.present], present: next, future: [] };
     });
     setFeedback([]);
@@ -2992,47 +3108,65 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
     setPositionDrafts({});
     setFeedback([]);
   };
-  const startDrag = (event, item) => { const identity = membershipIdentity(item); event.dataTransfer.setData('text/plain', identity); event.dataTransfer.effectAllowed = 'move'; setDraggedItemId(identity); };
-  const droppedIdentity = (event) => draggedItemId || event.dataTransfer.getData('text/plain');
-  const commitPosition = (item) => {
-    const identity = membershipIdentity(item);
+  const commitPosition = (identity) => {
     const raw = positionDrafts[identity];
+    if (raw === undefined) return;
     const position = Number(raw);
-    if (!/^\d+$/.test(raw || '') || !Number.isInteger(position) || position < 1 || position > draft.sets.length * SHELF_SET_SIZE) setFeedback([`Enter a whole position from 1 to ${draft.sets.length * SHELF_SET_SIZE}.`]);
-    else applyDraft((current) => moveToPosition(current, identity, position));
+    if (!/^\d+$/.test(raw) || position < 1 || position > draft.items.length) setFeedback([`Enter a whole position from 1 to ${draft.items.length}.`]);
+    else move(identity, position);
     setPositionDrafts((current) => { const next = { ...current }; delete next[identity]; return next; });
-  };
-  const renderItem = (item, setIndex, slotIndex = null) => {
-    const identity = membershipIdentity(item);
-    const position = slotIndex === null ? null : setIndex * SHELF_SET_SIZE + slotIndex + 1;
-    return <div className={cls('arrange-entry', draggedItemId === identity && 'dragging')} draggable onDragStart={(event) => startDrag(event, item)} onDragEnd={() => setDraggedItemId(null)}>
-      <span className={cls('insert-target before', draggedItemId && 'enabled')} aria-label={`Insert before ${item.title}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); applyDraft((current) => insertBeside(current, droppedIdentity(event), identity, 'before')); setDraggedItemId(null); }} />
-      <GripVertical className="arrange-grip" size={14} />
-      {position === null ? <span className="overflow-mark">+</span> : <input className="arrange-position" aria-label={`Position for ${item.title}`} inputMode="numeric" value={positionDrafts[identity] ?? position} onFocus={() => setPositionDrafts((current) => ({ ...current, [identity]: String(position) }))} onChange={(event) => setPositionDrafts((current) => ({ ...current, [identity]: event.target.value.replace(/\D/g, '') }))} onBlur={() => commitPosition(item)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />}
-      {item.poster_url ? <img src={cardPosterUrl(item.poster_url)} alt="" /> : <span className="arrange-poster-fallback"><Clapperboard size={13} /></span>}<strong>{cleanImportedMediaTitle(item.title)}</strong>{position !== null && <small className="slot-label">{position}</small>}
-      <span className={cls('insert-target after', draggedItemId && 'enabled')} aria-label={`Insert after ${item.title}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); applyDraft((current) => insertBeside(current, droppedIdentity(event), identity, 'after')); setDraggedItemId(null); }} />
-    </div>;
   };
   const renderSet = (set, setIndex) => {
     const start = setIndex * SHELF_SET_SIZE + 1;
-    const itemCount = set.slots.filter(Boolean).length + set.overflow.length;
-    return <section className={cls('arrange-set', set.overflow.length && 'has-overflow')} key={setIndex}><header><span><b>Set {setIndex + 1}</b><small>Positions {start}{'\u2013'}{start + SHELF_SET_SIZE - 1}</small></span><span className="arrange-set-summary"><em>{itemCount} / 7 items</em>{itemCount === 0 && draft.sets.length > 1 && <button type="button" aria-label={`Delete empty Set ${setIndex + 1}`} title="Delete empty set" onClick={() => applyDraft((current) => removeEmptyShelfSet(current, setIndex))}><Trash2 size={13} /></button>}</span></header>
-      <ol className="arrange-slots">{set.slots.map((item, slotIndex) => <li className={item ? 'filled' : 'empty'} key={slotIndex} onDragOver={(event) => { if (!item) event.preventDefault(); }} onDrop={(event) => { if (item) return; event.preventDefault(); applyDraft((current) => dropIntoSlot(current, droppedIdentity(event), setIndex, slotIndex)); setDraggedItemId(null); }}>{item ? renderItem(item, setIndex, slotIndex) : <span className="empty-slot"><b>{start + slotIndex}</b><small>Empty position</small></span>}</li>)}</ol>
-      <div className={cls('arrange-overflow', set.overflow.length && 'active')} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); applyDraft((current) => moveToOverflow(current, droppedIdentity(event), setIndex)); setDraggedItemId(null); }}><header><span>Temporary overflow</span>{set.overflow.length > 0 && <small>Move every item into a numbered position before saving.</small>}</header>{set.overflow.map((item) => <div key={membershipIdentity(item)}>{renderItem(item, setIndex)}</div>)}{!set.overflow.length && <small>Drop here to hold an item in this set.</small>}</div>
+    return <section className="arrange-set" key={setIndex}>
+      <header><span><b>Set {setIndex + 1}</b><small>Positions {start}–{start + set.length - 1}</small></span></header>
+      <ol className="arrange-slots" start={start}>{set.map((item, slotIndex) => {
+        const identity = membershipIdentity(item);
+        const title = cleanImportedMediaTitle(item.title);
+        const position = start + slotIndex;
+        const dropMarker = drag?.target === position && drag.position !== position
+          ? drag.position < position ? 'drop-after' : 'drop-before'
+          : '';
+        return <li key={identity} data-arrange-item={identity} className={cls('arrange-entry', drag?.identity === identity && 'dragging', dropMarker)}
+          draggable={!saving} onDragStart={(event) => {
+            event.dataTransfer.setData('text/plain', identity);
+            event.dataTransfer.effectAllowed = 'move';
+            setDrag({ identity, position });
+          }} onDragEnd={() => setDrag(null)}
+          onDragOver={(event) => {
+            if (!drag || saving) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            if (drag.target !== position) setDrag({ ...drag, target: position });
+          }} onDragLeave={(event) => {
+            if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+            setDrag((current) => current?.target === position ? { ...current, target: null } : current);
+          }} onDrop={(event) => {
+            if (!drag || saving) return;
+            event.preventDefault();
+            move(drag.identity, position);
+            setDrag(null);
+          }}>
+          <GripVertical className="arrange-grip" size={14} aria-hidden="true" />
+          <input className="arrange-position" aria-label={`Position for ${title}`} inputMode="numeric" disabled={saving} value={positionDrafts[identity] ?? position} onChange={(event) => setPositionDrafts((current) => ({ ...current, [identity]: event.target.value.replace(/\D/g, '') }))} onBlur={() => commitPosition(identity)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+          {item.poster_url ? <img src={cardPosterUrl(item.poster_url)} alt="" draggable={false} /> : <span className="arrange-poster-fallback"><Clapperboard size={13} /></span>}
+          <strong title={title}>{title}</strong>
+          <OrderButtons label={title} canMoveUp={position > 1} canMoveDown={position < draft.items.length} disabled={saving} onMove={(direction, event) => moveByButton(identity, position, direction, event)} />
+        </li>;
+      })}</ol>
     </section>;
   };
   const errors = feedback.length ? feedback : validateShelfDraft(draft);
-  return createPortal(<div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="media-edit-dialog arrange-dialog fixed-set-arranger" role="dialog" aria-modal="true" aria-labelledby="arrange-fixed-shelf-title"><button className="close" type="button" onClick={onClose} aria-label="Close arranger"><X /></button><span className="eyebrow">ARRANGE SHELF</span><h2 id="arrange-fixed-shelf-title">{shelf.name}</h2>
-    <div className="arrange-history" role="toolbar" aria-label="Arrangement history"><button type="button" disabled={!history.past.length} onClick={undo}><Undo2 size={14} />Undo</button><button type="button" disabled={!history.future.length} onClick={redo}><Redo2 size={14} />Redo</button></div>
-    <div className="arrange-lanes">
+  return createPortal(<div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><section className="media-edit-dialog arrange-dialog fixed-set-arranger" role="dialog" aria-modal="true" aria-labelledby="arrange-fixed-shelf-title"><button className="close" type="button" onClick={onClose} disabled={saving} aria-label="Close arranger"><X /></button><span className="eyebrow">ARRANGE SHELF</span><h2 id="arrange-fixed-shelf-title">{shelf.name}</h2>
+    <div className="arrange-history" role="toolbar" aria-label="Arrangement history"><button type="button" disabled={saving || !history.past.length} onClick={undo}><Undo2 size={14} />Undo</button><button type="button" disabled={saving || !history.future.length} onClick={redo}><Redo2 size={14} />Redo</button></div>
+    <div className="arrange-lanes" ref={orderListRef}>
       <div className="arrange-lane-headings"><h3>ROW 1 SETS</h3><h3>ROW 2 SETS</h3></div>
-      {Array.from({ length: Math.ceil(draft.sets.length / 2) }, (_, pairIndex) => <div className="arrange-set-pair" key={pairIndex}>
-        {draft.sets.slice(pairIndex * 2, pairIndex * 2 + 2).map((set, offset) => renderSet(set, pairIndex * 2 + offset))}
+      {Array.from({ length: Math.ceil(sets.length / 2) }, (_, pairIndex) => <div className="arrange-set-pair" key={pairIndex}>
+        {sets.slice(pairIndex * 2, pairIndex * 2 + 2).map((set, offset) => renderSet(set, pairIndex * 2 + offset))}
       </div>)}
     </div>
-    <button className="add-arrange-set" type="button" onClick={() => applyDraft(appendShelfSet)}><Plus size={13} />Add next set</button>
     {errors.length > 0 && <div className="arrange-validation" role="alert"><strong>Before this shelf can be saved:</strong><ul>{errors.map((error) => <li key={error}>{error}</li>)}</ul></div>}
-    <div className="dialog-actions"><button className="text-button" onClick={onClose}>Cancel</button><Button disabled={saving || errors.length > 0} onClick={async () => { const validation = validateShelfDraft(draft); setFeedback(validation); if (validation.length) return; setSaving(true); try { await onSave(serializeShelfDraft(draft)); onClose(); } catch (error) { setFeedback([error?.message ? `The shelf order could not be saved: ${error.message}` : 'The shelf order could not be saved. Your draft is still here; try again or cancel to restore the last saved order.']); } finally { setSaving(false); } }}>{saving ? 'Saving...' : 'Save order'}</Button></div>
+    <div className="dialog-actions"><button className="text-button" onClick={onClose} disabled={saving}>Cancel</button><Button disabled={saving || errors.length > 0} onClick={async () => { const validation = validateShelfDraft(draft); setFeedback(validation); if (validation.length) return; setSaving(true); try { await onSave(serializeShelfDraft(draft)); onClose(); } catch (error) { setFeedback([error?.message ? `The shelf order could not be saved: ${error.message}` : 'The shelf order could not be saved. Your draft is still here; try again or cancel to restore the last saved order.']); } finally { setSaving(false); } }}>{saving ? 'Saving...' : 'Save order'}</Button></div>
   </section></div>, document.body);
 }
 
@@ -3185,10 +3319,8 @@ function MediaCard({ item, shelfRank = null, eagerPoster = false, onClick, canRa
   );
 }
 
-function MediaDrawer({ item, randomizerSelected = false, shelves, onClose, previousItem, nextItem, onPrevious, onNext, canEdit, canManageShelves = canEdit, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
+function MediaDrawer({ item, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, previousItem, nextItem, onPrevious, onNext, canEdit, canManageShelves = canEdit, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
   const [editing, setEditing] = useState(false);
-  const [optimisticShelves, setOptimisticShelves] = useState(item.lists || []);
-  const optimisticShelvesRef = useRef(item.lists || []);
   const [optimisticOwned, setOptimisticOwned] = useState(Boolean(item.owned));
   const [posterCandidates, setPosterCandidates] = useState(null);
   const [posterReviewBusy, setPosterReviewBusy] = useState(false);
@@ -3200,7 +3332,6 @@ function MediaDrawer({ item, randomizerSelected = false, shelves, onClose, previ
   currentItemId.current = item.database_id;
   useEscape(onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest);
   useEffect(() => { setOptimisticOwned(Boolean(item.owned)); }, [item.owned, item.database_id]);
-  useEffect(() => { optimisticShelvesRef.current = item.lists || []; setOptimisticShelves(item.lists || []); }, [item.lists, item.database_id]);
   useEffect(() => {
     setPosterCandidates(null);
     setPosterReviewBusy(false);
@@ -3211,21 +3342,6 @@ function MediaDrawer({ item, randomizerSelected = false, shelves, onClose, previ
   const tags = mediaDisplayTags(item);
   const title = cleanImportedMediaTitle(item.title);
   const easterEggQuote = drawerQuoteFor(item, { randomizer: randomizerSelected });
-  const toggleShelf = (shelfId) => {
-    const previousShelves = [...optimisticShelvesRef.current];
-    const nextShelves = previousShelves.includes(shelfId)
-      ? previousShelves.filter((id) => id !== shelfId)
-      : [...previousShelves, shelfId];
-    optimisticShelvesRef.current = nextShelves;
-    setOptimisticShelves(nextShelves);
-    onUpdateShelves(previousShelves, nextShelves).catch(() => {
-      if (optimisticShelvesRef.current === nextShelves) {
-        optimisticShelvesRef.current = previousShelves;
-        setOptimisticShelves(previousShelves);
-      }
-    });
-  };
-
   return (
     <div className="drawer-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <aside className="media-drawer public-drawer">
@@ -3284,7 +3400,7 @@ function MediaDrawer({ item, randomizerSelected = false, shelves, onClose, previ
         await onUpdate(changes);
         setEditing(false);
       }} />}
-      {shelvesOpen && <ShelfMembershipDialog collectionTitle={sourceCollectionTitle} itemTitle={title} shelves={shelves} selectedShelfIds={optimisticShelves} canEdit={canManageShelves} onToggle={toggleShelf} onClose={() => setShelvesOpen(false)} />}
+      {shelvesOpen && <ShelfMembershipDialog key={item.database_id} collectionTitle={sourceCollectionTitle} itemTitle={title} shelves={membershipShelves} libraries={libraries} originShelfId={originShelfId} selectedShelfIds={item.lists || []} canEdit={canManageShelves} onLoad={onLoadShelves} onUpdate={onUpdateShelves} onMove={onMoveShelf} onClose={() => setShelvesOpen(false)} />}
       {posterReviewOpen && <PosterEnrichmentDialog item={item} candidates={posterCandidates} busy={posterReviewBusy} error={posterReviewError} onClose={() => setPosterReviewOpen(false)} onLoad={async () => { const requestedItemId = item.database_id; setPosterReviewBusy(true); setPosterReviewError(''); try { const result = await onFindPosters(); if (currentItemId.current === requestedItemId) setPosterCandidates(result?.candidates || []); } catch (error) { if (currentItemId.current === requestedItemId) setPosterReviewError(error?.message || 'Provider candidates could not be loaded.'); } finally { if (currentItemId.current === requestedItemId) setPosterReviewBusy(false); } }} onChoose={(candidate) => { setPosterReviewOpen(false); setPosterReviewBusy(false); setPosterReviewError(''); onChoosePoster(candidate.poster_url).catch(() => null); }} />}
       {detailReviewOpen && <DetailEnrichmentDialog item={item} onClose={() => setDetailReviewOpen(false)} onLoad={onFindDetails} onChoose={async (candidate) => { await onChooseDetails(candidate); setDetailReviewOpen(false); }} />}
       {watchlistRequest && <WatchlistRequestDialog request={watchlistRequest} shelves={shelves} busy={watchlistRequestBusy} onRespond={onRespondWatchlistRequest} onDismiss={onDismissWatchlistRequest} />}
@@ -3351,59 +3467,144 @@ function WatchlistRequestDialog({ request, shelves, busy, onRespond, onDismiss }
   );
 }
 
-function ShelfMembershipDialog({ collectionTitle, itemTitle, shelves, selectedShelfIds, canEdit, onToggle, onClose }) {
-  useEscape(onClose);
-  const visibleShelves = canEdit ? shelves : shelves.filter((shelf) => selectedShelfIds.includes(shelf.shelf_id));
+function ShelfMembershipDialog({ collectionTitle, itemTitle, shelves, libraries, originShelfId, selectedShelfIds, canEdit, onLoad, onUpdate, onMove, onClose }) {
+  const [loadedShelves, setLoadedShelves] = useState(null);
+  const [loading, setLoading] = useState(Boolean(onLoad));
+  const [loadError, setLoadError] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [moveSourceId, setMoveSourceId] = useState('');
+  const [moveDestinationId, setMoveDestinationId] = useState('');
+  useEscape(onClose, !busy);
+  const load = async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      setLoadedShelves(await onLoad());
+    } catch {
+      setLoadError('The full shelf list could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { if (onLoad) void load(); }, []);
+
+  const visibleShelves = (loadedShelves || shelves).filter((shelf) => canEdit || selectedShelfIds.includes(shelf.shelf_id));
+  const orderedLibraries = sortLibraries((libraries || []).filter((library) => !library.deleted_at));
+  const knownLibraries = new Set(orderedLibraries.map((library) => library.id));
+  const groups = orderedLibraries.map((library) => ({
+    id: library.id, name: library.name, shelves: visibleShelves.filter((shelf) => shelf.library_id === library.id),
+  })).filter((group) => group.shelves.length);
+  const ungrouped = visibleShelves.filter((shelf) => !knownLibraries.has(shelf.library_id));
+  if (ungrouped.length) groups.push({ id: 'other-shelves', name: '', shelves: ungrouped });
+
+  const options = groups.flatMap((group) => group.shelves);
+  const sourceShelves = options.filter((shelf) => selectedShelfIds.includes(shelf.shelf_id));
+  const destinationShelves = options.filter((shelf) => shelf.shelf_id !== moveSourceId);
+  const changeMemberships = async (action, failure) => {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+      setMoveSourceId('');
+      setMoveDestinationId('');
+    } catch (requestError) {
+      setError(requestError?.message || failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggle = (shelf) => {
+    const id = shelf.shelf_id;
+    const next = selectedShelfIds.includes(id) ? selectedShelfIds.filter((value) => value !== id) : [...selectedShelfIds, id];
+    void changeMemberships(() => onUpdate(selectedShelfIds, next, shelf), 'The shelf membership could not be changed.');
+  };
+  const shelfOptions = (available) => groups.map((group) => {
+    const entries = group.shelves.filter((shelf) => available.includes(shelf));
+    if (!entries.length) return null;
+    const choices = entries.map((shelf) => <option value={shelf.shelf_id} key={shelf.shelf_id}>{shelf.name}</option>);
+    return group.name ? <optgroup label={group.name} key={group.id}>{choices}</optgroup> : choices;
+  });
   return createPortal(
-    <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}>
       <section className="media-edit-dialog shelf-membership-dialog" role="dialog" aria-modal="true" aria-labelledby="shelf-membership-title">
-        <button className="close" type="button" onClick={onClose} aria-label="Close shelves"><X /></button>
+        <button className="close" type="button" onClick={onClose} disabled={busy} aria-label="Close shelves"><X /></button>
         <span className="eyebrow">{collectionTitle}</span>
         <h2 id="shelf-membership-title">Shelves</h2>
         <p className="dialog-intro">{canEdit ? `Choose the shelves containing ${itemTitle}.` : `Shelves containing ${itemTitle}.`}</p>
-        <div className="drawer-lists public-shelf-list">
-          {visibleShelves.length
-            ? visibleShelves.map((shelf) => canEdit
-              ? <button type="button" className={cls('public-shelf-chip', selectedShelfIds.includes(shelf.shelf_id) && 'active')} aria-pressed={selectedShelfIds.includes(shelf.shelf_id)} onClick={() => onToggle(shelf.shelf_id)} key={shelf.shelf_id}>{selectedShelfIds.includes(shelf.shelf_id) ? <Check size={13} /> : <Plus size={13} />}{shelf.name}</button>
-              : <span className="public-shelf-chip active" key={shelf.shelf_id}><Check size={13} />{shelf.name}</span>)
-            : <small>No public shelf membership.</small>}
+        <div className="shelf-membership-list">
+          {groups.map((group) => <section key={group.id}>
+            {group.name && <h3>{group.name}</h3>}
+            <div className="drawer-lists public-shelf-list">{group.shelves.map((shelf) => canEdit
+              ? <button type="button" className={cls('public-shelf-chip', selectedShelfIds.includes(shelf.shelf_id) && 'active')} aria-pressed={selectedShelfIds.includes(shelf.shelf_id)} disabled={busy || Boolean(moveSourceId)} onClick={() => toggle(shelf)} key={shelf.shelf_id}>{selectedShelfIds.includes(shelf.shelf_id) ? <Check size={13} /> : <Plus size={13} />}{shelf.name}</button>
+              : <span className="public-shelf-chip active" key={shelf.shelf_id}><Check size={13} />{shelf.name}</span>)}</div>
+          </section>)}
+          {loading && <small role="status">Loading shelves…</small>}
+          {!loading && !loadError && !groups.length && <small>{canEdit ? 'No compatible shelves.' : 'No public shelf membership.'}</small>}
         </div>
-        <div className="dialog-actions"><Button className="primary" onClick={onClose}>Done</Button></div>
+        {loadError && <p className="auth-error">{loadError} <button type="button" className="text-button" onClick={load}>Try again</button></p>}
+        {moveSourceId && <form className="item-shelf-move" onSubmit={(event) => {
+          event.preventDefault();
+          const source = sourceShelves.find((shelf) => shelf.shelf_id === moveSourceId);
+          const destination = destinationShelves.find((shelf) => shelf.shelf_id === moveDestinationId);
+          if (busy || !source || !destination) return;
+          void changeMemberships(() => onMove(source, destination), 'The item could not be moved.');
+        }}>
+          <div>
+            <label>From shelf<select value={moveSourceId} disabled={busy} onChange={(event) => { setMoveSourceId(event.target.value); setMoveDestinationId(''); }}>{shelfOptions(sourceShelves)}</select></label>
+            <label>To shelf<select value={moveDestinationId} disabled={busy} onChange={(event) => setMoveDestinationId(event.target.value)}><option value="">Choose shelf</option>{shelfOptions(destinationShelves)}</select></label>
+          </div>
+          <p className="dialog-intro">The item’s other shelf memberships stay in place.</p>
+          <div className="dialog-actions"><button type="button" className="text-button" disabled={busy} onClick={() => { setMoveSourceId(''); setMoveDestinationId(''); setError(''); }}>Cancel move</button><Button type="submit" icon={Redo2} disabled={busy || !moveDestinationId}>{busy ? 'Moving…' : 'Move item'}</Button></div>
+        </form>}
+        {error && <p className="auth-error" role="alert">{error}</p>}
+        {!moveSourceId && <div className="dialog-actions">
+          {canEdit && loadedShelves && sourceShelves.length > 0 && options.length > 1 && <Button className="quiet-button" icon={Redo2} disabled={busy} onClick={() => { setError(''); setMoveSourceId(sourceShelves.find((shelf) => shelf.shelf_id === originShelfId)?.shelf_id || sourceShelves[0].shelf_id); }}>Move item</Button>}
+          <Button className="primary" onClick={onClose} disabled={busy}>Done</Button>
+        </div>}
       </section>
     </div>,
     document.body,
   );
 }
 
-function PosterEnrichmentDialog({ item, candidates, busy, error, onClose, onLoad, onChoose }) {
+function PosterEnrichmentDialog({ item, candidates, busy, error, onClose, onLoad, onChoose, draft = false }) {
   useEscape(onClose);
   useEffect(() => { if (candidates === null && !busy) onLoad(); }, []);
   return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="media-edit-dialog enrichment-dialog">
     <button className="close" onClick={onClose} aria-label="Close poster enrichment"><X /></button><span className="eyebrow">ENRICH POSTER</span><h2>{cleanImportedMediaTitle(item.title)}</h2>
-    <p className="dialog-intro">Choose the correct artwork. Nothing is saved until you select an option.</p>
+    <p className="dialog-intro">{draft ? 'Choose artwork to preview in your draft.' : 'Choose the correct artwork. Nothing is saved until you select an option.'}</p>
     {busy && candidates === null && <p className="enrichment-loading">Finding poster options…</p>}
-    {candidates?.length > 0 && <div className="poster-candidate-grid">{candidates.map((candidate) => <button key={`${candidate.provider}-${candidate.id}`} disabled={busy} onClick={() => onChoose(candidate)}><img src={candidate.poster_url} alt="" /><span>{candidate.title}{candidate.year ? ` (${candidate.year})` : ''}</span><small>{candidate.provider}</small></button>)}</div>}
+    {candidates?.length > 0 && <div className="poster-candidate-grid">{candidates.map((candidate) => <button key={`${candidate.provider}-${candidate.id}`} disabled={busy} onClick={() => onChoose(candidate)}><img src={candidate.poster_url} alt={`Poster for ${candidate.title}`} /><span>{candidate.title}{candidate.year ? ` (${candidate.year})` : ''}</span><small>{candidate.provider}</small></button>)}</div>}
     {candidates?.length === 0 && !busy && <Empty>No poster options were found.</Empty>}{error && <p className="auth-error">{error}</p>}
     <div className="dialog-actions"><button className="text-button" onClick={onClose}>Discard</button></div>
   </section></div>;
 }
 
-function DetailEnrichmentDialog({ item, onClose, onLoad, onChoose }) {
+function DetailEnrichmentDialog({ item, onClose, onLoad, onChoose, draftForm = null }) {
   useEscape(onClose);
   const [candidates, setCandidates] = useState(null);
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => { onLoad().then((result) => setCandidates(result?.candidates || [])).catch((loadError) => setError(loadError?.message || 'Detail options could not be loaded.')).finally(() => setBusy(false)); }, []);
-  const fields = selected?.details ? Object.entries(selected.details).filter(([, value]) => value !== null && value !== '' && (!Array.isArray(value) || value.length)) : [];
+  const [replace, setReplace] = useState(false);
+  const fields = selected?.details ? Object.entries(selected.details).filter(([name, value]) => (
+    value != null && value !== '' && (!Array.isArray(value) || value.length)
+    && (!draftForm || draftDetailFields(draftForm.type).includes(name))
+  )) : [];
+  const replacements = fields.filter(([name, value]) => draftForm && String(draftForm[name]).trim() && detailFieldText(draftForm[name]) !== detailFieldText(value));
+  const changes = Object.fromEntries(fields.filter(([name]) => !draftForm || !String(draftForm[name]).trim()
+    || (replace && replacements.some(([key]) => key === name))).map(([name, value]) => [name, detailFieldText(value)]));
   return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="media-edit-dialog enrichment-dialog">
-    <button className="close" onClick={onClose} aria-label="Close detail enrichment"><X /></button><span className="eyebrow">ENRICH DETAILS</span><h2>{cleanImportedMediaTitle(item.title)}</h2><p className="dialog-intro">Pick the matching result. Saving fills blank fields only; your existing details are never replaced.</p>
+    <button className="close" onClick={onClose} aria-label="Close detail enrichment"><X /></button><span className="eyebrow">ENRICH DETAILS</span><h2>{cleanImportedMediaTitle(item.title)}</h2><p className="dialog-intro">{draftForm ? 'Pick a match to review. You can edit the results in your draft before saving.' : 'Pick the matching result. Saving fills blank fields only; your existing details are never replaced.'}</p>
     {busy && <p className="enrichment-loading">Finding matching details…</p>}
-    {candidates?.length > 0 && <div className="detail-candidate-list">{candidates.map((candidate) => <button className={selected === candidate ? 'selected' : ''} key={`${candidate.provider}-${candidate.id}`} onClick={() => setSelected(candidate)}><span><b>{candidate.title}</b><small>{candidate.year || 'Year unknown'} · {candidate.provider}</small></span><Check size={15} /></button>)}</div>}
+    {candidates?.length > 0 && <div className="detail-candidate-list">{candidates.map((candidate) => <button className={selected === candidate ? 'selected' : ''} key={`${candidate.provider}-${candidate.id}`} onClick={() => { setSelected(candidate); setReplace(false); }}><span><b>{candidate.title}</b><small>{candidate.year || 'Year unknown'} · {candidate.provider}</small></span><Check size={15} /></button>)}</div>}
     {candidates?.length === 0 && !busy && <Empty>No detail options were found.</Empty>}
-    {selected && <div className="detail-preview">{fields.map(([name, value]) => <div key={name}><small>{name.replaceAll('_', ' ')}</small><span>{Array.isArray(value) ? value.join(', ') : String(value)}</span></div>)}</div>}
+    {selected && <div className="detail-preview">{fields.map(([name, value]) => <div key={name}><small>{name.replaceAll('_', ' ')}</small><span>{detailFieldText(value)}{replacements.some(([key]) => key === name) && <small className="detail-current-value">Current: {draftForm[name]}</small>}</span></div>)}</div>}
+    {replacements.length > 0 && <label className="enrichment-replace"><input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} />Replace the current values shown above</label>}
     {error && <p className="auth-error">{error}</p>}
-    <div className="dialog-actions"><button className="text-button" onClick={onClose}>Discard</button><Button icon={Check} disabled={!selected || busy} onClick={async () => { setBusy(true); setError(''); try { await onChoose(selected); } catch { setError('Those details could not be saved.'); setBusy(false); } }}>{busy && selected ? 'Saving…' : 'Save New Details'}</Button></div>
+    <div className="dialog-actions"><button className="text-button" onClick={onClose}>Discard</button><Button icon={Check} disabled={!selected || busy || (draftForm && !Object.keys(changes).length)} onClick={async () => { setBusy(true); setError(''); try { await onChoose(draftForm ? changes : selected); } catch { setError(draftForm ? 'Those details could not be applied.' : 'Those details could not be saved.'); setBusy(false); } }}>{draftForm ? 'Use Details' : busy && selected ? 'Saving…' : 'Save New Details'}</Button></div>
   </section></div>;
 }
 
@@ -3946,8 +4147,7 @@ function ShelfTransferDialog({ transfer, sourceLibrary, sourceOwnerName, ownerDa
   </div>;
 }
 
-function LibraryEditorDialog({ library, initialType = 'other', libraries, hasHistory, onClose, onSave }) {
-  useEscape(onClose);
+function LibraryEditorDialog({ library, initialType = 'other', libraries, hasHistory, onClose, onSave, onSaveOrder }) {
   const startingType = library?.type || initialType || 'other';
   const defaults = libraryDefaults(startingType);
   const [draft, setDraft] = useState({
@@ -3964,6 +4164,32 @@ function LibraryEditorDialog({ library, initialType = 'other', libraries, hasHis
   });
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const [libraryOrder, setLibraryOrder] = useState(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [orderError, setOrderError] = useState('');
+  useEscape(onClose, !saving && !savingOrder);
+  const orderedLibraries = sortLibraries(libraries.filter((entry) => !entry.deleted_at));
+  const libraryById = new Map(orderedLibraries.map((entry) => [entry.id, entry]));
+  const order = libraryOrder || orderedLibraries.map((entry) => entry.id);
+  const orderChanged = order.some((id, index) => id !== orderedLibraries[index]?.id);
+  const moveLibrary = (index, direction) => {
+    const next = [...order];
+    const target = index + direction;
+    [next[index], next[target]] = [next[target], next[index]];
+    setLibraryOrder(next);
+    setOrderError('');
+  };
+  const submitOrder = async () => {
+    setSavingOrder(true);
+    try {
+      await onSaveOrder(order);
+      setLibraryOrder(null);
+    } catch (error) {
+      setOrderError(error?.message || 'The library order could not be saved.');
+    } finally {
+      setSavingOrder(false);
+    }
+  };
   const typeLocked = Boolean(library?.protected || (library && hasHistory));
   const setTerm = (field) => (event) => {
     setAutomatic((current) => ({ ...current, [field]: false }));
@@ -3982,21 +4208,22 @@ function LibraryEditorDialog({ library, initialType = 'other', libraries, hasHis
   };
   const submit = async (event) => {
     event.preventDefault();
-    if (saving) return;
+    if (saving || savingOrder) return;
     const validation = validateLibraryDraft(draft, libraries, library?.id);
     setErrors(validation.errors);
     if (!validation.valid) return;
     setSaving(true);
     try {
+      if (orderChanged) await onSaveOrder(order);
       await onSave(validation.values);
     } catch (error) {
       setErrors((current) => ({ ...current, form: error?.message || 'The library could not be saved.' }));
       setSaving(false);
     }
   };
-  return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}>
+  return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !saving && !savingOrder && onClose()}>
     <form className="media-edit-dialog library-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="library-editor-title" onSubmit={submit}>
-      <button className="close" type="button" onClick={onClose} disabled={saving} aria-label="Close library editor"><X /></button>
+      <button className="close" type="button" onClick={onClose} disabled={saving || savingOrder} aria-label="Close library editor"><X /></button>
       <span className="eyebrow">{library ? 'LIBRARY SETTINGS' : 'NEW LIBRARY'}</span>
       <h2 id="library-editor-title">{library ? `Edit ${library.name}` : 'Create Library'}</h2>
       <label>Library name<input autoFocus value={draft.name} maxLength="50" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'library-name-error' : undefined} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} required /></label>
@@ -4011,8 +4238,18 @@ function LibraryEditorDialog({ library, initialType = 'other', libraries, hasHis
           <label>Creator term<input value={draft.creator} maxLength="40" aria-invalid={Boolean(errors.creator)} onChange={setTerm('creator')} required />{errors.creator && <small className="field-error">{errors.creator}</small>}</label>
         </div>
       </details>
+      {library && order.length > 1 && <section className="library-order" aria-labelledby="library-order-title">
+        <h3 id="library-order-title">Library order</h3>
+        <ol>{order.map((id, index) => {
+          const entry = libraryById.get(id);
+          if (!entry) return null;
+          return <li key={id}><span>{entry.name}</span><OrderButtons label={entry.name} canMoveUp={index > 0} canMoveDown={index < order.length - 1} disabled={saving || savingOrder} onMove={(direction) => moveLibrary(index, direction)} /></li>;
+        })}</ol>
+        {orderError && <p className="auth-error" role="alert">{orderError}</p>}
+        {orderChanged && <Button className="quiet-button" icon={Check} disabled={saving || savingOrder} onClick={submitOrder}>{savingOrder ? 'Saving order…' : 'Save order'}</Button>}
+      </section>}
       {errors.form && <p className="auth-error" role="alert">{errors.form}</p>}
-      <div className="dialog-actions"><button className="text-button" type="button" onClick={onClose} disabled={saving}>Cancel</button><Button type="submit" icon={library ? Check : Plus} disabled={saving}>{saving ? 'Saving…' : library ? 'Save Library' : 'Create Library'}</Button></div>
+      <div className="dialog-actions"><button className="text-button" type="button" onClick={onClose} disabled={saving || savingOrder}>Cancel</button><Button type="submit" icon={library ? Check : Plus} disabled={saving || savingOrder}>{saving ? 'Saving…' : library ? 'Save Library' : 'Create Library'}</Button></div>
     </form>
   </div>;
 }
@@ -4250,13 +4487,53 @@ function MediaDetailFields({ form, setForm, section, terminology, compact = fals
   </div>;
 }
 
-function AddMediaDialog({ section, terminology, shelves, initialShelfIds = [], initialItem = null, sourceCollectionTitle = '', importMode = false, fixedShelf = false, shelvesLoading = false, shelvesError = '', onRetryShelves, onClose, onSave }) {
-  useEscape(onClose);
+function detailFieldText(value) {
+  return Array.isArray(value) ? value.join(', ') : String(value);
+}
+
+function draftDetailFields(type) {
+  const fields = ['year', 'description', 'genres'];
+  if (type === 'game') return [...fields, 'creator', 'platforms'];
+  if (type === 'book') return [...fields, 'creator', 'format'];
+  return [...fields, 'director', 'runtime', 'format'];
+}
+
+function DraftPosterReview({ item, onClose, onLoad, onChoose }) {
+  const [candidates, setCandidates] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = async () => {
+    setBusy(true);
+    try {
+      const result = await onLoad();
+      setCandidates(result.candidates || []);
+    } catch (loadError) {
+      setError(loadError.message || 'Poster options could not be loaded.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <PosterEnrichmentDialog item={item} candidates={candidates} busy={busy} error={error} onClose={onClose} onLoad={load} onChoose={onChoose} draft />;
+}
+
+function AddMediaDialog({ accessToken, section, terminology, shelves, initialShelfIds = [], initialItem = null, sourceCollectionTitle = '', importMode = false, fixedShelf = false, shelvesLoading = false, shelvesError = '', onRetryShelves, onClose, onSave }) {
   const [form, setForm] = useState(() => mediaForm(initialItem || {}, section === 'screen' ? 'film' : section));
   const [priorityWatch, setPriorityWatch] = useState(false);
   const [shelfIds, setShelfIds] = useState(initialShelfIds);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [enrichment, setEnrichment] = useState(null);
+  useEscape(onClose, !enrichment);
+  const startEnrichment = (kind) => {
+    const year = form.year === '' ? null : Number(form.year);
+    if (year !== null && (!Number.isInteger(year) || year < 1000 || year > 3000)) {
+      setError('Enter a year from 1000 to 3000 or leave it blank before enriching.');
+      return;
+    }
+    setError('');
+    setEnrichment({ kind, item: { title: form.title.trim(), type: form.type, year } });
+  };
+  const closeEnrichment = () => setEnrichment(null);
   const destination = shelves.find((shelf) => shelfIds.includes(shelf.shelf_id));
   const namePlaceholder = section === 'screen' ? 'Name of film or show' : section === 'book' ? 'Name of book' : section === 'game' ? 'Name of video game' : `Name of ${terminology?.singular?.toLocaleLowerCase() || 'item'}`;
   const submit = async (event) => {
@@ -4268,7 +4545,7 @@ function AddMediaDialog({ section, terminology, shelves, initialShelfIds = [], i
     try { await onSave(item, shelfIds, priorityWatch); }
     catch { setError('The media item could not be saved. Check the fields and try again.'); setSaving(false); }
   };
-  return <div className="modal-layer editor-layer add-media-layer"><form className="media-edit-dialog add-media-dialog" onSubmit={submit}>
+  return <><div className="modal-layer editor-layer add-media-layer" inert={Boolean(enrichment)}><form className="media-edit-dialog add-media-dialog" onSubmit={submit}>
     <button className="close" type="button" onClick={onClose} aria-label="Close add item"><X /></button>
     <span className="eyebrow">{importMode ? `IMPORT FROM ${sourceCollectionTitle.toUpperCase()}` : `ADD TO ${destination?.name?.toUpperCase() || 'COLLECTION'}`}</span><h2>{importMode ? 'Import to Your Collection' : `Add ${terminology?.singular ? `a ${terminology.singular}` : 'an Item'}`}</h2><p className="dialog-intro">{importMode ? 'The source details are ready to use. Edit anything you like, then choose a shelf to save your own copy.' : 'Add as much or as little detail as you like, then choose at least one shelf.'}</p>
     <label className="required-media-title">Name <span>Required</span><input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} placeholder={namePlaceholder} required /></label>
@@ -4285,8 +4562,16 @@ function AddMediaDialog({ section, terminology, shelves, initialShelfIds = [], i
       : shelvesError
         ? <div className="shelf-picker-state error"><span>{shelvesError}</span><Button type="button" onClick={onRetryShelves}>Try Again</Button></div>
         : shelves.map((shelf) => <label className={shelfIds.includes(shelf.shelf_id) ? 'selected' : ''} key={shelf.shelf_id}><input type="checkbox" checked={shelfIds.includes(shelf.shelf_id)} disabled={fixedShelf} onChange={() => setShelfIds((ids) => ids.includes(shelf.shelf_id) ? ids.filter((id) => id !== shelf.shelf_id) : [...ids, shelf.shelf_id])} /><span>{shelf.name}{fixedShelf ? ' · shared with you' : ''}</span></label>)}</fieldset>
+    {accessToken && section !== 'other' && <div className="add-enrichment-actions">
+      {form.poster_url && <img className="add-poster-preview" src={cardPosterUrl(form.poster_url)} alt="Draft poster" />}
+      <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('details')}>Enrich details</Button>
+      <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('poster')}>Enrich poster</Button>
+    </div>}
     {error && <p className="auth-error">{error}</p>}<div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><Button type="submit" icon={importMode ? Download : Plus} disabled={saving || shelvesLoading || Boolean(shelvesError) || !shelfIds.length}>{saving ? (importMode ? 'Importing…' : 'Adding…') : (importMode ? 'Import to Your Collection' : 'Add Item')}</Button></div>
-  </form></div>;
+  </form></div>
+    {enrichment?.kind === 'poster' && <DraftPosterReview item={enrichment.item} onClose={closeEnrichment} onLoad={() => searchDraftEnrichment(accessToken, 'poster', enrichment.item)} onChoose={(candidate) => { setForm((current) => ({ ...current, poster_url: candidate.poster_url })); closeEnrichment(); }} />}
+    {enrichment?.kind === 'details' && <DetailEnrichmentDialog item={enrichment.item} draftForm={form} onClose={closeEnrichment} onLoad={() => searchDraftEnrichment(accessToken, 'details', enrichment.item)} onChoose={(changes) => { setForm((current) => ({ ...current, ...changes })); closeEnrichment(); }} />}
+  </>;
 }
 
 function BulkImportDialog({ type, terminology, shelves, onClose, onImport }) {

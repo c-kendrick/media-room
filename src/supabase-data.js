@@ -162,10 +162,22 @@ export async function loadCollectionLibraries({ collectionId, includeDeleted = f
   const rows = await supabaseSelect(query('libraries', {
     collection_id: 'eq.' + collectionId,
     ...(!includeDeleted ? { deleted_at: 'is.null' } : {}),
-    select: 'id,collection_id,name,type,is_protected,position,item_term_singular,item_term_plural,creator_term,deleted_at,created_at,updated_at',
+    select: '*',
     order: 'is_protected.desc,position.asc,created_at.asc',
   }), { fresh, accessToken });
   return rows.map(normalizeLibrary);
+}
+
+export async function loadCompatibleShelves(collectionId, libraryIds, accessToken) {
+  if (!libraryIds.length) return [];
+  const rows = await supabaseSelect(query('shelves', {
+    collection_id: 'eq.' + collectionId,
+    library_id: `in.(${libraryIds.join(',')})`,
+    deleted_at: 'is.null',
+    select: 'id,library_id,name,section,position,is_queue_list',
+    order: 'position.asc,id.asc',
+  }), { fresh: true, accessToken });
+  return rows.map(({ id, is_queue_list, ...shelf }) => ({ ...shelf, shelf_id: id, queueList: is_queue_list }));
 }
 
 export async function loadLibraryDeletionImpact({ libraryId, fresh = true, accessToken } = {}) {
@@ -199,6 +211,15 @@ export function mergeSectionSnapshot(current, sectionSnapshot) {
     const previous = currentMediaById.get(row.database_id);
     return previous?.details_loaded ? { ...row, notes: previous.notes, creator: previous.creator, director: previous.director, description: previous.description, genres: previous.genres, runtime: previous.runtime, details_loaded: true } : row;
   });
+  const replacedShelfIds = new Set((current.mediaShelves || []).filter(replacesIncomingSection).map((shelf) => shelf.shelf_id));
+  const retainedMedia = (current.media || []).filter((row) => !replacesIncomingSection(row)).map((row) => {
+    if (!incomingLibraries.size || !row.lists?.some((id) => replacedShelfIds.has(id))) return row;
+    return {
+      ...row,
+      lists: row.lists.filter((id) => !replacedShelfIds.has(id)),
+      list_positions: Object.fromEntries(Object.entries(row.list_positions || {}).filter(([id]) => !replacedShelfIds.has(id))),
+    };
+  });
   const uniqueRows = (rows, identity) => [...new Map(rows.map((row) => [identity(row), row])).values()];
   return {
     ...current,
@@ -217,7 +238,7 @@ export function mergeSectionSnapshot(current, sectionSnapshot) {
     ], (row) => row.shelf_id),
     detailedSections: current.detailedSections || [],
     media: uniqueRows([
-      ...(current.media || []).filter((row) => !replacesIncomingSection(row)),
+      ...retainedMedia,
       ...nextSectionMedia,
     ], (row) => row.database_id || row.item_id),
   };
@@ -349,7 +370,7 @@ async function loadSectionDirect(collection, section, options) {
 
 async function loadLibraryDirect(collection, library, options) {
   const { fresh, accessToken } = options;
-  const [shelves, mediaItems] = await Promise.all([
+  const [shelves, homeItems] = await Promise.all([
     supabaseSelect(query('shelves', {
       collection_id: 'eq.' + collection.id,
       library_id: 'eq.' + library.id,
@@ -362,9 +383,20 @@ async function loadLibraryDirect(collection, library, options) {
       order: 'created_at.asc',
     }, { fresh, accessToken }),
   ]);
+  const activeShelves = shelves.filter((shelf) => !shelf.deleted_at);
+  const localMemberships = activeShelves.length ? await supabaseSelect(query('shelf_media_items', {
+    shelf_id: 'in.(' + activeShelves.map((shelf) => shelf.id).join(',') + ')',
+    select: 'shelf_id,media_item_id,position',
+  }), { fresh, accessToken }) : [];
+  const homeIds = new Set(homeItems.map((item) => item.id));
+  const linkedIds = [...new Set(localMemberships.map((row) => row.media_item_id).filter((id) => !homeIds.has(id)))];
+  const linkedItems = linkedIds.length ? await selectMediaItems({
+    id: 'in.(' + linkedIds.join(',') + ')', collection_id: 'eq.' + collection.id, deleted_at: 'is.null', order: 'created_at.asc',
+  }, { fresh, accessToken }) : [];
+  const mediaItems = [...homeItems, ...linkedItems];
   const mediaIds = mediaItems.map((item) => item.id);
-  const memberships = shelves.length ? await supabaseSelect(query('shelf_media_items', {
-    shelf_id: 'in.(' + shelves.map((shelf) => shelf.id).join(',') + ')',
+  const memberships = mediaIds.length ? await supabaseSelect(query('shelf_media_items', {
+    media_item_id: 'in.(' + mediaIds.join(',') + ')',
     select: 'shelf_id,media_item_id,position', order: 'position.asc',
   }), { fresh, accessToken }) : [];
   const interests = mediaIds.length ? await supabaseSelect(query('media_interest', {
@@ -408,13 +440,7 @@ export async function loadCollectionFromSupabase({ collectionId, libraryId = nul
   let libraries = [];
   if (libraryId !== undefined) {
     try {
-      const rows = await supabaseSelect(query('libraries', {
-        collection_id: 'eq.' + collection.id,
-        deleted_at: 'is.null',
-        select: 'id,collection_id,name,type,is_protected,position,item_term_singular,item_term_plural,creator_term,deleted_at,created_at,updated_at',
-        order: 'is_protected.desc,position.asc,created_at.asc',
-      }), { fresh, accessToken });
-      libraries = rows.map(normalizeLibrary);
+      libraries = await loadCollectionLibraries({ collectionId: collection.id, fresh, accessToken });
     } catch {
       // The section fallback keeps pre-library local databases usable.
     }

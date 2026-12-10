@@ -56,6 +56,7 @@ export function normalizeLibrary(row) {
     type: row.type,
     protected: Boolean(row.is_protected ?? row.protected),
     position: Number(row.position || 0),
+    navigationPosition: row.navigation_position ?? row.navigationPosition ?? null,
     singular: row.item_term_singular || row.singular,
     plural: row.item_term_plural || row.plural,
     creator: row.creator_term || row.creator,
@@ -66,18 +67,22 @@ export function normalizeLibrary(row) {
 }
 
 export function sortLibraries(libraries) {
+  const unranked = Number.MAX_SAFE_INTEGER;
+  const customized = libraries?.some((library) => library.navigationPosition != null);
   return [...(libraries || [])].sort((left, right) => (
-    Number(right.protected) - Number(left.protected)
-    || left.position - right.position
+    (left.navigationPosition ?? unranked) - (right.navigationPosition ?? unranked)
+    || (customized ? 0 : LIBRARY_TYPES.indexOf(left.type) - LIBRARY_TYPES.indexOf(right.type))
     || String(left.created_at || '').localeCompare(String(right.created_at || ''))
+    || left.position - right.position
     || left.id.localeCompare(right.id)
   ));
 }
 
 export function filmLibrary(libraries) {
-  return sortLibraries(libraries).find((library) => library.protected && library.type === 'screen')
-    || sortLibraries(libraries).find((library) => library.type === 'screen')
-    || sortLibraries(libraries)[0]
+  const ordered = sortLibraries(libraries);
+  return ordered.find((library) => library.protected && library.type === 'screen')
+    || ordered.find((library) => library.type === 'screen')
+    || ordered[0]
     || null;
 }
 

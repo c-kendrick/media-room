@@ -1,6 +1,6 @@
 const DATABASE_NAME = 'media-room-cache';
 const STORE_NAME = 'sections';
-export const SECTION_CACHE_VERSION = 6;
+export const SECTION_CACHE_VERSION = 7;
 export const SECTION_CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
 const SECTION_TYPES = {
@@ -63,14 +63,9 @@ export function librarySnapshot(snapshot, libraryId) {
     loadedLibraries: [libraryId],
     detailedSections: [],
     mediaShelves: (snapshot.mediaShelves || []).filter((shelf) => shelf.library_id === libraryId),
-    media: (snapshot.media || []).filter((item) => item.library_id === libraryId).map((item) => {
+    media: (snapshot.media || []).filter((item) => item.library_id === libraryId || item.lists?.some((id) => shelfIds.has(id))).map((item) => {
       const { notes, director, description, genres, runtime, details_loaded, ...card } = item;
-      return {
-        ...card,
-        details_loaded: false,
-        lists: (card.lists || []).filter((shelfId) => shelfIds.has(shelfId)),
-        list_positions: Object.fromEntries(Object.entries(card.list_positions || {}).filter(([shelfId]) => shelfIds.has(shelfId))),
-      };
+      return { ...card, details_loaded: false };
     }),
   };
 }

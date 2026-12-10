@@ -15,9 +15,18 @@ function cachedEnrichment(key) {
 async function cachedEnrichmentRequest(key, request) {
   const cached = cachedEnrichment(key);
   if (cached) return cached;
-  const value = await request();
-  enrichmentCandidateCache.set(key, { value, expiresAt: Date.now() + ENRICHMENT_CACHE_MS });
-  return value;
+  const pending = { value: request(), expiresAt: Date.now() + ENRICHMENT_CACHE_MS };
+  enrichmentCandidateCache.set(key, pending);
+  try {
+    const value = await pending.value;
+    if (enrichmentCandidateCache.get(key) === pending) {
+      enrichmentCandidateCache.set(key, { value, expiresAt: Date.now() + ENRICHMENT_CACHE_MS });
+    }
+    return value;
+  } catch (error) {
+    if (enrichmentCandidateCache.get(key) === pending) enrichmentCandidateCache.delete(key);
+    throw error;
+  }
 }
 
 export async function updateMediaItem(accessToken, databaseId, changes) {
@@ -172,6 +181,14 @@ export function permanentlyDeleteLibrary(accessToken, libraryId) {
   });
 }
 
+export function moveMediaToShelf(accessToken, mediaItemId, sourceShelfId, destinationShelfId) {
+  return supabaseRequest('/rest/v1/rpc/move_media_to_shelf', {
+    method: 'POST', fresh: true,
+    body: { target_media_item_id: mediaItemId, source_shelf_id: sourceShelfId, destination_shelf_id: destinationShelfId },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+  });
+}
+
 export function moveShelfToLibrary(accessToken, shelfId, libraryId) {
   return supabaseRequest('/rest/v1/rpc/move_shelf_to_library', {
     method: 'POST', fresh: true, body: { source_shelf_id: shelfId, destination_library_id: libraryId },
@@ -251,6 +268,14 @@ export function reorderLibraryShelves(accessToken, libraryId, orderedShelfIds) {
   });
 }
 
+export function reorderCollectionLibraries(accessToken, collectionId, orderedLibraryIds) {
+  return supabaseRequest('/rest/v1/rpc/reorder_collection_libraries', {
+    method: 'POST', fresh: true,
+    body: { target_collection_id: collectionId, ordered_library_ids: orderedLibraryIds },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+  });
+}
+
 export function reorderMainWatchlist(accessToken, orderedShelfIds) {
   return supabaseRequest('/rest/v1/rpc/reorder_main_watchlist', { method: 'POST', fresh: true, body: { ordered_shelf_ids: orderedShelfIds },
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
@@ -299,6 +324,16 @@ export function enrichSectionDetails(accessToken, collectionId, section, library
 export function searchDetailCandidates(accessToken, mediaItemId) {
   return cachedEnrichmentRequest(`details:${mediaItemId}`, () => supabaseRequest('/functions/v1/enrich-details', { method: 'POST', fresh: true,
     body: { media_item_id: mediaItemId }, headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } }));
+}
+
+export function searchDraftEnrichment(accessToken, kind, draft) {
+  const key = JSON.stringify(['draft', kind, accessToken, draft.type, draft.title, draft.year]);
+  return cachedEnrichmentRequest(key, () => supabaseRequest(`/functions/v1/enrich-${kind}`, {
+    method: 'POST',
+    fresh: true,
+    body: { draft },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+  }));
 }
 
 export function chooseDetailCandidate(accessToken, mediaItemId, candidate) {
