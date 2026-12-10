@@ -21,7 +21,8 @@ import {
 } from '../src/supabase-data.js';
 import { completeShelfOrder } from '../src/media-write.js';
 import { canPersistSnapshot, invalidateLibrarySnapshot, librarySnapshot, sectionSnapshot } from '../src/section-cache.js';
-import { createShelfDraft, dropIntoSlot, insertBeside, legacyVisualOrderToCanonical, moveToOverflow, moveToPosition, pairedShelfSegments, removeEmptyShelfSet, serializeShelfDraft, validateShelfDraft } from '../src/shelf-order.js';
+import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, validateShelfDraft } from '../src/shelf-order.js';
+import { sortLibraries } from '../src/library-system.js';
 import { getDrawerNavigationTargets } from '../src/media-drawer-navigation.js';
 import { indexShelfItems, sortShelfItems } from '../src/media-index.js';
 import {
@@ -590,7 +591,7 @@ test('shelf membership toggles in the drawer dialog and updates all visible stat
   assert.notEqual(updated, snapshot);
 
   const app = await read('src/App.jsx');
-  assert.match(app, /const toggleShelf = \(shelfId\) =>[\s\S]*setOptimisticShelves\(nextShelves\)[\s\S]*onUpdateShelves\(previousShelves, nextShelves\)\.catch/);
+  assert.match(app, /const toggle = \(shelf\) =>[\s\S]*changeMemberships\(\(\) => onUpdate\(selectedShelfIds, next, shelf\)/);
   assert.match(app, /aria-pressed=\{selectedShelfIds\.includes\(shelf\.shelf_id\)\}/);
   assert.doesNotMatch(app, /disabled=\{shelfBusy\}/);
   assert.doesNotMatch(app, /Edit shelves|SHELF MEMBERSHIP|Save shelves/);
@@ -1015,8 +1016,8 @@ test('shelf arranging has undo redo, generous drag targets, and button-only debo
   assert.doesNotMatch(app, /Move items only where you choose|Drag to reorder shelf|shelfDragging=|onShelfDragStart=/);
   assert.match(app, /window\.setTimeout\(\(\) => \{ void persistShelfOrder\(\); \}, 650\)/);
   assert.match(app, /Shelf order could not be saved\. The previous order was restored\./);
-  assert.match(styles, /\.insert-target\{[^}]*left:0;right:0;height:50%;pointer-events:none/);
-  assert.match(styles, /\.insert-target\.enabled\{pointer-events:auto\}/);
+  assert.match(styles, /\.arrange-entry:is\(\.drop-before,\.drop-after\)::after\{[^}]*height:3px[^}]*pointer-events:none/);
+  assert.match(app, /event\.dataTransfer\.dropEffect = .move.[\s\S]*move\(drag\.identity, position\)/);
 });
 
 test('shelf arranging saves every active item independently of filters and treats refresh as best effort', async () => {
@@ -1068,20 +1069,11 @@ test('shelf reordering preserves server-only memberships instead of rejecting a 
   assert.match(migration, /public\.can_manage_collection\(collection_id\)/);
 });
 
-test('empty shelf sets can be deleted without removing occupied sets', async () => {
-  const draft = createShelfDraft(shelfItems(7));
-  const withoutFirstEmpty = removeEmptyShelfSet(draft, 1);
-  assert.equal(withoutFirstEmpty.sets.length, draft.sets.length - 1);
-  assert.equal(removeEmptyShelfSet(draft, 0), draft);
-  const app = await read('src/App.jsx');
-  assert.match(app, /itemCount === 0[\s\S]*Delete empty Set \$\{setIndex \+ 1\}[\s\S]*removeEmptyShelfSet\(current, setIndex\)/);
-});
-
 test('mobile shelf controls and arranger keep a clear compact reading order', async () => {
   const app = await read('src/App.jsx');
   const styles = await read('src/public.css');
   assert.match(app, /className="arrange-lane-headings"><h3>ROW 1 SETS<\/h3><h3>ROW 2 SETS<\/h3><\/div>/);
-  assert.match(app, /Math\.ceil\(draft\.sets\.length \/ 2\)[\s\S]*className="arrange-set-pair"[\s\S]*draft\.sets\.slice\(pairIndex \* 2, pairIndex \* 2 \+ 2\)/);
+  assert.match(app, /Math\.ceil\(sets\.length \/ 2\)[\s\S]*className="arrange-set-pair"[\s\S]*sets\.slice\(pairIndex \* 2, pairIndex \* 2 \+ 2\)/);
   assert.doesNotMatch(app, /setIndex % 2 === lane/);
   assert.match(styles, /\.arrange-lanes\{display:flex;flex-direction:column;gap:14px/);
   assert.match(styles, /\.arrange-lane-headings,\.arrange-set-pair\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\);align-items:start/);
@@ -1528,7 +1520,7 @@ test('all single-item additions require a shelf and foreign imports open and sav
   assert.match(app, /The item could not be imported\. Your collection was restored/);
   assert.match(app, /permanentlyDeleteMedia\(accessToken, createdId\)/);
   assert.match(app, /currentDestination\.media\.filter\(\(entry\) => entry\.database_id !== temporaryId\)/);
-  assert.match(app, /ShelfMembershipDialog collectionTitle=\{sourceCollectionTitle\}/);
+  assert.match(app, /ShelfMembershipDialog key=\{item\.database_id\} collectionTitle=\{sourceCollectionTitle\}/);
   assert.match(styles, /\.drawer-import-button\{[^}]*min-height:32px[^}]*background:transparent/);
   assert.doesNotMatch(styles, /\.drawer-import-button\{[^}]*background:#6f302d/);
   assert.doesNotMatch(importFlow, /setMediaReaction|media_interest|MAIN_WATCHLIST_ID.*createMediaItem/);
@@ -2179,7 +2171,7 @@ test('static fallback snapshots cannot trigger live-only search or background re
   assert.match(app, /data\.storage !== 'supabase'/);
   assert.doesNotMatch(app, /startupKitRequest|warmCollectionFromNav/);
   assert.match(app, /data\?\.loadedSections\?\.includes\(rememberedSection\.current\)/);
-  assert.match(cache, /SECTION_CACHE_VERSION = 6/);
+  assert.match(cache, /SECTION_CACHE_VERSION = 7/);
 });
 
 test('shelf indexing performs one membership pass while preserving positions and source order', () => {
@@ -2422,7 +2414,7 @@ test('collaborative shelves are invitation, social eligibility, provenance, and 
   assert.match(app, /user\.friend \|\| user\.shared_clubs\?\.length/);
   assert.match(app, /canAdd=\{\(canEdit \|\| shelf\.canCollaborate\)/);
   assert.match(app, /canEditSelectedMedia[\s\S]*selectedMedia\?\.contributorId === account\?\.profile\?\.id[\s\S]*selectedMedia\?\.lists\?\.includes\(selectedMedia\.contributedShelfId\)[\s\S]*selectedContributionShelf\?\.canCollaborate/);
-  assert.match(app, /canManageShelves=\{canEditCollection\}/);
+  assert.match(app, /canManageShelves=\{canEditCollection && !selectedMedia\.deleted_at\}/);
   assert.match(app, /item\.contributor[\s\S]*personDisplayName\(item\.contributor\)[\s\S]*added/);
   assert.match(styles, /\.shelf-collaboration-dotted-strip/);
   assert.match(styles, /\.drawer-contributor/);
@@ -2497,60 +2489,55 @@ test('canonical shelf boundaries place 8, 15, 22 and later sets in paired rows',
   assert.equal(segments[3][0][0].database_id, 'media-43');
 });
 
-test('empty-slot drops preserve the original gap without compacting another set', () => {
-  const initial = createShelfDraft(shelfItems(14));
-  const movedToOverflow = moveToOverflow(initial, 'media-3', 1);
-  assert.equal(movedToOverflow.sets[0].slots[2], null);
-  assert.equal(movedToOverflow.sets[1].overflow[0].database_id, 'media-3');
-  const restored = dropIntoSlot(movedToOverflow, 'media-3', 0, 2);
-  assert.equal(restored.sets[0].slots[2].database_id, 'media-3');
-  assert.equal(restored.sets[1].overflow.length, 0);
+test('shelf moves shift only intervening entries and keep every position filled', () => {
+  const items = shelfItems(14);
+  const initial = createShelfDraft(items);
+  const moved = moveToPosition(initial, 'media-3', 5);
+  assert.deepEqual(serializeShelfDraft(moved).slice(0, 7).map((item) => item.database_id),
+    ['media-1', 'media-2', 'media-4', 'media-5', 'media-3', 'media-6', 'media-7']);
+  assert.equal(serializeShelfDraft(initial)[2].database_id, 'media-3');
+  assert.deepEqual(moveToPosition(moved, 'media-3', 3).items, items);
+  assert.equal(moveToPosition(initial, 'media-3', 15), initial);
 });
 
-test('before and after insertion stays local and creates explicit overflow', () => {
-  const after = insertBeside(createShelfDraft(shelfItems(14)), 'media-3', 'media-10', 'after');
-  assert.equal(after.sets[0].slots[2], null);
-  assert.deepEqual(after.sets[1].slots.map((item) => item.database_id), ['media-8', 'media-9', 'media-10', 'media-3', 'media-11', 'media-12', 'media-13']);
-  assert.equal(after.sets[1].overflow[0].database_id, 'media-14');
-  assert.equal(after.sets[2].slots.every((item) => item === null), true);
-  const before = insertBeside(createShelfDraft(shelfItems(14)), 'media-3', 'media-10', 'before');
-  assert.deepEqual(before.sets[1].slots.slice(0, 4).map((item) => item.database_id), ['media-8', 'media-9', 'media-3', 'media-10']);
-});
-
-test('direct position editing shifts items within a set without creating overflow', () => {
-  const reordered = moveToPosition(createShelfDraft(shelfItems(7)), 'media-2', 6);
-  assert.deepEqual(reordered.sets[0].slots.map((item) => item.database_id), ['media-1', 'media-3', 'media-4', 'media-5', 'media-6', 'media-2', 'media-7']);
-  assert.equal(reordered.sets[0].overflow.length, 0);
-  assert.deepEqual(validateShelfDraft(reordered), []);
-});
-
-test('direct position editing across sets uses local insertion rules and accepts a valid partial final set', () => {
-  const moved = moveToPosition(createShelfDraft(shelfItems(14)), 'media-3', 8);
-  assert.equal(moved.sets[0].slots[2], null);
-  assert.equal(moved.sets[1].slots[0].database_id, 'media-3');
-  assert.equal(moved.sets[1].overflow[0].database_id, 'media-14');
-  const repaired = dropIntoSlot(moved, 'media-14', 0, 2);
-  assert.deepEqual(validateShelfDraft(repaired), []);
-  assert.equal(serializeShelfDraft(repaired).length, 14);
-  assert.deepEqual(validateShelfDraft(createShelfDraft(shelfItems(10))), []);
-});
-
-test('save validation reports overflow, gaps and incomplete earlier sets', () => {
-  const overflow = insertBeside(createShelfDraft(shelfItems(14)), 'media-3', 'media-10', 'after');
-  assert.ok(validateShelfDraft(overflow).some((error) => /Set 2 contains 8 items/.test(error)));
-  assert.ok(validateShelfDraft(overflow).some((error) => /Set 1 has an empty position/.test(error)));
-  const gappedFinal = createShelfDraft(shelfItems(8));
-  gappedFinal.sets[1].slots[1] = gappedFinal.sets[1].slots[0];
-  gappedFinal.sets[1].slots[0] = null;
-  assert.ok(validateShelfDraft(gappedFinal).some((error) => /filled continuously/.test(error)));
+test('shelf reordering moves position seven to eight and works across multiple rows', () => {
+  const initial = createShelfDraft(shelfItems(16));
+  const moved = moveToPosition(initial, 'media-7', 8);
+  const [first, second, third] = canonicalSets(serializeShelfDraft(moved));
+  assert.equal(first.at(-1).database_id, 'media-8');
+  assert.equal(second[0].database_id, 'media-7');
+  assert.equal(third.length, 2);
+  const movedAgain = moveToPosition(moved, 'media-7', 16);
+  assert.equal(serializeShelfDraft(movedAgain).at(-1).database_id, 'media-7');
+  assert.deepEqual(validateShelfDraft(movedAgain), []);
 });
 
 test('matching titles remain distinct while membership cloning or loss is rejected', () => {
   const duplicates = shelfItems(2, () => 'Killing Gunther');
   assert.deepEqual(validateShelfDraft(createShelfDraft(duplicates)), []);
-  const corrupted = createShelfDraft(duplicates);
-  corrupted.sets[0].slots[1] = corrupted.sets[0].slots[0];
+  const corrupted = { ...createShelfDraft(duplicates), items: [duplicates[0], duplicates[0]] };
   assert.ok(validateShelfDraft(corrupted).some((error) => /membership unexpectedly/.test(error)));
+});
+
+test('library navigation groups by type until a custom order is saved', () => {
+  const books = { id: 'books', type: 'book', created_at: '2026-01-01' };
+  const films = { id: 'films', type: 'screen', created_at: '2026-01-02' };
+  const moreFilms = { id: 'more-films', type: 'screen', created_at: '2026-01-03' };
+  assert.deepEqual(sortLibraries([books, films, moreFilms]).map((row) => row.id), ['films', 'more-films', 'books']);
+  assert.deepEqual(sortLibraries([{ ...books, navigationPosition: 1 }, moreFilms, { ...films, navigationPosition: 2 }]).map((row) => row.id), ['books', 'films', 'more-films']);
+});
+
+test('library snapshots preserve an item shared across libraries and replace stale shelf links', () => {
+  const snapshot = {
+    storage: 'supabase', collectionId: 'collection-a', loadedLibraries: ['home', 'destination'],
+    mediaShelves: [{ shelf_id: 'a', library_id: 'home' }, { shelf_id: 'b', library_id: 'destination' }],
+    media: [{ database_id: 'item', library_id: 'home', lists: ['a', 'b'], list_positions: { a: 1000, b: 2000 } }],
+  };
+  const destination = librarySnapshot(snapshot, 'destination');
+  assert.deepEqual(destination.media[0].lists, ['a', 'b']);
+  const merged = mergeSectionSnapshot(snapshot, { ...destination, media: [] });
+  assert.deepEqual(merged.media[0].lists, ['a']);
+  assert.deepEqual(merged.media[0].list_positions, { a: 1000 });
 });
 
 test('numbered shelves and fixed segments are shelf-scoped, responsive and migration-backed', async () => {
@@ -2595,7 +2582,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(app, /className="drawer-item-actions"[\s\S]*drawer-collection-name[\s\S]*>Shelves<[\s\S]*Enrich poster[\s\S]*Enrich details[\s\S]*Move to Bin/);
   assert.match(app, /aria-label="Shelves"[\s\S]*<ListOrdered size=\{14\} \/>Shelves/);
   assert.match(styles, /\.drawer-collection-name\{[^}]*color:var\(--brand-brown\)/);
-  assert.match(app, /function ShelfMembershipDialog[\s\S]*role="dialog"[\s\S]*visibleShelves\.map[\s\S]*onToggle\(shelf\.shelf_id\)/);
+  assert.match(app, /function ShelfMembershipDialog[\s\S]*role="dialog"[\s\S]*group\.shelves\.map[\s\S]*toggle\(shelf\)/);
   assert.match(app, /const pagerOnlyActions = !canRemoveMirror && !canEdit && !canAdd && !canReorderShelf/);
   assert.match(app, /className=\{cls\('shelf-actions', pagerOnlyActions && 'pager-only'\)\}/);
   assert.match(app, /cls\('page media-page', data\.mainWatchlist \? 'main-watchlist-page' : 'collection-page'\)/);

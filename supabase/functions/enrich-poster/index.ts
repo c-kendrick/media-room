@@ -1,6 +1,7 @@
 // Deploy with: supabase functions deploy enrich-poster
 // Protected secrets: TMDB_API_KEY, GOOGLE_BOOKS_API_KEY, STEAMGRIDDB_API_KEY
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { enrichmentDraft } from '../_shared/enrichment-draft.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type' };
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(value), { status, headers: { ...cors, 'Content-Type': 'application/json', ...headers } });
@@ -8,11 +9,12 @@ const normalized = (value: unknown) => String(value || '').trim().toLocaleLowerC
 const yearFrom = (value: unknown) => Number(String(value || '').slice(0, 4)) || null;
 
 type MediaItem = { id: string; collection_id: string; type: 'film' | 'television' | 'book' | 'game'; title: string; year: number | null; poster_url?: string | null; contributor_id?: string | null; contributed_to_shelf_id?: string | null };
+type ProviderItem = Pick<MediaItem, 'type' | 'title' | 'year'>;
 type Candidate = { id: string | number; title: string; year: number | null; poster_url: string; provider: string; year_fallback?: boolean };
 type TmdbEndpoint = 'movie' | 'tv';
 type TmdbMatch = { id: number; title?: string; name?: string; poster_path?: string; release_date?: string; first_air_date?: string };
 
-async function enforceRateLimit(client: ReturnType<typeof createClient>, action: string) {
+async function enforceRateLimit(client: SupabaseClient, action: string) {
   const { data, error } = await client.rpc('claim_enrichment_request', { target_action: action });
   if (error) return json({ error: 'Enrichment limits are not available. Apply the latest Supabase migration and try again.' }, 503);
   const retryAfter = Number(data?.retry_after) || 0;
@@ -20,7 +22,7 @@ async function enforceRateLimit(client: ReturnType<typeof createClient>, action:
   return null;
 }
 
-async function canEnrichMediaItem(client: ReturnType<typeof createClient>, item: MediaItem, userId: string, isAdmin: boolean) {
+async function canEnrichMediaItem(client: SupabaseClient, item: MediaItem, userId: string, isAdmin: boolean) {
   const { data: collection } = await client.from('collections').select('owner_id').eq('id', item.collection_id).single();
   if (!collection) return false;
   if (collection.owner_id === userId || isAdmin) return true;
@@ -40,7 +42,7 @@ async function tmdbSearch(key: string, endpoint: TmdbEndpoint, title: string, ye
   return (await response.json()).results || [];
 }
 
-async function tmdbCandidates(item: MediaItem, query?: string): Promise<Candidate[]> {
+async function tmdbCandidates(item: ProviderItem, query?: string): Promise<Candidate[]> {
   const key = Deno.env.get('TMDB_API_KEY');
   if (!key) throw new Error('TMDB_API_KEY is not configured');
   const title = query || item.title;
@@ -57,7 +59,7 @@ async function tmdbCandidates(item: MediaItem, query?: string): Promise<Candidat
   })));
 }
 
-async function googleBookCandidates(item: MediaItem, query?: string): Promise<Candidate[]> {
+async function googleBookCandidates(item: ProviderItem, query?: string): Promise<Candidate[]> {
   const key = Deno.env.get('GOOGLE_BOOKS_API_KEY');
   if (!key) return [];
   const response = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`intitle:${query || item.title}`)}&maxResults=20&printType=books&key=${encodeURIComponent(key)}`);
@@ -68,7 +70,7 @@ async function googleBookCandidates(item: MediaItem, query?: string): Promise<Ca
   });
 }
 
-async function openLibraryCandidates(item: MediaItem, query?: string): Promise<Candidate[]> {
+async function openLibraryCandidates(item: ProviderItem, query?: string): Promise<Candidate[]> {
   const response = await fetch(`https://openlibrary.org/search.json?title=${encodeURIComponent(query || item.title)}&limit=20&fields=key,title,first_publish_year,cover_i`, {
     headers: { 'User-Agent': "Kit's Media Room/1.0 (https://github.com/c-kendrick/media-room)" },
   });
@@ -79,13 +81,13 @@ async function openLibraryCandidates(item: MediaItem, query?: string): Promise<C
   }] : []);
 }
 
-async function bookCandidates(item: MediaItem, query?: string): Promise<Candidate[]> {
+async function bookCandidates(item: ProviderItem, query?: string): Promise<Candidate[]> {
   const google = await googleBookCandidates(item, query);
   if (google.length) return google;
   return openLibraryCandidates(item, query);
 }
 
-async function steamGridCandidates(item: MediaItem, query?: string): Promise<Candidate[]> {
+async function steamGridCandidates(item: ProviderItem, query?: string): Promise<Candidate[]> {
   const key = Deno.env.get('STEAMGRIDDB_API_KEY');
   if (!key) throw new Error('STEAMGRIDDB_API_KEY is not configured');
   const headers = { Authorization: `Bearer ${key}` };
@@ -100,7 +102,7 @@ async function steamGridCandidates(item: MediaItem, query?: string): Promise<Can
   }));
 }
 
-function providerCandidates(item: MediaItem, query?: string) {
+function providerCandidates(item: ProviderItem, query?: string) {
   if (item.type === 'book') return bookCandidates(item, query);
   if (item.type === 'game') return steamGridCandidates(item, query);
   return tmdbCandidates(item, query);
@@ -125,7 +127,15 @@ Deno.serve(async (request) => {
     const { data: { user } } = await client.auth.getUser();
     if (!user) return json({ error: 'Session expired.' }, 401);
     const body = await request.json();
-    const { data: profile } = await client.from('profiles').select('role').eq('id', user.id).single();
+    const { data: profile } = await client.from('profiles').select('role,approved_at,deactivated_at').eq('id', user.id).single();
+    if (body.draft !== undefined) {
+      if (!profile?.approved_at || profile.deactivated_at) return json({ error: 'An approved account is required to enrich drafts.' }, 403);
+      const draft = enrichmentDraft(body.draft);
+      if (!draft) return json({ error: 'Enter a valid title, media type, and optional year.' }, 400);
+      const limited = await enforceRateLimit(client, 'poster-search');
+      if (limited) return limited;
+      return json({ candidates: (await providerCandidates(draft)).slice(0, 8) });
+    }
     const isAdmin = profile?.role === 'admin';
 
     if (body.enrich_section) {
