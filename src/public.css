@@ -418,7 +418,8 @@
   .shelf-mobile-top-row,.shelf-mobile-bottom-row{display:flex;align-items:center;justify-content:flex-end;gap:7px;max-width:100%}
   .shelf-mobile-top-row{order:1}
   .shelf-mobile-bottom-row{order:2}
-  .shelf-mobile-top-row .shelf-edit-actions,.shelf-mobile-top-row .shelf-order-actions,.shelf-mobile-bottom-row .shelf-content-actions,.shelf-mobile-bottom-row .shelf-add-actions,.shelf-mobile-bottom-row .shelf-set-actions{order:initial}
+  .shelf-mobile-top-row .shelf-edit-actions,.shelf-mobile-top-row .shelf-order-actions,.shelf-mobile-bottom-row .shelf-content-actions,.shelf-mobile-bottom-row .shelf-add-actions{order:initial}
+  .shelf-set-actions{display:none}
   .shelf-actions.pager-only .shelf-mobile-top-row{display:none}
   .shelf-actions.pager-only{justify-content:end!important}
 }
