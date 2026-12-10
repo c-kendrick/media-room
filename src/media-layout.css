@@ -739,6 +739,13 @@
   overflow-wrap: anywhere;
 }
 
+.drawer-metadata .drawer-priority-initials {
+  display: contents;
+  color: var(--ink);
+}
+
+.drawer-metadata .interest-initial { white-space: nowrap; }
+
 .drawer-metadata .star-rating {
   min-height: 24px;
   margin-top: 0;
@@ -1046,6 +1053,7 @@
   .drawer-copy .drawer-desktop-only { display: none; }
   .drawer-copy .drawer-mobile-only { display: revert; }
   .drawer-copy .drawer-meta-tags { display: flex; min-height: 20px; margin: 10px 0 14px; }
+  .drawer-meta-tags .drawer-priority-initials.drawer-mobile-only { display: contents; }
   .drawer-copy .drawer-year { color: #81786c; font-weight: 500; white-space: nowrap; }
   .drawer-copy h1 { margin: 8px 0 10px; line-height: normal; }
   .drawer-metadata { display: contents; font-weight: inherit; letter-spacing: normal; }
