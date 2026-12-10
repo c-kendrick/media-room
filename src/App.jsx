@@ -136,6 +136,10 @@ function writeLastPage(userId, collectionId, section = 'screen') {
   }
 }
 
+function shouldAutoFocusTextField() {
+  return !window.matchMedia('(max-width: 580px), (hover: none) and (pointer: coarse)').matches;
+}
+
 function useEscape(onClose, active = true) {
   const onCloseRef = useRef(onClose);
   const activeRef = useRef(active);
@@ -3657,7 +3661,7 @@ function SearchModal({ data, query, setQuery, onClose, onOpen }) {
       <div className="search-modal">
         <div className="search-box">
           <Search />
-          <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search films, television, books and video games…" />
+          <input autoFocus={shouldAutoFocusTextField()} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search films, television, books and video games…" />
           <button onClick={onClose} aria-label="Close collection search"><X /></button>
         </div>
         <div className="search-results">
@@ -3887,7 +3891,7 @@ function UsersDialog({ accessToken, currentUser, hub, setHub, refreshHub, notify
       {hub && activeTab === 'clubs' && <div id="clubs-panel" role="tabpanel" className="people-panel">
         {invitations.length > 0 && <section className="people-section club-invitations"><div className="section-heading"><div><span className="eyebrow">INVITATIONS</span><h3>Club invitations</h3></div><span>{invitations.length}</span></div>{invitations.map((invite) => <div className="club-invitation-row" key={invite.id}><ClubMonogram name={invite.club_name} /><span><strong>{invite.club_name}</strong><small>{invite.invited_by} invited you to join.</small></span><div><Button disabled={busy(`invitation-${invite.id}`)} onClick={() => respondInvitation(invite, true)}>Accept</Button><button className="secondary-button" disabled={busy(`invitation-${invite.id}`)} onClick={() => respondInvitation(invite, false)}>Decline</button></div></div>)}</section>}
         <div className="clubs-heading"><div><span className="eyebrow">CLUBS</span><h3>Your Clubs</h3></div><Button icon={Plus} onClick={() => { setCreateOpen(true); setCreateError(''); }}>Create Club</Button></div>
-        {createOpen && <form className="create-club-panel" onSubmit={createClub}><div><label htmlFor="new-club-name">Club name</label><input id="new-club-name" autoFocus value={newClubName} onChange={(event) => setNewClubName(event.target.value)} placeholder="Enter a Club name" maxLength="80" />{createError && <small className="field-error">{createError}</small>}</div><span><button type="button" className="secondary-button" onClick={() => { setCreateOpen(false); setNewClubName(''); setCreateError(''); }}>Cancel</button><Button type="submit" disabled={!newClubName.trim()}>Create</Button></span></form>}
+        {createOpen && <form className="create-club-panel" onSubmit={createClub}><div><label htmlFor="new-club-name">Club name</label><input id="new-club-name" autoFocus={shouldAutoFocusTextField()} value={newClubName} onChange={(event) => setNewClubName(event.target.value)} placeholder="Enter a Club name" maxLength="80" />{createError && <small className="field-error">{createError}</small>}</div><span><button type="button" className="secondary-button" onClick={() => { setCreateOpen(false); setNewClubName(''); setCreateError(''); }}>Cancel</button><Button type="submit" disabled={!newClubName.trim()}>Create</Button></span></form>}
         <div className="club-card-list">{!clubs.length && <HubEmpty title="No Clubs yet">Create a Club, then invite friends to build its Watchlist.</HubEmpty>}{clubs.map((club) => <ClubHubCard key={club.id} club={club} users={users} currentUser={currentUser} hub={hub} setHub={setHub} accessToken={accessToken} expanded={expandedClubId === club.id} onToggle={() => setExpandedClubId((current) => current === club.id ? '' : club.id)} inviteeId={clubInvitees[club.id] || ''} transferId={clubTransfers[club.id] || ''} setInviteeId={(value) => setClubInvitees((current) => ({ ...current, [club.id]: value }))} setTransferId={(value) => setClubTransfers((current) => ({ ...current, [club.id]: value }))} setConfirmation={setConfirmation} refreshHub={refreshHub} notify={notify} onVisibilityChanged={onVisibilityChanged} />)}</div>
       </div>}
     </div>
@@ -4074,8 +4078,8 @@ function ShelfEditDialog({ shelf, collaborationCandidates = [], onCollaborationC
   return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="media-edit-dialog shelf-edit-dialog" onSubmit={(event) => { event.preventDefault(); const cleanedName = name.trim(); const cleanedSubtitle = subtitle.trim(); if ((!shelf.required && !cleanedName) || cleanedSubtitle.length > 180) return; onSave({ ...(shelf.required ? {} : { name: cleanedName }), subtitle: cleanedSubtitle || null, is_numbered: numbered, ...(datedItems !== Boolean(shelf.datedItems) ? { is_dated: datedItems } : {}) }); onClose(); }}>
     <button className="close" type="button" onClick={onClose} aria-label="Close shelf editor"><X /></button>
     <span className="eyebrow">EDIT SHELF</span><h2>{shelf.name}</h2>
-    {!shelf.required && <label>Shelf name<input autoFocus value={name} maxLength="100" onChange={(event) => setName(event.target.value)} required /></label>}
-    <label>Subtitle <span className="field-hint">Optional</span><input autoFocus={shelf.required} value={subtitle} maxLength="180" onChange={(event) => setSubtitle(event.target.value)} placeholder="Add a short note beneath this shelf title" /></label>
+    {!shelf.required && <label>Shelf name<input autoFocus={shouldAutoFocusTextField()} value={name} maxLength="100" onChange={(event) => setName(event.target.value)} required /></label>}
+    <label>Subtitle <span className="field-hint">Optional</span><input autoFocus={shelf.required && shouldAutoFocusTextField()} value={subtitle} maxLength="180" onChange={(event) => setSubtitle(event.target.value)} placeholder="Add a short note beneath this shelf title" /></label>
     <ShelfOptions
       numbered={numbered} onNumberedChange={setNumbered}
       datedItems={datedItems} onDatedItemsChange={setDatedItems}
@@ -4277,7 +4281,7 @@ function LibraryEditorDialog({ library, initialType = 'other', libraries, hasHis
       <button className="close" type="button" onClick={onClose} disabled={saving || savingOrder} aria-label="Close library editor"><X /></button>
       <span className="eyebrow">{library ? 'LIBRARY SETTINGS' : 'NEW LIBRARY'}</span>
       <h2 id="library-editor-title">{library ? `Edit ${library.name}` : 'Create Library'}</h2>
-      <label>Library name<input autoFocus value={draft.name} maxLength="50" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'library-name-error' : undefined} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} required /></label>
+      <label>Library name<input autoFocus={shouldAutoFocusTextField()} value={draft.name} maxLength="50" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'library-name-error' : undefined} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} required /></label>
       {errors.name && <small className="field-error" id="library-name-error">{errors.name}</small>}
       <label>Technical type<select value={draft.type} disabled={typeLocked} onChange={changeType}>{LIBRARY_TYPES.map((type) => <option value={type} key={type}>{LIBRARY_TYPE_DETAILS[type].label}</option>)}</select></label>
       {typeLocked && <p className="field-explanation">{library?.protected ? 'Default library types cannot be changed.' : 'A library type can change only before it has ever contained a shelf or item.'}</p>}
@@ -4332,7 +4336,7 @@ function CreateShelfDialog({ section, terminology, onClose, onSave }) {
   return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="media-edit-dialog shelf-edit-dialog create-shelf-dialog" onSubmit={submit}>
     <button className="close" type="button" onClick={onClose} aria-label="Close create shelf"><X /></button>
     <span className="eyebrow">NEW SHELF</span><h2>Create a Shelf</h2><p className="dialog-intro">Organise {terminology?.plural?.toLocaleLowerCase() || 'items'} within this library.</p>
-    <label>Shelf name<input autoFocus value={name} maxLength="100" onChange={(event) => setName(event.target.value)} required /></label>
+    <label>Shelf name<input autoFocus={shouldAutoFocusTextField()} value={name} maxLength="100" onChange={(event) => setName(event.target.value)} required /></label>
     <label>Subtitle <span className="field-hint">Optional</span><input value={subtitle} maxLength="180" onChange={(event) => setSubtitle(event.target.value)} placeholder="Add a short note beneath this shelf title" /></label>
     <ShelfOptions
       numbered={numbered} onNumberedChange={setNumbered}
@@ -4685,7 +4689,7 @@ function BulkImportDialog({ type, terminology, shelves, onClose, onImport }) {
 
   return <div className="modal-layer editor-layer"><form className="media-edit-dialog bulk-import-dialog" onSubmit={(event) => { event.preventDefault(); if (!shelfIds.length || !items.length) return; onImport(shelfIds, items); }}>
     <button className="close" type="button" onClick={onClose} aria-label="Close bulk import"><X /></button><span className="eyebrow">BULK IMPORT</span><h2>Bulk Import {importTerms.heading}</h2><p className="dialog-intro">Add one title per line, then choose every shelf it belongs on.</p>
-    <label className="bulk-import-input">One title per line<textarea autoFocus rows="10" value={text} onChange={(event) => setText(event.target.value)} placeholder={examples[type]} /></label>
+    <label className="bulk-import-input">One title per line<textarea autoFocus={shouldAutoFocusTextField()} rows="10" value={text} onChange={(event) => setText(event.target.value)} placeholder={examples[type]} /></label>
     <fieldset className="shelf-picker"><legend>Add to shelves</legend>{shelves.map((shelf) => <label className={shelfIds.includes(shelf.shelf_id) ? 'selected' : ''} key={shelf.shelf_id}><input type="checkbox" checked={shelfIds.includes(shelf.shelf_id)} onChange={() => setShelfIds((ids) => ids.includes(shelf.shelf_id) ? ids.filter((id) => id !== shelf.shelf_id) : [...ids, shelf.shelf_id])} /><span>{shelf.name}</span></label>)}</fieldset>
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><Button type="submit" icon={Plus} disabled={!items.length || !shelfIds.length}>{items.length ? `Import ${items.length} ${items.length === 1 ? importTerms.singular : importTerms.plural}` : 'Import'}</Button></div>
   </form></div>;
@@ -4742,7 +4746,7 @@ function ClubEditorDialog({ club, onClose, onSave }) {
   return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="media-edit-dialog club-editor-dialog" onSubmit={(event) => { event.preventDefault(); if (!name.trim()) return; onSave(name.trim()); onClose(); }}>
     <button className="close" type="button" onClick={onClose} aria-label="Close club editor"><X /></button>
     <span className="eyebrow">ADMIN ONLY</span><h2>{club ? 'Rename Club' : 'Create a Club'}</h2>
-    <label>Club name<input autoFocus value={name} maxLength="80" onChange={(event) => setName(event.target.value)} required /></label>
+    <label>Club name<input autoFocus={shouldAutoFocusTextField()} value={name} maxLength="80" onChange={(event) => setName(event.target.value)} required /></label>
     <div className="dialog-actions"><button className="text-button" type="button" onClick={onClose}>Cancel</button><Button type="submit" icon={club ? Pencil : Plus} disabled={!name.trim()}>{club ? 'Save Club' : 'Create Club'}</Button></div>
   </form></div>;
 }
