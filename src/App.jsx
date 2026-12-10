@@ -56,7 +56,7 @@ import { acknowledgeShelfCollaboration, cancelFriendRequest, createMemberClub, i
 import { applyMainWatchlistInterest, applyReactionToSnapshot, mediaReactionIdentity, priorityInterestPresentation, setMediaLoveBatch, setMediaReaction } from './media-reactions.js';
 import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayName, personInitial } from './identity.js';
 import { clearCachedAccount, deleteCachedSection, invalidateLibrarySnapshot, readCachedSection, writeCachedSnapshot } from './section-cache.js';
-import { canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, SHELF_SET_SIZE, sortShelfDraftByLoggedDate, validateShelfDraft } from './shelf-order.js';
+import { canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, SHELF_SET_SIZE, sortShelfDraftByLoggedDate, sortShelfDraftByStars, validateShelfDraft } from './shelf-order.js';
 import { formatLoggedDate, normalizeLoggedDate } from './logged-date.js';
 import { LoggedDateField } from './LoggedDateField.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
@@ -3122,7 +3122,9 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
   };
   const move = (identity, position) => applyDraft((current) => moveToPosition(current, identity, position));
   const sortByDate = (direction) => applyDraft((current) => sortShelfDraftByLoggedDate(current, direction));
+  const sortByStars = (direction) => applyDraft((current) => sortShelfDraftByStars(current, direction));
   const hasLoggedDates = shelf.datedItems && draft.items.some((item) => normalizeLoggedDate(item.logged_on));
+  const hasStarRatings = draft.items.some((item) => normalizeStarRating(item.star_rating) !== null);
   const undo = () => {
     setHistory((current) => current.past.length ? { past: current.past.slice(0, -1), present: current.past.at(-1), future: [current.present, ...current.future] } : current);
     setPositionDrafts({});
@@ -3186,7 +3188,12 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
   return createPortal(<div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><section className="media-edit-dialog arrange-dialog fixed-set-arranger" role="dialog" aria-modal="true" aria-labelledby="arrange-fixed-shelf-title"><button className="close" type="button" onClick={onClose} disabled={saving} aria-label="Close arranger"><X /></button><span className="eyebrow">ARRANGE SHELF</span><h2 id="arrange-fixed-shelf-title">{shelf.name}</h2>
     <div className="arrange-toolbar">
     <div className="arrange-history" role="toolbar" aria-label="Arrangement history"><button type="button" disabled={saving || !history.past.length} onClick={undo}><Undo2 size={14} />Undo</button><button type="button" disabled={saving || !history.future.length} onClick={redo}><Redo2 size={14} />Redo</button></div>
-      {shelf.datedItems && <div className="arrange-history arrange-date-order" role="group" aria-label="Order by date">
+      <div className="arrange-history arrange-sort-order" role="group" aria-label="Order by stars">
+        <span>Order by stars:</span>
+        <button type="button" disabled={saving || !hasStarRatings} onClick={() => sortByStars('highest')}>Highest first</button>
+        <button type="button" disabled={saving || !hasStarRatings} onClick={() => sortByStars('lowest')}>Lowest first</button>
+      </div>
+      {shelf.datedItems && <div className="arrange-history arrange-sort-order" role="group" aria-label="Order by date">
         <span>Order by date</span>
         <button type="button" disabled={saving || !hasLoggedDates} onClick={() => sortByDate('recent')}>Most recent first</button>
         <button type="button" disabled={saving || !hasLoggedDates} onClick={() => sortByDate('earliest')}>Earliest first</button>

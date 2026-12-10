@@ -21,7 +21,7 @@ import {
 } from '../src/supabase-data.js';
 import { completeShelfOrder } from '../src/media-write.js';
 import { canPersistSnapshot, invalidateLibrarySnapshot, librarySnapshot, sectionSnapshot } from '../src/section-cache.js';
-import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, sortShelfDraftByLoggedDate, validateShelfDraft } from '../src/shelf-order.js';
+import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, sortShelfDraftByLoggedDate, sortShelfDraftByStars, validateShelfDraft } from '../src/shelf-order.js';
 import { formatLoggedDate, normalizeLoggedDate, parseLoggedDateInput, todayLoggedDate } from '../src/logged-date.js';
 import { sortLibraries } from '../src/library-system.js';
 import { watchProviderLookup } from '../src/watch-providers.js';
@@ -2571,6 +2571,18 @@ test('shelf date ordering is stable for ties and appends undated entries in thei
   assert.deepEqual(ranks(earliest), ['media-3', 'media-2', 'media-5', 'media-6', 'media-1', 'media-4', 'media-7', 'media-8']);
   assert.deepEqual(ranks(initial), items.map((item) => item.database_id));
   assert.equal(sortShelfDraftByLoggedDate(recent, 'recent'), recent);
+});
+
+test('shelf star ordering respects half-stars, preserves ties and keeps unrated items last', () => {
+  const items = shelfItems(8);
+  const ratings = [null, 3.5, 5, 0.5, '3.5', undefined, 3.7, 1];
+  const initial = createShelfDraft(items.map((item, index) => ({ ...item, star_rating: ratings[index] })));
+  const ranks = (draft) => serializeShelfDraft(draft).map((item) => item.database_id);
+  const highest = sortShelfDraftByStars(initial, 'highest');
+  assert.deepEqual(ranks(highest), ['media-3', 'media-2', 'media-5', 'media-8', 'media-4', 'media-1', 'media-6', 'media-7']);
+  assert.deepEqual(ranks(sortShelfDraftByStars(highest, 'lowest')), ['media-4', 'media-8', 'media-2', 'media-5', 'media-3', 'media-1', 'media-6', 'media-7']);
+  assert.deepEqual(ranks(initial), items.map((item) => item.database_id));
+  assert.equal(sortShelfDraftByStars(highest, 'highest'), highest);
 });
 
 test('logged dates are calendar days and use a full day-month-year label', () => {

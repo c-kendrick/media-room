@@ -1,4 +1,5 @@
 import { normalizeLoggedDate } from './logged-date.js';
+import { normalizeStarRating } from './star-rating.js';
 
 export const SHELF_SET_SIZE = 7;
 
@@ -32,14 +33,26 @@ export function moveToPosition(draft, identity, position) {
   return { ...draft, items };
 }
 
-export function sortShelfDraftByLoggedDate(draft, direction) {
-  const sorted = draft.items.map((item) => ({ item, date: normalizeLoggedDate(item.logged_on) }));
+function sortShelfDraft(draft, valueForItem, compare) {
+  const sorted = draft.items.map((item) => ({ item, value: valueForItem(item) }));
   sorted.sort((left, right) => {
-    if (!left.date || !right.date) return Number(!left.date) - Number(!right.date);
-    return direction === 'recent' ? right.date.localeCompare(left.date) : left.date.localeCompare(right.date);
+    if (left.value === null || right.value === null) return Number(left.value === null) - Number(right.value === null);
+    return compare(left.value, right.value);
   });
   const items = sorted.map(({ item }) => item);
   return items.every((item, index) => item === draft.items[index]) ? draft : { ...draft, items };
+}
+
+export function sortShelfDraftByLoggedDate(draft, direction) {
+  return sortShelfDraft(draft, (item) => normalizeLoggedDate(item.logged_on), (left, right) => (
+    direction === 'recent' ? right.localeCompare(left) : left.localeCompare(right)
+  ));
+}
+
+export function sortShelfDraftByStars(draft, direction) {
+  return sortShelfDraft(draft, (item) => normalizeStarRating(item.star_rating), (left, right) => (
+    direction === 'highest' ? right - left : left - right
+  ));
 }
 
 export function validateShelfDraft(draft) {
