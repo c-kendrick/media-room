@@ -368,6 +368,7 @@
   .owned-label-mobile{display:inline}
   .drawer-copy>.creator{margin-bottom:18px}
   .drawer-status-actions{margin:2px 0 16px}
+  .drawer-metadata+.drawer-status-actions{margin-top:12px}
   .drawer-description+.genre-row:not(:empty){margin-top:8px}
   .drawer-notes{margin-top:12px;padding-top:12px;border-top:1px solid #e5dacd}
   .drawer-watch-providers{margin-top:16px;padding-top:13px;border-top:1px solid #e5dacd}
