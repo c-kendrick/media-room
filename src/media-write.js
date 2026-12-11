@@ -1,4 +1,5 @@
 import { supabaseRequest } from './supabase.js';
+import { formatEnrichmentCooldown } from './enrichment-cooldown.js';
 
 const enrichmentCandidateCache = new Map();
 const ENRICHMENT_CACHE_MS = 30 * 60 * 1000;
@@ -289,48 +290,51 @@ export function importCollectionBackup(accessToken, collectionId, backup) {
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
 }
 
+async function requestEnrichment(accessToken, kind, body) {
+  try {
+    return await supabaseRequest(`/functions/v1/enrich-${kind}`, {
+      method: 'POST',
+      fresh: true,
+      body,
+      headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+    });
+  } catch (error) {
+    if (error?.status === 429 && Number.isFinite(error.retryAfter) && error.retryAfter > 0) {
+      error.message = `Please wait ${formatEnrichmentCooldown(error.retryAfter)} before enriching again.`;
+    }
+    throw error;
+  }
+}
+
 export function enrichSectionPosters(accessToken, collectionId, section, libraryId = null) {
-  return supabaseRequest('/functions/v1/enrich-poster', { method: 'POST', fresh: true,
-    body: { collection_id: collectionId, library_id: libraryId, enrich_section: section },
-    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
+  return requestEnrichment(accessToken, 'poster', { collection_id: collectionId, library_id: libraryId, enrich_section: section });
 }
 
 export function searchPosterCandidates(accessToken, mediaItemId) {
-  return cachedEnrichmentRequest(`poster:${mediaItemId}`, () => supabaseRequest('/functions/v1/enrich-poster', { method: 'POST', fresh: true,
-    body: { media_item_id: mediaItemId }, headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } }));
+  return cachedEnrichmentRequest(`poster:${mediaItemId}`, () => requestEnrichment(accessToken, 'poster', { media_item_id: mediaItemId }));
 }
 
 export function choosePosterCandidate(accessToken, mediaItemId, posterUrl) {
   enrichmentCandidateCache.delete(`poster:${mediaItemId}`);
-  return supabaseRequest('/functions/v1/enrich-poster', { method: 'POST', fresh: true,
-    body: { media_item_id: mediaItemId, choose_url: posterUrl }, headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
+  return requestEnrichment(accessToken, 'poster', { media_item_id: mediaItemId, choose_url: posterUrl });
 }
 
 export function enrichSectionDetails(accessToken, collectionId, section, libraryId = null) {
-  return supabaseRequest('/functions/v1/enrich-details', { method: 'POST', fresh: true,
-    body: { collection_id: collectionId, library_id: libraryId, enrich_section: section },
-    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
+  return requestEnrichment(accessToken, 'details', { collection_id: collectionId, library_id: libraryId, enrich_section: section });
 }
 
 export function searchDetailCandidates(accessToken, mediaItemId) {
-  return cachedEnrichmentRequest(`details:${mediaItemId}`, () => supabaseRequest('/functions/v1/enrich-details', { method: 'POST', fresh: true,
-    body: { media_item_id: mediaItemId }, headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } }));
+  return cachedEnrichmentRequest(`details:${mediaItemId}`, () => requestEnrichment(accessToken, 'details', { media_item_id: mediaItemId }));
 }
 
 export function searchDraftEnrichment(accessToken, kind, draft) {
   const key = JSON.stringify(['draft', kind, accessToken, draft.type, draft.title, draft.year]);
-  return cachedEnrichmentRequest(key, () => supabaseRequest(`/functions/v1/enrich-${kind}`, {
-    method: 'POST',
-    fresh: true,
-    body: { draft },
-    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
-  }));
+  return cachedEnrichmentRequest(key, () => requestEnrichment(accessToken, kind, { draft }));
 }
 
 export function chooseDetailCandidate(accessToken, mediaItemId, candidate) {
   enrichmentCandidateCache.delete(`details:${mediaItemId}`);
-  return supabaseRequest('/functions/v1/enrich-details', { method: 'POST', fresh: true,
-    body: { media_item_id: mediaItemId, candidate }, headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
+  return requestEnrichment(accessToken, 'details', { media_item_id: mediaItemId, candidate });
 }
 
 export function setInterest(accessToken, userId, mediaItemId, enabled) {
