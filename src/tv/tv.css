@@ -260,6 +260,18 @@ body[data-edition="tv"] { overflow: hidden; }
   text-align: inherit;
 }
 
+/* Keep layout stable when focus moves. The tint sits behind the poster and title. */
+button.tv-poster-open { position: relative; z-index: 0; }
+button.tv-poster-open::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #f4ebde;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .tv-cover {
   position: relative;
   display: block;
@@ -378,7 +390,8 @@ body[data-edition="tv"] { overflow: hidden; }
   outline-offset: .1em;
 }
 .tv-room :is(button, input):focus-visible { position: relative; z-index: 1; }
-.tv-room .tv-poster-open:focus-visible { outline-offset: -.1em; background: #f4ebde; }
+.tv-room .tv-poster-open:focus-visible { outline-offset: -.1em; }
+button.tv-poster-open:focus-visible::before { opacity: 1; }
 .tv-left .tv-rail-button:focus-visible { outline-offset: -.12em; }
 .tv-room :is(.tv-shelf-link, .tv-option):focus-visible { outline-offset: -.12em; }
 .tv-search-entry:focus-within { outline: .14em solid var(--tv-focus); outline-offset: .13em; }
@@ -451,7 +464,8 @@ body[data-edition="tv"] { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .tv-poster-grid { animation: tv-shelf-enter 150ms ease-out; }
   @keyframes tv-shelf-enter { from { opacity: .6; transform: translateY(.16em); } to { opacity: 1; transform: translateY(0); } }
-  .tv-room :is(.tv-poster-open, .tv-quiet, .tv-set-control) { transition: background-color 130ms, box-shadow 130ms; }
+  button.tv-poster-open::before { transition: opacity 130ms; }
+  .tv-room :is(.tv-quiet, .tv-set-control) { transition: background-color 130ms, box-shadow 130ms; }
 }
 
 @media (max-width: 760px) {
