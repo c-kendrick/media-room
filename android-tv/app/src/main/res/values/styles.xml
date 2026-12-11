@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.MediaRoom" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">serif</item>
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorAccent">@color/walnut</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <color name="paper">#F4F0E7</color>
+    <color name="walnut">#794B35</color>
+</resources>
