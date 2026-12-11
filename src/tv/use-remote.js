@@ -22,6 +22,23 @@ function point(element) {
   return { element, x: x + width / 2, y: y + height / 2, width, height };
 }
 
+function searchControlPoints(scope, cache) {
+  const grid = scope.querySelector('.tv-results-grid');
+  if (!grid) return null;
+  const { x, y, width, height } = grid.getBoundingClientRect();
+  let saved = cache.current;
+  if (saved?.grid !== grid || saved.width !== width || saved.height !== height) {
+    saved = { grid, x, y, width, height, points: visibleControls(grid).map(point) };
+    cache.current = saved;
+  }
+  // Scrolling translates the entire grid. Header controls stay in place.
+  const dx = x - saved.x;
+  const dy = y - saved.y;
+  const results = dx || dy ? saved.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) : saved.points;
+  const header = [...scope.querySelectorAll('.tv-search-header, .tv-search-fields')].flatMap(visibleControls);
+  return [...header.map(point), ...results];
+}
+
 function drawerDownTarget(active, controls) {
   if (active.closest('.drawer-status-actions')) {
     return controls.find((control) => control.matches('.drawer-social-trigger'))
@@ -36,10 +53,13 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
   const current = useRef(null);
   const lastMoveAt = useRef(-Infinity);
   const previousDialog = useRef(null);
+  const searchGeometry = useRef(null);
   current.current = { modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus, canRepeatWithinSet };
   const findDialog = () => [...(root.current?.closest('.tv-shell')?.querySelectorAll(DIALOG) || [])].at(-1);
 
   useLayoutEffect(() => {
+    // Search data, filters and panels can change on a render. Moving focus within results does not render.
+    searchGeometry.current = null;
     const dialog = modalOpen ? findDialog() : null;
     if (dialog && (dialog !== previousDialog.current || !dialog.contains(document.activeElement))) focusControl(visibleControls(dialog)[0]);
     if (!dialog) restoreFocus();
@@ -91,7 +111,8 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
       lastMoveAt.current = now;
       if (!modalOpen && !layer && onDirection(direction, focus.current)) return;
       const scope = modalOpen ? findDialog() : layer?.current;
-      const controls = visibleControls(scope);
+      const searchPoints = scope?.matches('.tv-search-layer') ? searchControlPoints(scope, searchGeometry) : null;
+      const controls = searchPoints ? searchPoints.map(({ element }) => element) : visibleControls(scope);
       if (!controls.includes(active)) {
         if (controls.length) focusControl(controls[0]);
         else if (!modalOpen) restoreFocus();
@@ -102,7 +123,12 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
         return;
       }
       const section = direction === 'Down' && scope?.matches('.media-drawer') ? drawerDownTarget(active, controls) : null;
-      const next = section || directionalTarget(point(active), controls.filter((node) => node !== active).map(point), direction);
+      let next = section;
+      if (!next) {
+        const origin = searchPoints ? searchPoints[controls.indexOf(active)] : point(active);
+        const candidates = searchPoints ? searchPoints.filter(({ element }) => element !== active) : controls.filter((node) => node !== active).map(point);
+        next = directionalTarget(origin, candidates, direction);
+      }
       if (next) focusControl(next);
       else if (scope && (direction === 'Down' || direction === 'Up')) {
         const scrollable = scope.querySelector('.account-dialog-body, [data-tv-scroll]') || scope;
