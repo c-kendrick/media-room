@@ -9,6 +9,8 @@ import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from '../src/ownership-fil
 import { parseCollectionBackup, validateCollectionBackup } from '../src/backup-import.js';
 import { supabaseRequest } from '../src/supabase.js';
 import { loadMediaSocial } from '../src/social.js';
+import { matchesMediaFacets } from '../src/media-search.js';
+import { directionalTarget, moveShelfItem } from '../src/tv/navigation.js';
 import { collectionSummaryStats } from '../src/collection-stats.js';
 import { appSiteUrl, authenticatedProfilePath, selectAuthenticatedProfile, signupRateLimitDetails } from '../src/auth.js';
 import { applyMainWatchlistInterest, applyReactionToSnapshot, mediaReactionIdentity, priorityInterestPresentation, qualifyingInterestCount } from '../src/media-reactions.js';
@@ -543,7 +545,8 @@ test('Main Main Watchlist matches title variants and missing years without mergi
 
 test('the first Main Watchlist interest filter remains a genuine single-stamp filter', async () => {
   const source = await read('src/App.jsx');
-  assert.match(source, /count === '1'[\s\S]*\(item\.priorities\?\.length \|\| 0\) === 1/);
+  assert.equal(matchesMediaFacets({ priorities: [{}], demandCount: 4 }, { interest: ['1'] }, () => []), true);
+  assert.equal(matchesMediaFacets({ priorities: [], demandCount: 1 }, { interest: ['1'] }, () => []), false);
   assert.match(source, /count === '1' \? '1 Stamp'/);
 });
 
@@ -827,7 +830,8 @@ test('ownership filtering is available everywhere and matches Owned and Unowned 
   assert.equal(matchesOwnership(true, ['unowned']), false);
   assert.equal(matchesOwnership(true, ['owned', 'unowned']), true);
   assert.equal(matchesOwnership(false, ['owned', 'unowned']), true);
-  assert.match(app, /matchesOwnership\(item\.owned, ownershipFilters\)/);
+  assert.equal(matchesMediaFacets({ owned: false }, { ownership: ['owned'] }, () => []), false);
+  assert.equal(matchesMediaFacets({ owned: true }, { ownership: ['owned'] }, () => []), true);
   assert.match(app, /MultiSelect label="Ownership"[\s\S]*OWNERSHIP_FILTER_OPTIONS/);
   assert.doesNotMatch(app, /data\.mainWatchlist && <MultiSelect label="Ownership"/);
 });
@@ -1949,7 +1953,7 @@ test('signed-in navigation is remembered safely without persisting shared-link d
   assert.match(app, /setCollectionsReadyFor\(requestedAccountScope\)/);
   assert.match(app, /const collectionsPending = collectionsReadyFor !== accountScope/);
   assert.match(app, /displayedCollections\.some\(\(collection\) => collection\.id === remembered\?\.collectionId\)/);
-  assert.match(app, /if \(!sharedMode\) writeLastPage\(account\?\.profile\?\.id, nextCollectionId, 'screen'\)/);
+  assert.match(app, /if \(!sharedMode\) writeLastPage\(tv \? `tv:\$\{accountScope\}` : account\?\.profile\?\.id, nextCollectionId, 'screen'\)/);
   assert.match(app, /initialSection=\{rememberedSection\.current\}/);
   assert.match(app, /onSectionChange=\{\(section\) => \{ rememberedSection\.current = section; if \(!sharedMode\) writeLastPage/);
 });
@@ -2294,11 +2298,45 @@ test('static fallback snapshots cannot trigger live-only search or background re
     read('src/section-cache.js'),
   ]);
   assert.match(dataSource, /withStaticLibraries\(await response\.json\(\)\),\s*[\s\S]*storage: 'static'/);
-  assert.match(app, /dataRef\.current\?\.storage !== 'supabase'/);
+  assert.match(app, /const prepareCollection[\s\S]*?current\?\.storage !== 'supabase'/);
   assert.match(app, /data\.storage !== 'supabase'/);
   assert.doesNotMatch(app, /startupKitRequest|warmCollectionFromNav/);
   assert.match(app, /data\?\.loadedSections\?\.includes\(rememberedSection\.current\)/);
   assert.match(cache, /SECTION_CACHE_VERSION = 9/);
+});
+
+test('TV shelf focus turns pages in the same row and works with incomplete sets', () => {
+  const pages = pairedShelfSegments(Array.from({ length: 36 }, (_, index) => ({ item_id: index + 1 })));
+  assert.deepEqual(moveShelfItem(pages, 0, 'item:7', 'Right'), { page: 1, focus: 'item:15' });
+  assert.deepEqual(moveShelfItem(pages, 0, 'item:14', 'Right'), { page: 1, focus: 'item:22' });
+  assert.deepEqual(moveShelfItem(pages, 1, 'item:22', 'Left'), { page: 0, focus: 'item:14' });
+  assert.deepEqual(moveShelfItem(pages, 2, 'item:35', 'Down'), { page: 2, focus: 'item:36' });
+  assert.deepEqual(moveShelfItem(pages, 2, 'item:36', 'Down'), { page: 2, focus: 'sets' });
+  assert.deepEqual(moveShelfItem(pages, 0, 'item:7', 'Up'), { page: 0, focus: 'pick' });
+  assert.deepEqual(moveShelfItem(pages, 0, 'item:1', 'Left'), { page: 0, edge: 'Left' });
+  assert.deepEqual(moveShelfItem(pages, 2, 'item:36', 'Right'), { page: 2, edge: 'Right' });
+  const lastPageWithOneRow = pairedShelfSegments(Array.from({ length: 20 }, (_, index) => ({ item_id: index + 1 })));
+  assert.deepEqual(moveShelfItem(lastPageWithOneRow, 0, 'item:14', 'Right'), { page: 1, focus: 'item:15' });
+  assert.equal(moveShelfItem([], 0, 'item:1', 'Down'), null);
+});
+
+test('TV spatial navigation prefers controls in the requested row or column', () => {
+  const point = (element, x, y) => ({ element, x, y, width: 30, height: 24 });
+  const origin = point('origin', 0, 0);
+  const controls = [point('aligned right', 90, 0), point('diagonal', 35, 35), point('aligned below', 0, 75)];
+  assert.equal(directionalTarget(origin, controls, 'Right'), 'aligned right');
+  assert.equal(directionalTarget(origin, controls, 'Down'), 'aligned below');
+  assert.equal(directionalTarget(origin, controls, 'Left'), undefined);
+});
+
+test('TV has its own static page and keeps standard management controls out of its drawer', async () => {
+  const [config, entry, app] = await Promise.all([read('vite.config.js'), read('tv/index.html'), read('src/App.jsx')]);
+  assert.match(config, /input: \['index\.html', 'tv\/index\.html'\]/);
+  assert.match(entry, /<body data-edition="tv">/);
+  assert.match(app, /canEdit=\{!tv && canEditSelectedMedia\}/);
+  assert.match(app, /canRate=\{!tv && canEditCollection\}/);
+  assert.match(app, /!tv && <button type="button" aria-label="Shelves"/);
+  assert.match(app, /canSetOwned=\{tv \?/);
 });
 
 test('shelf indexing performs one membership pass while preserving positions and source order', () => {

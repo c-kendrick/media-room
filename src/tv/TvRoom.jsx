@@ -1,0 +1,340 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, Search, Shuffle, UserRound } from 'lucide-react';
+import { indexShelfItems } from '../media-index.js';
+import { pairedShelfSegments } from '../shelf-order.js';
+import { sortLibraries } from '../library-system.js';
+import { formatLoggedDate } from '../logged-date.js';
+import { itemFocusId, moveShelfItem } from './navigation.js';
+import { focusControl, useRemote, visibleControls } from './use-remote.js';
+import { TvFilterPicker, TvSearch } from './TvSearch.jsx';
+import './tv.css';
+
+const shelfFocusId = (shelf) => `shelf:${shelf.shelf_id}`;
+const DEFAULT_POSITION = { shelfId: null, shelves: {} };
+
+function readPosition(key) {
+  try { return JSON.parse(localStorage.getItem(key)) || DEFAULT_POSITION; }
+  catch { return DEFAULT_POSITION; }
+}
+
+export default function TvRoom({
+  data, accountScope, account, collections, collectionId, mainWatchlistId, clubs, selectedClubId, onSelectClub,
+  loading, error, onRetry, onSelectCollection, onSelectLibrary, onPrepareCollection, onOpenItem, onOpenAccount,
+  onRandom, modalOpen, notify, credits, getSearchText, getTags, getSection, getTitle, getPosterUrl, Poster,
+}) {
+  const root = useRef(null);
+  const left = useRef(null);
+  const content = useRef(null);
+  const options = useRef(null);
+  const searchOrigin = useRef('left:search');
+  const lastLeft = useRef('left:search');
+  const searchLoad = useRef(0);
+  const pickRequest = useRef(false);
+  const refreshOnResume = useRef(null);
+  const focus = useRef('left:search');
+  const [, redrawFocus] = useState(0);
+  const [search, setSearch] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState({});
+  const [panel, setPanel] = useState(null);
+  const [filter, setFilter] = useState(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [positions, setPositions] = useState({});
+  refreshOnResume.current = data.storage === 'supabase' && !loading && !modalOpen && !picking && !search ? onRetry : null;
+
+  const library = data.selectedLibrary;
+  const key = `media-room:tv:${JSON.stringify([accountScope, data.collectionId, data.mainWatchlist ? selectedClubId : library?.id || 'screen'])}`;
+  const stored = useMemo(() => readPosition(key), [key]);
+  const position = positions[key] || stored;
+  const shelves = useMemo(() => (data.mediaShelves || []).filter((shelf) =>
+    !shelf.deleted_at && (data.mainWatchlist || (library ? shelf.library_id === library.id : shelf.section === 'screen'))),
+  [data.mediaShelves, data.mainWatchlist, library?.id]);
+  const allItems = useMemo(() => (data.media || []).filter((item) => !item.deleted_at && !item.optimistic), [data.media]);
+  const shelfItems = useMemo(() => {
+    const visibleShelves = new Set(shelves.map((shelf) => shelf.shelf_id));
+    const items = data.mainWatchlist ? allItems : allItems.filter((item) => (
+      getSection(item) === (library?.type || 'screen')
+      && (!library || item.library_id === library.id || item.lists?.some((id) => visibleShelves.has(id)))
+    ));
+    return indexShelfItems(items, data.media);
+  }, [allItems, data.mainWatchlist, data.media, getSection, library?.id, library?.type, shelves]);
+  const shelfIndex = Math.max(0, shelves.findIndex((shelf) => shelf.shelf_id === position.shelfId));
+  const shelf = shelves[shelfIndex];
+  const items = shelfItems.get(shelf?.shelf_id) || [];
+  const segments = useMemo(() => pairedShelfSegments(items), [items]);
+  const savedShelf = position.shelves?.[shelf?.shelf_id];
+  const savedPage = Number.isInteger(savedShelf?.page) ? savedShelf.page : 0;
+  const activePage = Math.max(0, Math.min(savedPage, segments.length - 1));
+  const rows = segments[activePage] || [];
+  const libraries = useMemo(() => sortLibraries((data.libraries || []).filter((entry) => !entry.deleted_at)), [data.libraries]);
+  const choices = data.mainWatchlist ? clubs : libraries;
+
+  function moveFocus(id) {
+    focus.current = id;
+    redrawFocus((value) => value + 1);
+  }
+
+  function findFocus(id) {
+    return [...(root.current?.querySelectorAll('[data-tv-focus]') || [])].find((node) => node.dataset.tvFocus === id
+      && node.getClientRects().length > 0 && !node.closest('[inert], [hidden]') && !node.disabled);
+  }
+
+  function restoreFocus() {
+    const fallback = panel ? 'panel:back' : search ? 'search:input' : focus.current.startsWith('left:') ? 'left:search' : 'pick';
+    const node = findFocus(focus.current) || findFocus(fallback) || findFocus('left:search');
+    if (node && document.activeElement !== node) focusControl(node);
+  }
+
+  function updatePosition(shelfId, update) {
+    if (!shelfId) return;
+    setPositions((current) => {
+      const previous = current[key] || stored;
+      const existing = previous.shelves?.[shelfId];
+      if (shelfId === previous.shelfId && Object.entries(update).every(([name, value]) => existing?.[name] === value)) return current;
+      return { ...current, [key]: {
+        shelfId,
+        shelves: { ...previous.shelves, [shelfId]: { ...existing, ...update } },
+      } };
+    });
+  }
+
+  useEffect(() => {
+    if (!positions[key]) return;
+    try { localStorage.setItem(key, JSON.stringify(positions[key])); }
+    catch { /* Keep this session’s position in memory. */ }
+  }, [positions, key]);
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void refreshOnResume.current?.().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, []);
+
+  useEffect(() => {
+    if (shelf) findFocus(shelfFocusId(shelf))?.scrollIntoView({ block: 'nearest' });
+  }, [shelf?.shelf_id, search]);
+
+  function changeShelf(index, target) {
+    const next = shelves[index];
+    if (!next) return;
+    updatePosition(next.shelf_id, {});
+    moveFocus(target === 'rail' ? shelfFocusId(next) : target);
+  }
+
+  function updatePage(page, target) {
+    updatePosition(shelf?.shelf_id, { page, focus: target });
+    moveFocus(target);
+  }
+
+  function focusShelf() {
+    const last = savedShelf?.focus;
+    moveFocus(last && findFocus(last) ? last : 'pick');
+  }
+
+  function onDirection(direction, id) {
+    if (id.startsWith('left:')) {
+      if (direction === 'Right') focusShelf();
+      if (direction === 'Up' || direction === 'Down') {
+        const controls = visibleControls(left.current);
+        const index = controls.findIndex((node) => node.dataset.tvFocus === id);
+        const next = controls[index + (direction === 'Down' ? 1 : -1)];
+        if (next) moveFocus(next.dataset.tvFocus);
+      }
+      return true;
+    }
+    if (id.startsWith('shelf:')) {
+      if (direction === 'Left') moveFocus('pick');
+      if (direction === 'Up' || direction === 'Down') changeShelf(shelfIndex + (direction === 'Down' ? 1 : -1), 'rail');
+      return true;
+    }
+    if (id === 'pick' || id === 'sets' || id === 'retry') {
+      const top = id === 'pick' || id === 'retry';
+      if (direction === 'Left' || direction === 'Right') {
+        if (id === 'sets') {
+          const page = activePage + (direction === 'Left' ? -1 : 1);
+          if (segments[page]) updatePage(page, 'sets');
+        } else if (direction === 'Left') moveFocus(lastLeft.current);
+        else if (shelf) moveFocus(shelfFocusId(shelf));
+      } else if (id === 'retry') {
+        moveFocus(direction === 'Up' ? 'pick' : 'sets');
+      } else if (direction === (top ? 'Up' : 'Down')) {
+        changeShelf(shelfIndex + (top ? -1 : 1), top ? 'pick' : 'sets');
+      } else {
+        const row = top ? rows[0] : rows.filter((entry) => entry.length).at(-1);
+        const last = row?.find((item) => itemFocusId(item) === savedShelf?.item);
+        const target = last || row?.[Math.floor((row.length - 1) / 2)];
+        moveFocus(target ? itemFocusId(target) : findFocus('retry') ? 'retry' : top ? 'sets' : 'pick');
+      }
+      return true;
+    }
+    const move = moveShelfItem(segments, activePage, id, direction);
+    if (!move) return false;
+    if (move.focus) updatePage(move.page, move.focus);
+    else if (move.edge === 'Left') moveFocus(lastLeft.current);
+    else if (shelf) moveFocus(shelfFocusId(shelf));
+    return true;
+  }
+
+  function closeSearch() {
+    searchLoad.current += 1;
+    setSearch(false);
+    setEditing(false);
+    setSearchLoading(false);
+    moveFocus(searchOrigin.current);
+  }
+
+  function onBack() {
+    if (filter) {
+      setFilter(null);
+      moveFocus(`panel:group:${filter}`);
+    } else if (panel) {
+      setPanel(null);
+      moveFocus(panel === 'library' ? 'left:library' : 'search:advanced');
+    } else if (editing) {
+      setEditing(false);
+      moveFocus('search:advanced');
+    } else if (search) closeSearch();
+    else moveFocus(lastLeft.current);
+  }
+
+  useRemote({ root, modalOpen, layer: panel ? options : search ? content : null, orderedLayer: Boolean(panel), onBack, onDirection, focus, restoreFocus });
+
+  function rememberFocus(event) {
+    const id = event.target.dataset.tvFocus;
+    if (!id) return;
+    focus.current = id;
+    if (id.startsWith('left:')) lastLeft.current = id;
+    if (id.startsWith('item:')) updatePosition(shelf?.shelf_id, { page: activePage, focus: id, item: id });
+    else if (id === 'pick' || id === 'sets') updatePosition(shelf?.shelf_id, { page: activePage, focus: id });
+  }
+
+  function openSearch() {
+    searchOrigin.current = focus.current;
+    setSearch(true);
+    setQuery('');
+    setFilters({});
+    setSearchLoading(true);
+    moveFocus('search:input');
+    const request = ++searchLoad.current;
+    void onPrepareCollection({ details: true }).catch(() => {
+      if (searchLoad.current === request) notify('Some collection search details could not be loaded.');
+    }).finally(() => {
+      if (searchLoad.current === request) setSearchLoading(false);
+    });
+  }
+
+  async function collectionPick() {
+    if (pickRequest.current || loading) return;
+    pickRequest.current = true;
+    setPicking(true);
+    try {
+      const complete = await onPrepareCollection();
+      if (!complete) return;
+      const candidates = new Map();
+      const activeLibraryIds = new Set((complete.libraries || []).filter((entry) => !entry.deleted_at).map((entry) => entry.id));
+      for (const item of complete.media || []) {
+        if (!item.deleted_at && !item.optimistic && (!item.library_id || !activeLibraryIds.size || activeLibraryIds.has(item.library_id))) {
+          candidates.set(item.database_id || item.item_id, item);
+        }
+      }
+      await onRandom([...candidates.values()]);
+    } catch { notify('The collection could not be prepared for Pick.'); }
+    finally { pickRequest.current = false; setPicking(false); }
+  }
+
+  function renderPoster(item, id, onOpen, meta = {}) {
+    const title = getTitle(item.title);
+    return <button key={id} className="tv-poster-card" data-tv-focus={id} onClick={onOpen}>
+      <span className="tv-cover">
+        {item.poster_url ? <Poster src={getPosterUrl(item.poster_url)} alt="" eager={!id.startsWith('result:')} /> : <span className="tv-cover-fallback"><Clapperboard aria-hidden="true" /><span>{title}</span></span>}
+        {meta.rank && <small className="tv-rank">{meta.rank}</small>}
+      </span>
+      <span className="tv-poster-label"><strong>{title}</strong>{meta.date && <small>{meta.date}</small>}</span>
+    </button>;
+  }
+
+  const showCollections = data.storage === 'supabase' && !data.shared;
+  return <div ref={root} className="tv-room" onFocusCapture={rememberFocus}>
+    <div className="tv-browse" inert={search || Boolean(panel) || modalOpen} hidden={search}>
+      <aside className="tv-left" aria-label="Collection navigation">
+        <div className="tv-brand"><span className="brand-mark">KM</span><strong>Kit’s Media<br />Room</strong></div>
+        <nav ref={left} aria-label="Collections and library" className="tv-left-nav">
+          <button className="tv-rail-button" data-tv-focus="left:search" onClick={openSearch}><Search />Search</button>
+          <button className="tv-rail-button" data-tv-focus="left:pick" aria-disabled={loading || picking} onClick={collectionPick}><Shuffle />{picking ? 'Picking…' : 'Pick from collection'}</button>
+          <button className="tv-rail-button tv-library" data-tv-focus="left:library" aria-haspopup={choices.length ? 'dialog' : undefined} aria-disabled={!choices.length}
+            onClick={() => { if (choices.length) { setPanel('library'); moveFocus('panel:back'); } }}>
+            <LibraryBig /><span>{data.mainWatchlist ? clubs.find((club) => club.id === selectedClubId)?.name || 'Main Watchlist' : library?.name || 'Film & TV'}</span><ChevronDown />
+          </button>
+          {showCollections && <div className="tv-collections">
+            <button className="tv-rail-button" data-tv-focus={`left:collection:${mainWatchlistId}`} aria-current={collectionId === mainWatchlistId || undefined} onClick={() => onSelectCollection(mainWatchlistId)}>Main Watchlist</button>
+            {collections.map((collection) => <button key={collection.id} className="tv-rail-button" data-tv-focus={`left:collection:${collection.id}`} aria-current={collection.id === collectionId || undefined}
+              onClick={() => onSelectCollection(collection.id)}>{collection.title}</button>)}
+          </div>}
+          <button className="tv-rail-button tv-account" data-tv-focus="left:account" onClick={onOpenAccount}><UserRound />{account?.profile?.display_name || 'Sign in'}</button>
+        </nav>
+      </aside>
+      <main className="tv-centre" aria-busy={loading}>
+        <section className="tv-active-shelf" aria-labelledby="tv-shelf-title">
+          <header className="tv-shelf-header">
+            {shelf?.ownerName && <span className="tv-shelf-owner">{shelf.ownerName}</span>}
+            <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
+            {shelf?.subtitle && <p>{shelf.subtitle}</p>}
+            <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
+              aria-disabled={!items.length || loading} onClick={() => { if (items.length && !loading) void onRandom(items, shelf.shelf_id); }}><Shuffle />Pick</button>
+          </header>
+          {rows.some((row) => row.length) ? <div className="tv-poster-grid" data-rows={rows[1]?.length ? 2 : 1} key={`${shelf.shelf_id}:${activePage}`}>
+            {rows.map((row, rowIndex) => row.length > 0 && <div className="tv-poster-row" key={rowIndex}>
+              {row.map((item, column) => renderPoster(item, itemFocusId(item), () => onOpenItem(item.item_id, shelf.shelf_id), {
+                rank: shelf.numbered ? activePage * 14 + rowIndex * 7 + column + 1 : null,
+                date: shelf.datedItems ? formatLoggedDate(item.logged_on) : '',
+              }))}
+            </div>)}
+          </div> : <div className="tv-empty" role="status">
+            <Clapperboard aria-hidden="true" />
+            <p>{loading ? 'Opening the library…' : error ? 'This library could not be opened.' : shelf ? 'No items on this shelf yet.' : 'No shelves in this library yet.'}</p>
+            {!loading && error && <button className="tv-quiet" data-tv-focus="retry" onClick={() => void onRetry().catch(() => notify('The library could not be refreshed.'))}>Try again</button>}
+          </div>}
+          <button className="tv-set-control" data-tv-focus="sets" type="button" aria-label={segments.length ? `Set ${activePage + 1} of ${segments.length}. Use Left or Right to change sets.` : 'No sets'}
+            onClick={() => { if (segments[activePage + 1]) updatePage(activePage + 1, 'sets'); }}>
+            <ChevronLeft className={activePage === 0 ? 'tv-unavailable' : undefined} aria-hidden="true" />
+            <span>{segments.length ? `Set ${activePage + 1} of ${segments.length}` : 'No sets'}</span>
+            <ChevronRight className={activePage + 1 >= segments.length ? 'tv-unavailable' : undefined} aria-hidden="true" />
+          </button>
+        </section>
+      </main>
+      <aside className="tv-right" aria-label="Shelf navigation">
+        <h2>Shelves</h2>
+        <nav aria-label="Shelves">
+          {shelves.map((entry, index) => <button key={entry.shelf_id} className="tv-shelf-link" data-tv-focus={shelfFocusId(entry)} aria-current={entry.shelf_id === shelf?.shelf_id || undefined}
+            onClick={() => changeShelf(index, 'rail')}>
+            {entry.ownerName && <small>{entry.ownerName}</small>}<span>{entry.name}</span>
+          </button>)}
+        </nav>
+      </aside>
+    </div>
+    {search && <div className="tv-search-layer" ref={content} inert={Boolean(panel) || modalOpen}>
+      <TvSearch data={data} items={allItems} query={query} setQuery={setQuery} filters={filters} setFilters={setFilters} editing={editing} setEditing={setEditing}
+        loading={searchLoading} onClose={closeSearch} onAdvanced={() => { setPanel('advanced'); moveFocus('panel:back'); }} onFocusId={moveFocus}
+        onOpen={onOpenItem} getSearchText={getSearchText} getTags={getTags} renderPoster={renderPoster} />
+    </div>}
+    {panel && <div className="tv-panel-layer" ref={options}>
+      {panel === 'library' ? <section className="tv-panel" aria-labelledby="tv-library-title">
+        <header><h2 id="tv-library-title">{data.mainWatchlist ? 'Clubs' : 'Libraries'}</h2>
+          <button className="tv-quiet" data-tv-focus="panel:back" onClick={onBack}><ChevronLeft />Back</button></header>
+        <div className="tv-option-list" data-tv-scroll>{choices.map((choice) => <button className="tv-option" data-tv-focus={`panel:library:${choice.id}`} key={choice.id}
+          aria-current={choice.id === (data.mainWatchlist ? selectedClubId : library?.id) || undefined}
+          onClick={() => {
+            onBack();
+            if (data.mainWatchlist) onSelectClub(choice.id);
+            else void onSelectLibrary(choice.id).catch(() => notify('That library could not be loaded.'));
+          }}>{choice.name}</button>)}</div>
+      </section> : <TvFilterPicker data={data} items={allItems} getTags={getTags} filters={filters} setFilters={setFilters} filter={filter}
+        onSelect={(key) => { setFilter(key); moveFocus('panel:option:0'); }} onBack={onBack} />}
+    </div>}
+    {!search && <div className="tv-credits">{credits}</div>}
+  </div>;
+}
