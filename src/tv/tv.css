@@ -227,8 +227,8 @@ body[data-edition="tv"] { overflow: hidden; }
   margin-top: .55em;
 }
 .tv-poster-grid[data-rows="2"] { --tv-grid-gap: clamp(8px, 1.35vh, 32px); }
-.tv-poster-grid[data-rows="2"] .tv-poster-row { column-gap: clamp(4px, .5vw, 18px); }
-.tv-poster-grid[data-rows="2"] .tv-poster-card { padding-inline: .12em; }
+.tv-poster-grid[data-rows="2"]:not([data-watchlist]) .tv-poster-row { column-gap: clamp(4px, .5vw, 18px); }
+.tv-poster-grid[data-rows="2"]:not([data-watchlist]) .tv-poster-card { padding-inline: .12em; }
 
 .tv-poster-card {
   --tv-star-size: clamp(10px, 1vw, 37px);

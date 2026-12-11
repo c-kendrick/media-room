@@ -18,8 +18,8 @@ export function legacyVisualOrderToCanonical(items) {
   return ordered;
 }
 
-export function createShelfDraft(items) {
-  return { items, originalIdentities: items.map(membershipIdentity) };
+export function createShelfDraft(items, dateOrder = 'manual') {
+  return { items, dateOrder, originalIdentities: items.map(membershipIdentity) };
 }
 
 export function moveToPosition(draft, identity, position) {
@@ -30,29 +30,34 @@ export function moveToPosition(draft, identity, position) {
   const items = [...draft.items];
   const [item] = items.splice(source, 1);
   items.splice(target, 0, item);
-  return { ...draft, items };
+  return { ...draft, items, dateOrder: 'manual' };
 }
 
-function sortShelfDraft(draft, valueForItem, compare) {
-  const sorted = draft.items.map((item) => ({ item, value: valueForItem(item) }));
+function sortShelfValues(items, valueForItem, compare) {
+  const sorted = items.map((item) => ({ item, value: valueForItem(item) }));
   sorted.sort((left, right) => {
     if (left.value === null || right.value === null) return Number(left.value === null) - Number(right.value === null);
     return compare(left.value, right.value);
   });
-  const items = sorted.map(({ item }) => item);
-  return items.every((item, index) => item === draft.items[index]) ? draft : { ...draft, items };
+  return sorted.every(({ item }, index) => item === items[index]) ? items : sorted.map(({ item }) => item);
 }
 
-export function sortShelfDraftByLoggedDate(draft, direction) {
-  return sortShelfDraft(draft, (item) => normalizeLoggedDate(item.logged_on), (left, right) => (
+export function sortShelfItemsByLoggedDate(items, direction) {
+  return sortShelfValues(items, (item) => normalizeLoggedDate(item.logged_on), (left, right) => (
     direction === 'recent' ? right.localeCompare(left) : left.localeCompare(right)
   ));
 }
 
+export function sortShelfDraftByLoggedDate(draft, direction) {
+  const items = sortShelfItemsByLoggedDate(draft.items, direction);
+  return items === draft.items && draft.dateOrder === direction ? draft : { ...draft, items, dateOrder: direction };
+}
+
 export function sortShelfDraftByStars(draft, direction) {
-  return sortShelfDraft(draft, (item) => normalizeStarRating(item.star_rating), (left, right) => (
+  const items = sortShelfValues(draft.items, (item) => normalizeStarRating(item.star_rating), (left, right) => (
     direction === 'highest' ? right - left : left - right
   ));
+  return items === draft.items && draft.dateOrder === 'manual' ? draft : { ...draft, items, dateOrder: 'manual' };
 }
 
 export function validateShelfDraft(draft) {

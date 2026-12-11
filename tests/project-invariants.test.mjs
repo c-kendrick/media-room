@@ -1054,7 +1054,7 @@ test('shelf arranging has undo redo, generous drag targets, and button-only debo
 
 test('shelf arranging saves every active item independently of filters and treats refresh as best effort', async () => {
   const app = await read('src/App.jsx');
-  assert.match(app, /const arrangeItemsByShelf = indexShelfItems\(items\.filter\(\(item\) => !item\.optimistic\), data\.media\)/);
+  assert.match(app, /const arrangeItemsByShelf = indexShelfItems\(items\.filter\(\(item\) => !item\.optimistic\), data\.media, shelves\)/);
   assert.match(app, /const arrangeItems = arrangeItemsByShelf\.get\(shelf\.shelf_id\) \|\| \[\]/);
   assert.match(app, /<MediaShelf[^>]*items=\{shelfItems\} arrangeItems=\{arrangeItems\}/);
   assert.match(app, /function MediaShelf\(\{ shelf, items, arrangeItems = items,/);
@@ -2722,6 +2722,30 @@ test('shelf date ordering is stable for ties and appends undated entries in thei
   assert.deepEqual(ranks(earliest), ['media-3', 'media-2', 'media-5', 'media-6', 'media-1', 'media-4', 'media-7', 'media-8']);
   assert.deepEqual(ranks(initial), items.map((item) => item.database_id));
   assert.equal(sortShelfDraftByLoggedDate(recent, 'recent'), recent);
+  assert.equal(recent.dateOrder, 'recent');
+  assert.equal(earliest.dateOrder, 'earliest');
+  assert.equal(moveToPosition(recent, 'media-6', 2).dateOrder, 'manual');
+  assert.equal(sortShelfDraftByStars(recent, 'highest').dateOrder, 'manual');
+});
+
+test('new dated items follow each saved shelf direction, including same-day ties', () => {
+  const lists = ['chronological', 'reverse', 'manual'];
+  const media = [
+    ['first', '2026-02-01'], ['undated', null], ['last', '2026-05-01'],
+    ['new', '2026-04-01'], ['same-day', '2026-04-01'],
+  ].map(([item_id, logged_on], position) => ({
+    item_id, logged_on, lists, list_positions: Object.fromEntries(lists.map((id) => [id, position * 1000])),
+  }));
+  const shelves = [
+    { shelf_id: 'chronological', datedItems: true, dateOrder: 'earliest' },
+    { shelf_id: 'reverse', datedItems: true, dateOrder: 'recent' },
+    { shelf_id: 'manual', datedItems: true, dateOrder: 'manual' },
+  ];
+  const indexed = indexShelfItems(media, media, shelves);
+  const ids = (shelfId) => indexed.get(shelfId).map((item) => item.item_id);
+  assert.deepEqual(ids('chronological'), ['first', 'new', 'same-day', 'last', 'undated']);
+  assert.deepEqual(ids('reverse'), ['last', 'new', 'same-day', 'first', 'undated']);
+  assert.deepEqual(ids('manual'), media.map((item) => item.item_id));
 });
 
 test('shelf star ordering respects half-stars, preserves ties and keeps unrated items last', () => {

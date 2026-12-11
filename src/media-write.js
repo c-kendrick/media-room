@@ -228,7 +228,12 @@ async function loadCompleteActiveShelfOrder(accessToken, shelfId, orderedMediaId
   return completeShelfOrder(orderedMediaIds, memberships, activeMedia);
 }
 
-export async function reorderShelfMedia(accessToken, shelfId, orderedMediaIds) {
+export async function reorderShelfMedia(accessToken, shelfId, orderedMediaIds, dateOrder) {
+  if (dateOrder !== undefined) {
+    return supabaseRequest('/rest/v1/rpc/save_dated_shelf_order', { method: 'POST', fresh: true,
+      body: { target_shelf_id: shelfId, ordered_media_ids: orderedMediaIds, requested_date_order: dateOrder },
+      headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
+  }
   let completeOrder = orderedMediaIds;
   try {
     completeOrder = await loadCompleteActiveShelfOrder(accessToken, shelfId, orderedMediaIds);

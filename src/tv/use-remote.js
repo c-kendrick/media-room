@@ -3,6 +3,8 @@ import { directionalTarget } from './navigation.js';
 
 const CONTROL = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], textarea:not([disabled])';
 const DIALOG = '.media-drawer, .account-dialog, .fight-club-dialog, .media-edit-dialog';
+const REMOTE_REPEAT_MS = 95;
+const POSTER_REPEAT_MS = 65;
 
 export function visibleControls(container) {
   return [...(container?.querySelectorAll(CONTROL) || [])].filter((element) =>
@@ -30,11 +32,11 @@ function drawerDownTarget(active, controls) {
   }
 }
 
-export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus }) {
+export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus, canRepeatWithinSet }) {
   const current = useRef(null);
   const lastMoveAt = useRef(-Infinity);
   const previousDialog = useRef(null);
-  current.current = { modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus };
+  current.current = { modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus, canRepeatWithinSet };
   const findDialog = () => [...(root.current?.closest('.tv-shell')?.querySelectorAll(DIALOG) || [])].at(-1);
 
   useLayoutEffect(() => {
@@ -57,7 +59,7 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
       if (!current.current.modalOpen) current.current.onBack();
     };
     const handleKey = (event) => {
-      const { modalOpen, layer, orderedLayer, onDirection, onBack, focus, restoreFocus } = current.current;
+      const { modalOpen, layer, orderedLayer, onDirection, onBack, focus, restoreFocus, canRepeatWithinSet } = current.current;
       const active = document.activeElement;
       const inText = active?.matches('input:not([readonly]), textarea');
       if (event.key === 'Escape' || event.key === 'BrowserBack' || event.key === 'GoBack'
@@ -82,8 +84,11 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
       const direction = event.key.slice(5);
       if (inText && (!modalOpen || direction === 'Left' || direction === 'Right' || event.isComposing)) return;
       event.preventDefault();
-      if (event.repeat && performance.now() - lastMoveAt.current < 95) return;
-      lastMoveAt.current = performance.now();
+      const now = performance.now();
+      const elapsed = now - lastMoveAt.current;
+      if (event.repeat && elapsed < REMOTE_REPEAT_MS
+        && (elapsed < POSTER_REPEAT_MS || modalOpen || layer || !canRepeatWithinSet(direction, focus.current))) return;
+      lastMoveAt.current = now;
       if (!modalOpen && !layer && onDirection(direction, focus.current)) return;
       const scope = modalOpen ? findDialog() : layer?.current;
       const controls = visibleControls(scope);

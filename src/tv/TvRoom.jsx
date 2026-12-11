@@ -67,7 +67,7 @@ export default function TvRoom({
       && (!library || item.library_id === library.id || item.lists?.some((id) => visibleShelves.has(id)))
     ));
   }, [allItems, data.mainWatchlist, getSection, library?.id, library?.type, shelves]);
-  const shelfItems = useMemo(() => indexShelfItems(libraryItems, data.media), [libraryItems, data.media]);
+  const shelfItems = useMemo(() => indexShelfItems(libraryItems, data.media, shelves), [libraryItems, data.media, shelves]);
   const shelfIndex = Math.max(0, shelves.findIndex((shelf) => shelf.shelf_id === position.shelfId));
   const shelf = shelves[shelfIndex];
   const items = shelfItems.get(shelf?.shelf_id) || EMPTY_ITEMS;
@@ -78,6 +78,7 @@ export default function TvRoom({
   const rows = segments[activePage] || [];
   const hasPosters = rows.some((row) => row.length);
   const hasTwoRows = Boolean(rows[1]?.length);
+  const isWatchlist = data.mainWatchlist || (shelf?.section === 'screen' && (shelf.required || shelf.showInMainWatchlist));
   const hasLowerShelves = !loading && shelfIndex + 1 < shelves.length;
   const libraries = useMemo(() => sortLibraries((data.libraries || []).filter((entry) => !entry.deleted_at)), [data.libraries]);
   const choices = data.mainWatchlist ? clubs : libraries;
@@ -270,7 +271,13 @@ export default function TvRoom({
     else moveFocus(lastLeft.current);
   }
 
-  useRemote({ root, modalOpen, layer: panel ? options : search ? content : null, orderedLayer: Boolean(panel), onBack, onDirection, focus, restoreFocus });
+  function canRepeatWithinSet(direction, id) {
+    if (!id.startsWith('item:')) return false;
+    const move = moveShelfItem(segments, activePage, id, direction);
+    return move?.page === activePage && Boolean(move.focus?.startsWith('item:'));
+  }
+
+  useRemote({ root, modalOpen, layer: panel ? options : search ? content : null, orderedLayer: Boolean(panel), onBack, onDirection, focus, restoreFocus, canRepeatWithinSet });
 
   function rememberFocus(event) {
     const id = event.target.dataset.tvFocus;
@@ -371,7 +378,7 @@ export default function TvRoom({
               aria-disabled={!items.length || loading} onClick={() => { if (items.length && !loading) void onRandom(items, shelf.shelf_id); }}><Shuffle />Pick</button>
           </header>
           <div className="tv-shelf-body" data-empty={!hasPosters || undefined} data-has-lower={hasLowerShelves || undefined} data-two-rows={hasTwoRows || undefined}>
-            {hasPosters ? <div className="tv-poster-grid" ref={activePosterGrid} data-rows={hasTwoRows ? 2 : 1} key={`${shelf.shelf_id}:${activePage}`}>
+            {hasPosters ? <div className="tv-poster-grid" ref={activePosterGrid} data-rows={hasTwoRows ? 2 : 1} data-watchlist={isWatchlist || undefined} key={`${shelf.shelf_id}:${activePage}`}>
               {renderShelfRows(shelf, rows, activePage, true)}
             </div> : <div className="tv-empty" role="status">
               <Clapperboard aria-hidden="true" />
