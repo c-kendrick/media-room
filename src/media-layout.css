@@ -1054,9 +1054,8 @@
   .drawer-copy .drawer-desktop-only { display: none; }
   .drawer-copy .drawer-mobile-only { display: revert; }
   .drawer-copy .drawer-meta-tags { display: flex; min-height: 20px; margin: 10px 0 14px; }
-  .drawer-meta-tags .drawer-priority-initials.drawer-mobile-only { display: contents; }
   .drawer-copy h1 { margin: 8px 0 10px; line-height: normal; }
-  .drawer-metadata { display: contents; font-weight: inherit; letter-spacing: normal; }
+  .drawer-metadata { column-gap: 8px; }
 }
 
 @container shelf-card (max-width: 150px) {

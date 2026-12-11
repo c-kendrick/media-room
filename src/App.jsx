@@ -3271,7 +3271,7 @@ function ReactionButton({ item, kind, people = [], interestPeople, interestPrior
   const names = people.map((person) => person.display_name || person.username).filter(Boolean);
   const isLike = kind === 'like';
   const label = isLike ? (active ? 'Loved' : 'Love') : (active ? 'Priority Watch' : 'Mark Priority Watch');
-  const mobileLabel = isLike ? 'Love' : (active ? label : 'Mark Priority');
+  const mobileLabel = isLike ? 'Love' : 'Mark Priority';
   const summary = names.length
     ? `${isLike ? 'Loved' : 'Priority Watch'} by ${names.join(', ')}`
     : (isLike ? 'No loves yet' : 'No Priority Stamps yet');
@@ -3306,7 +3306,7 @@ function ReactionButton({ item, kind, people = [], interestPeople, interestPrior
       <span className="drawer-desktop-only">{label}</span>
       <span className="drawer-mobile-only">{mobileLabel}</span>
     </> : <span>{label}</span>)}
-    {count > 0 && <small className={labelled && isLike ? 'drawer-desktop-only' : undefined}>{count}</small>}
+    {count > 0 && <small className={labelled ? 'drawer-desktop-only' : undefined}>{count}</small>}
     {!isLike && priorityPresentation.detailed && <span className="reaction-interest-tooltip" role="tooltip">
       <strong>Interest: {priorityPresentation.count}</strong>
       <span className="reaction-tooltip-section">
@@ -3404,7 +3404,7 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
   const tags = mediaDisplayTags(item);
   const title = cleanImportedMediaTitle(item.title);
   const creator = item.director || item.creator;
-  const mobileMetadata = [item.type, item.runtime ? `${item.runtime} min` : null, item.year].filter(Boolean).join(' · ');
+  const isScreenMedia = ['film', 'television'].includes(item.type);
   const priorityInitials = item.priorities?.map((person) => <span className="interest-initial" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>);
   const easterEggQuote = drawerQuoteFor(item, { randomizer: randomizerSelected });
   return (
@@ -3419,22 +3419,19 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
               : <div className="poster-fallback"><Clapperboard /><span>{title}</span></div>}
           </div>
           <div className="drawer-copy">
-            <span className="drawer-mobile-only eyebrow">{mobileMetadata}</span>
+            {!isScreenMedia && <span className="drawer-mobile-only eyebrow">{item.type}</span>}
             <h1>{title}</h1>
             <div className="drawer-metadata eyebrow">
               <StarRating value={item.star_rating} editable={canRate} pending={starRatingPending} onChange={onStarRatingChange} label={`${title} rating`} />
               {creator && <span className="drawer-desktop-only">{creator}</span>}
-              {item.runtime && <span className="drawer-desktop-only">{item.runtime} min</span>}
-              {item.year && <span className="drawer-desktop-only">{item.year}</span>}
-              {priorityInitials?.length > 0 && <span className="drawer-desktop-only drawer-priority-initials">{priorityInitials}</span>}
+              {item.runtime && <span>{item.runtime} min</span>}
+              {item.year && <span>{item.year}</span>}
+              {priorityInitials?.length > 0 && <span className="drawer-priority-initials">{priorityInitials}</span>}
             </div>
-            {(tags.length > 0 || priorityInitials?.length > 0) && <div className={cls('drawer-meta-tags', !tags.length && 'drawer-mobile-only')}>
-              {tags.length > 0 && (
-                <span className="drawer-format-list">
-                  {tags.map((tag) => <span className={cls('drawer-format-tag', mediaTagTone(tag, item.type === 'game'))} key={tag}>{tag}</span>)}
-                </span>
-              )}
-              {priorityInitials?.length > 0 && <span className="drawer-mobile-only drawer-priority-initials">{priorityInitials}</span>}
+            {tags.length > 0 && <div className="drawer-meta-tags">
+              <span className="drawer-format-list">
+                {tags.map((tag) => <span className={cls('drawer-format-tag', mediaTagTone(tag, item.type === 'game'))} key={tag}>{tag}</span>)}
+              </span>
             </div>}
             {creator && <p className="drawer-mobile-only creator">{creator}</p>}
             <div className="drawer-status-actions">
@@ -3449,7 +3446,7 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
             <LightweightMarkdown className="drawer-description">{item.description || 'No description has been added yet.'}</LightweightMarkdown>
             {item.notes?.trim() && <LightweightMarkdown className="drawer-description drawer-notes">{item.notes}</LightweightMarkdown>}
             <div className="genre-row">{item.genres?.map((genre) => <span key={genre}>{genre}</span>)}</div>
-            {['film', 'television'].includes(item.type) && <WhereToWatch key={item.item_id} item={item} title={title} detailsPending={detailsPending} />}
+            {isScreenMedia && <WhereToWatch key={item.item_id} item={item} title={title} detailsPending={detailsPending} />}
             <div className="drawer-item-actions">
               <span className="drawer-collection-name">{sourceCollectionTitle}</span>
               {item.contributor && item.contributedShelfId && <span className="drawer-contributor"><UserRound size={13} />{personDisplayName(item.contributor)} added</span>}
