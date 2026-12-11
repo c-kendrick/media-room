@@ -6,9 +6,9 @@ set local search_path = public, extensions;
 
 select plan(21);
 
-insert into auth.users (id) values
-  ('62e58f08-d182-47f5-a79e-1c4540a1bd82'),
-  ('62e58f08-d182-47f5-a79e-1c4540a1bd83');
+insert into auth.users (id, raw_user_meta_data) values
+  ('62e58f08-d182-47f5-a79e-1c4540a1bd82', '{"username":"enrichment-bucket-fixture-a"}'),
+  ('62e58f08-d182-47f5-a79e-1c4540a1bd83', '{"username":"enrichment-bucket-fixture-b"}');
 
 select ok(not has_function_privilege('anon', 'public.claim_enrichment_request(text)', 'execute'),
   'anonymous users cannot call the rate-limit RPC');
