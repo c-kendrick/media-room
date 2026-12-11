@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
 import { pairedShelfSegments } from '../shelf-order.js';
@@ -29,6 +29,8 @@ export default function TvRoom({
   const content = useRef(null);
   const options = useRef(null);
   const lowerShelfArea = useRef(null);
+  const activePosterGrid = useRef(null);
+  const setControl = useRef(null);
   const searchOrigin = useRef('left:search');
   const lastLeft = useRef('left:search');
   const searchLoad = useRef(0);
@@ -73,9 +75,32 @@ export default function TvRoom({
   const activePage = Math.max(0, Math.min(savedPage, segments.length - 1));
   const rows = segments[activePage] || [];
   const hasPosters = rows.some((row) => row.length);
+  const hasTwoRows = Boolean(rows[1]?.length);
   const hasLowerShelves = !loading && shelfIndex + 1 < shelves.length;
   const libraries = useMemo(() => sortLibraries((data.libraries || []).filter((entry) => !entry.deleted_at)), [data.libraries]);
   const choices = data.mainWatchlist ? clubs : libraries;
+  const selectedChoice = data.mainWatchlist ? selectedClubId : library?.id;
+
+  useLayoutEffect(() => {
+    if (search || !hasTwoRows) return;
+    const grid = activePosterGrid.current;
+    const control = setControl.current;
+    const body = grid.parentElement;
+    const measure = () => {
+      // Reserve each row's tallest combination of labels, reactions and metadata.
+      const detailsHeight = [...grid.children].reduce((sum, row) => sum + Math.max(
+        ...[...row.children].map((card) => card.getBoundingClientRect().height - card.querySelector('.tv-cover').getBoundingClientRect().height),
+      ), 0);
+      const rowGap = parseFloat(getComputedStyle(grid).rowGap);
+      const controlHeight = control.offsetHeight + parseFloat(getComputedStyle(control).marginTop);
+      const coverHeight = Math.max(0, Math.floor((body.clientHeight - controlHeight - rowGap - detailsHeight) / 2));
+      grid.style.setProperty('--tv-cover-height', `${coverHeight}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const element of [body, grid, control]) observer.observe(element);
+    return () => observer.disconnect();
+  }, [activePage, hasTwoRows, search, shelf?.shelf_id]);
 
   useEffect(() => {
     if (search || !hasLowerShelves) return;
@@ -247,6 +272,12 @@ export default function TvRoom({
     });
   }
 
+  function openLibraryPicker() {
+    if (!choices.length) return;
+    setPanel('library');
+    moveFocus(selectedChoice ? `panel:library:${selectedChoice}` : 'panel:back');
+  }
+
   async function libraryPick() {
     if (pickRequest.current || loading || !libraryItems.length) return;
     pickRequest.current = true;
@@ -292,7 +323,7 @@ export default function TvRoom({
           <button className="tv-rail-button tv-search-trigger" data-tv-focus="left:search" onClick={openSearch}><Search />Search</button>
           <button className="tv-rail-button" data-tv-focus="left:pick" aria-disabled={loading || picking || !libraryItems.length} onClick={libraryPick}><Shuffle />{picking ? 'Picking…' : 'Pick from library'}</button>
           <button className="tv-rail-button tv-library" data-tv-focus="left:library" aria-haspopup={choices.length ? 'dialog' : undefined} aria-disabled={!choices.length}
-            onClick={() => { if (choices.length) { setPanel('library'); moveFocus('panel:back'); } }}>
+            onClick={openLibraryPicker}>
             <LibraryBig /><span>{data.mainWatchlist ? clubs.find((club) => club.id === selectedClubId)?.name || 'Main Watchlist' : library?.name || 'Film & TV'}</span><ChevronDown />
           </button>
           {showCollections && <div className="tv-collections">
@@ -315,15 +346,15 @@ export default function TvRoom({
             <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
               aria-disabled={!items.length || loading} onClick={() => { if (items.length && !loading) void onRandom(items, shelf.shelf_id); }}><Shuffle />Pick</button>
           </header>
-          <div className="tv-shelf-body" data-empty={!hasPosters || undefined} data-has-lower={hasLowerShelves || undefined}>
-            {hasPosters ? <div className="tv-poster-grid" data-rows={rows[1]?.length ? 2 : 1} key={`${shelf.shelf_id}:${activePage}`}>
+          <div className="tv-shelf-body" data-empty={!hasPosters || undefined} data-has-lower={hasLowerShelves || undefined} data-two-rows={hasTwoRows || undefined}>
+            {hasPosters ? <div className="tv-poster-grid" ref={activePosterGrid} data-rows={hasTwoRows ? 2 : 1} key={`${shelf.shelf_id}:${activePage}`}>
               {renderShelfRows(shelf, rows, activePage, true)}
             </div> : <div className="tv-empty" role="status">
               <Clapperboard aria-hidden="true" />
               <p>{loading ? 'Opening the library…' : error ? 'This library could not be opened.' : shelf ? 'No items on this shelf yet.' : 'No shelves in this library yet.'}</p>
               {!loading && error && <button className="tv-quiet" data-tv-focus="retry" onClick={() => void onRetry().catch(() => notify('The library could not be refreshed.'))}>Try again</button>}
             </div>}
-            <button className="tv-set-control" data-tv-focus="sets" type="button" aria-label={segments.length ? `Set ${activePage + 1} of ${segments.length}. Use Left or Right to change sets.` : 'No sets'}
+            <button className="tv-set-control" ref={setControl} data-tv-focus="sets" type="button" aria-label={segments.length ? `Set ${activePage + 1} of ${segments.length}. Use Left or Right to change sets.` : 'No sets'}
               onClick={() => { if (segments[activePage + 1]) updatePage(activePage + 1, 'sets'); }}>
               <ChevronLeft className={activePage === 0 ? 'tv-unavailable' : undefined} aria-hidden="true" />
               <span>{segments.length ? `Set ${activePage + 1} of ${segments.length}` : 'No sets'}</span>
@@ -364,7 +395,7 @@ export default function TvRoom({
         <header><h2 id="tv-library-title">{data.mainWatchlist ? 'Clubs' : 'Libraries'}</h2>
           <button className="tv-quiet" data-tv-focus="panel:back" onClick={onBack}><ChevronLeft />Back</button></header>
         <div className="tv-option-list" data-tv-scroll>{choices.map((choice) => <button className="tv-option" data-tv-focus={`panel:library:${choice.id}`} key={choice.id}
-          aria-current={choice.id === (data.mainWatchlist ? selectedClubId : library?.id) || undefined}
+          aria-current={choice.id === selectedChoice || undefined}
           onClick={() => {
             onBack();
             if (data.mainWatchlist) onSelectClub(choice.id);

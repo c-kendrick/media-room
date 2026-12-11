@@ -20,6 +20,16 @@ function point(element) {
   return { element, x: x + width / 2, y: y + height / 2, width, height };
 }
 
+function drawerDownTarget(active, controls) {
+  if (active.closest('.drawer-status-actions')) {
+    return controls.find((control) => control.matches('.drawer-social-trigger'))
+      || controls.find((control) => control.matches('.drawer-watch-providers h2 button'));
+  }
+  if (active.matches('.drawer-social-trigger')) {
+    return controls.find((control) => control.matches('.drawer-watch-providers h2 button'));
+  }
+}
+
 export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus }) {
   const current = useRef(null);
   const lastMoveAt = useRef(-Infinity);
@@ -86,7 +96,8 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
         focusControl(controls[controls.indexOf(active) + (direction === 'Down' ? 1 : -1)]);
         return;
       }
-      const next = directionalTarget(point(active), controls.filter((node) => node !== active).map(point), direction);
+      const section = direction === 'Down' && scope?.matches('.media-drawer') ? drawerDownTarget(active, controls) : null;
+      const next = section || directionalTarget(point(active), controls.filter((node) => node !== active).map(point), direction);
       if (next) focusControl(next);
       else if (scope && (direction === 'Down' || direction === 'Up')) {
         const scrollable = scope.querySelector('.account-dialog-body, [data-tv-scroll]') || scope;
