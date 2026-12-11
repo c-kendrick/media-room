@@ -2347,6 +2347,25 @@ test('TV library Pick uses the active library pool without loading the rest of t
   assert.doesNotMatch(pick, /onPrepareCollection/);
 });
 
+test('TV poster details use the standard presentation and only the poster opens the drawer', async () => {
+  const [app, tv, styles] = await Promise.all([read('src/App.jsx'), read('src/tv/TvRoom.jsx'), read('src/public.css')]);
+  assert.match(tv, /onOpen \? <button className="tv-poster-open"[\s\S]*?<\/button>[\s\S]*?: <div className="tv-poster-open">\{face\}<\/div>\}[\s\S]*?<CardDetails[^>]*readOnly \/>/);
+  assert.match(app, /const Metadata = readOnly \? 'div' : 'button'/);
+  assert.match(app, /editable=\{!readOnly && canRate\}/);
+  assert.match(app, /if \(readOnly\) return <span className=\{cls\(className, 'is-read-only'\)\} role="img"/);
+  assert.match(styles, /\.tv-room::before,\s*\.shelf-collaboration-invite-dialog/);
+  assert.match(tv, /className="tv-quiet tv-shelf-pick"/);
+});
+
+test('TV shows lower shelves in spare space and keeps directional focus on the active shelf', async () => {
+  const [tv, styles] = await Promise.all([read('src/tv/TvRoom.jsx'), read('src/tv/tv.css')]);
+  assert.match(tv, /new ResizeObserver\(measure\)/);
+  assert.match(tv, /renderShelfRows\(shelf, rows, activePage, true\)/);
+  assert.match(tv, /shelves\.slice\(shelfIndex \+ 1, shelfIndex \+ 1 \+ lowerShelfCapacity\)/);
+  assert.match(tv, /renderShelfRows\(entry, pages\[page\], page, false\)/);
+  assert.match(styles, /\.tv-lower-shelves \{[^}]*overflow: clip/);
+});
+
 test('shelf indexing performs one membership pass while preserving positions and source order', () => {
   const source = [
     { item_id: 'one', lists: ['a', 'b'], list_positions: { a: 2 } },
@@ -2798,7 +2817,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(app, /window\.history\.pushState\(marker, '', window\.location\.href\)/);
   assert.match(app, /window\.addEventListener\('popstate', closeFromHistory\)/);
   assert.match(app, /mediaRoomDialogEntry/);
-  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen\)/);
+  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(tvSocialOpen \? closeSocial : onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen\)/);
   assert.match(app, /<LightweightMarkdown className="drawer-description">\{hasDescription \? item\.description : 'No description has been added yet\.'\}<\/LightweightMarkdown>[\s\S]*hasDescription && hasNotes && <hr className="drawer-notes-divider" \/>[\s\S]*hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">/);
   assert.match(app, /className="drawer-item-actions"[\s\S]*drawer-collection-name[\s\S]*>Shelves<[\s\S]*Enrich poster[\s\S]*Enrich details[\s\S]*Move to Bin/);
   assert.match(app, /aria-label="Shelves"[\s\S]*<ListOrdered size=\{14\} \/>Shelves/);

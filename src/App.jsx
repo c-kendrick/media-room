@@ -144,13 +144,15 @@ function shouldAutoFocusTextField() {
   return !window.matchMedia('(max-width: 580px), (hover: none) and (pointer: coarse)').matches;
 }
 
-function useEscape(onClose, active = true) {
+function useEscape(onClose, active = true, keepHistoryEntry = false) {
   const onCloseRef = useRef(onClose);
   const activeRef = useRef(active);
+  const keepHistoryEntryRef = useRef(keepHistoryEntry);
   const dialogEntryIdRef = useRef(`media-room-dialog-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const historyCleanupRef = useRef(null);
   onCloseRef.current = onClose;
   activeRef.current = active;
+  keepHistoryEntryRef.current = keepHistoryEntry;
 
   useEffect(() => {
     if (!active) return undefined;
@@ -173,7 +175,8 @@ function useEscape(onClose, active = true) {
 
     const closeFromHistory = (event) => {
       if (event.state?.mediaRoomDialogEntry === dialogEntryId || !activeRef.current) return;
-      closedByHistory = true;
+      if (keepHistoryEntryRef.current) window.history.pushState(marker, '', window.location.href);
+      else closedByHistory = true;
       onCloseRef.current();
     };
     window.addEventListener('popstate', closeFromHistory);
@@ -2005,6 +2008,7 @@ export default function App({ tv = false } = {}) {
           modalOpen={Boolean(selectedMedia || accountOpen || recoveryOpen || fightClubPrompt)}
           getSearchText={mediaSearchText} getTags={mediaDisplayTags} getSection={mediaSection} getTitle={cleanImportedMediaTitle}
           getPosterUrl={cardPosterUrl} Poster={ProgressivePoster}
+          CardDetails={MediaCardDetails}
           onRandom={(pool, shelfId) => openRandomMedia(pool, shelfId, {
             data: dataRef.current,
             prepareDetails: () => ensureSectionDetails(dataRef.current?.selectedLibrary?.type || rememberedSection.current),
@@ -2099,7 +2103,7 @@ export default function App({ tv = false } = {}) {
         <MediaDrawer
           item={selectedMedia}
           tv={tv}
-          socialAccessToken={!tv && canReact && data.storage === 'supabase' ? accessToken : null}
+          socialAccessToken={canReact && data.storage === 'supabase' ? accessToken : null}
           detailsPending={selectedMediaNeedsDetails && unavailableDetailId !== selectedMedia.database_id}
           randomizerSelected={selectedMedia.item_id === randomizerSelectionId}
           shelves={active(data.mainWatchlist ? data.mediaShelves : (data.mediaShelves || []).filter((shelf) => shelf.library_id ? shelf.library_id === selectedMedia.library_id : shelf.section === mediaSection(selectedMedia)))}
@@ -3316,7 +3320,7 @@ function HeartEasterEgg({ variant, size }) {
   return <span className={cls('heart-easter-icon', `${variant}-heart`)} aria-hidden="true">{variant === 'fight-club' ? '👊' : '🧅'}</span>;
 }
 
-function ReactionButton({ item, kind, people = [], interestPeople, interestPriorityPeople, watchlistedPeople, canReact, currentUserId, onChange, labelled = false }) {
+function ReactionButton({ item, kind, people = [], interestPeople, interestPriorityPeople, watchlistedPeople, canReact, currentUserId, onChange, labelled = false, readOnly = false }) {
   const [saving, setSaving] = useState(false);
   const active = people.some((person) => person.id === currentUserId);
   const names = people.map((person) => person.display_name || person.username).filter(Boolean);
@@ -3335,9 +3339,16 @@ function ReactionButton({ item, kind, people = [], interestPeople, interestPrior
   const count = isLike ? people.length : priorityPresentation.count;
   const Icon = isLike ? Heart : Stamp;
   const heartTransformation = isLike ? heartTransformationFor(item, currentUserId, people) : null;
+  const className = cls('reaction-button', isLike ? 'like-reaction' : 'priority-reaction', active && 'active', labelled && 'labelled', count > 0 && 'has-count', heartTransformation && `heart-transformation ${heartTransformation}`);
+  const icon = heartTransformation
+    ? <HeartEasterEgg variant={heartTransformation} size={labelled ? 15 : 14} />
+    : <Icon size={labelled ? 15 : 14} fill={isLike && active ? 'currentColor' : 'none'} />;
+  if (readOnly) return <span className={cls(className, 'is-read-only')} role="img" aria-label={tooltip.replace(/\n+/g, '. ')}>
+    {icon}{count > 0 && <small>{count}</small>}
+  </span>;
   return <button
     type="button"
-    className={cls('reaction-button', isLike ? 'like-reaction' : 'priority-reaction', active && 'active', labelled && 'labelled', count > 0 && 'has-count', heartTransformation && `heart-transformation ${heartTransformation}`)}
+    className={className}
     aria-label={isLike ? `${label}. ${summary}` : tooltip.replace(/\n+/g, '. ')}
     aria-pressed={active}
     title={isLike ? tooltip : undefined}
@@ -3350,9 +3361,7 @@ function ReactionButton({ item, kind, people = [], interestPeople, interestPrior
       try { await onChange(kind, !active); } finally { setSaving(false); }
     }}
   >
-    {heartTransformation
-      ? <HeartEasterEgg variant={heartTransformation} size={labelled ? 15 : 14} />
-      : <Icon size={labelled ? 15 : 14} fill={isLike && active ? 'currentColor' : 'none'} />}
+    {icon}
     {labelled && (mobileLabel !== label ? <>
       <span className="drawer-desktop-only">{label}</span>
       <span className="drawer-mobile-only">{mobileLabel}</span>
@@ -3372,12 +3381,12 @@ function ReactionButton({ item, kind, people = [], interestPeople, interestPrior
   </button>;
 }
 
-function ReactionControls({ item, canReact, currentUserId, onReaction, labelled = false, children }) {
+function ReactionControls({ item, canReact, currentUserId, onReaction, labelled = false, readOnly = false, children }) {
   const priorityAvailable = ['film', 'television'].includes(item.type);
   return <span className={cls('reaction-controls', labelled && 'labelled')}>
     {children}
-    {priorityAvailable && <ReactionButton item={item} kind="priority" people={item.priorities || []} interestPeople={item.watchDemand} interestPriorityPeople={item.interestPriorities} watchlistedPeople={item.watchlistedBy} canReact={canReact} currentUserId={currentUserId} onChange={(kind, enabled) => onReaction(item, kind, enabled)} labelled={labelled} />}
-    <ReactionButton item={item} kind="like" people={item.likes || []} canReact={canReact} currentUserId={currentUserId} onChange={(kind, enabled) => onReaction(item, kind, enabled)} labelled={labelled} />
+    {priorityAvailable && <ReactionButton item={item} kind="priority" people={item.priorities || []} interestPeople={item.watchDemand} interestPriorityPeople={item.interestPriorities} watchlistedPeople={item.watchlistedBy} canReact={canReact} currentUserId={currentUserId} onChange={(kind, enabled) => onReaction(item, kind, enabled)} labelled={labelled} readOnly={readOnly} />}
+    <ReactionButton item={item} kind="like" people={item.likes || []} canReact={canReact} currentUserId={currentUserId} onChange={(kind, enabled) => onReaction(item, kind, enabled)} labelled={labelled} readOnly={readOnly} />
   </span>;
 }
 
@@ -3402,20 +3411,12 @@ function ProgressivePoster({ src, alt, eager = false }) {
   return <img ref={imageRef} src={shouldLoad ? src : undefined} alt={alt} loading={eager ? 'eager' : 'lazy'} fetchPriority={eager ? 'high' : 'auto'} decoding="async" />;
 }
 
-function MediaCard({ item, shelfRank = null, showLoggedDate = false, eagerPoster = false, onClick, canRate, onRate, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
+function MediaCardDetails({ item, title, loggedDate, canRate = false, onRate, readOnly = false, currentUserId = item.reactionControl?.currentUserId }) {
   const tags = mediaCardDisplayTags(item);
-  const title = cleanImportedMediaTitle(item.title);
-  const loggedDate = showLoggedDate ? formatLoggedDate(item.logged_on) : '';
-  return (
-    <article className={cls('media-card', dragging && 'is-dragging', item.optimistic && 'is-optimistic')} onClick={onClick} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragOver={(event) => draggable && event.preventDefault()} onDrop={(event) => { event.preventDefault(); onDrop?.(); }}>
-      <button className="media-card-open" type="button" title="Open item">
-        {item.poster_url
-          ? <ProgressivePoster src={cardPosterUrl(item.poster_url)} alt={`${title} poster`} eager={eagerPoster} />
-          : <span className="poster-fallback"><Clapperboard /><span>{title}</span></span>}
-        <span className="media-card-title">{title}</span>
-      </button>
-      <div className="media-card-rating-row"><StarRating value={item.star_rating} editable={canRate} pending={item.starRatingPending} onChange={onRate} label={`${title} rating`} /><ReactionControls item={item} {...item.reactionControl} /></div>
-      <button className="media-card-meta media-card-open-meta" type="button" title="Open item">
+  const Metadata = readOnly ? 'div' : 'button';
+  return <>
+      <div className="media-card-rating-row"><StarRating value={item.star_rating} editable={!readOnly && canRate} pending={item.starRatingPending} onChange={onRate} label={`${title} rating`} /><ReactionControls item={item} {...item.reactionControl} readOnly={readOnly} currentUserId={currentUserId} /></div>
+      <Metadata className={cls('media-card-meta', !readOnly && 'media-card-open-meta')} {...(readOnly ? {} : { type: 'button', title: 'Open item' })}>
         {loggedDate && <time className="media-logged-date" dateTime={item.logged_on}>{loggedDate}</time>}
         {tags.length > 0 && (
           <span className="media-format-list">
@@ -3426,7 +3427,22 @@ function MediaCard({ item, shelfRank = null, showLoggedDate = false, eagerPoster
         {item.year && <span className="media-year">{item.year}</span>}
         {item.priorities?.map((person) => <span className="card-interest" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>)}
         <span className={cls('media-owned-tag', !item.owned && 'is-placeholder')} aria-hidden={!item.owned}>{item.owned ? 'Owned' : '\u00a0'}</span>
+      </Metadata>
+  </>;
+}
+
+function MediaCard({ item, shelfRank = null, showLoggedDate = false, eagerPoster = false, onClick, canRate, onRate, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
+  const title = cleanImportedMediaTitle(item.title);
+  const loggedDate = showLoggedDate ? formatLoggedDate(item.logged_on) : '';
+  return (
+    <article className={cls('media-card', dragging && 'is-dragging', item.optimistic && 'is-optimistic')} onClick={onClick} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragOver={(event) => draggable && event.preventDefault()} onDrop={(event) => { event.preventDefault(); onDrop?.(); }}>
+      <button className="media-card-open" type="button" title="Open item">
+        {item.poster_url
+          ? <ProgressivePoster src={cardPosterUrl(item.poster_url)} alt={`${title} poster`} eager={eagerPoster} />
+          : <span className="poster-fallback"><Clapperboard /><span>{title}</span></span>}
+        <span className="media-card-title">{title}</span>
       </button>
+      <MediaCardDetails item={item} title={title} loggedDate={loggedDate} canRate={canRate} onRate={onRate} />
       {shelfRank !== null && <span className="shelf-rank" aria-label={`Shelf position ${shelfRank}`}>#{shelfRank}</span>}
     </article>
   );
@@ -3445,14 +3461,21 @@ function MediaDrawer({ item, tv = false, socialAccessToken, detailsPending, rand
   const mobileDrawerQuery = '(max-width: 760px), (hover: none) and (pointer: coarse)';
   const [mobileDrawer, setMobileDrawer] = useState(() => window.matchMedia(mobileDrawerQuery).matches);
   const socialButtonRef = useRef(null);
+  const restoreTvSocialFocus = useRef(false);
   const currentItemId = useRef(item.database_id);
   currentItemId.current = item.database_id;
   const canOpenSocial = Boolean(socialAccessToken && item.database_id && !item.deleted_at);
   const socialKey = `${currentUserId}:${item.database_id}`;
   const socialOpen = canOpenSocial && openSocialKey === socialKey;
-  const mobileSocialOpen = mobileDrawer && socialOpen;
-  const inlineSocialOpen = !mobileDrawer && socialOpen;
-  useEscape(onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen);
+  const mobileSocialOpen = !tv && mobileDrawer && socialOpen;
+  const inlineSocialOpen = socialOpen && !mobileSocialOpen;
+  const tvSocialOpen = tv && inlineSocialOpen;
+  useEscape(tvSocialOpen ? closeSocial : onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen);
+  useLayoutEffect(() => {
+    if (inlineSocialOpen || !restoreTvSocialFocus.current) return;
+    restoreTvSocialFocus.current = false;
+    socialButtonRef.current?.focus({ preventScroll: true });
+  }, [inlineSocialOpen]);
   useEffect(() => {
     const query = window.matchMedia(mobileDrawerQuery);
     const update = () => setMobileDrawer(query.matches);
@@ -3460,8 +3483,9 @@ function MediaDrawer({ item, tv = false, socialAccessToken, detailsPending, rand
     return () => query.removeEventListener('change', update);
   }, [mobileDrawerQuery]);
   function closeSocial() {
+    if (tv) restoreTvSocialFocus.current = true;
     setOpenSocialKey(null);
-    requestAnimationFrame(() => socialButtonRef.current?.focus({ preventScroll: true }));
+    if (!tv) requestAnimationFrame(() => socialButtonRef.current?.focus({ preventScroll: true }));
   }
   useEffect(() => { setOptimisticOwned(Boolean(item.owned)); }, [item.owned, item.database_id]);
   useEffect(() => {
@@ -3485,7 +3509,8 @@ function MediaDrawer({ item, tv = false, socialAccessToken, detailsPending, rand
     title={title}
     accessToken={socialAccessToken}
     currentUserId={currentUserId}
-    mobile={mobileDrawer}
+    mobile={mobileSocialOpen}
+    tv={tv}
     onBack={closeSocial}
   />;
   return (
@@ -3528,7 +3553,7 @@ function MediaDrawer({ item, tv = false, socialAccessToken, detailsPending, rand
               {hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">{item.notes}</LightweightMarkdown>}
             </div>
             <div className="genre-row">{item.genres?.map((genre) => <span key={genre}>{genre}</span>)}</div>
-            {canOpenSocial && <button className="drawer-social-trigger" ref={socialButtonRef} type="button" aria-haspopup={mobileDrawer ? 'dialog' : undefined} onClick={() => setOpenSocialKey(socialKey)}>
+            {canOpenSocial && <button className="drawer-social-trigger" ref={socialButtonRef} type="button" aria-haspopup={!tv && mobileDrawer ? 'dialog' : undefined} onClick={() => setOpenSocialKey(socialKey)}>
               <Users size={17} aria-hidden="true" />Social<ChevronRight size={15} aria-hidden="true" />
             </button>}
             {isScreenMedia && <WhereToWatch key={item.item_id} item={item} title={title} detailsPending={detailsPending} />}
@@ -3581,7 +3606,7 @@ function MobileMediaSocial({ onClose, children }) {
   </div>;
 }
 
-function MediaSocialView({ item, title, accessToken, currentUserId, mobile, onBack }) {
+function MediaSocialView({ item, title, accessToken, currentUserId, mobile, tv, onBack }) {
   const backButton = useRef(null);
   const [snapshot, setSnapshot] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -3600,7 +3625,7 @@ function MediaSocialView({ item, title, accessToken, currentUserId, mobile, onBa
         {!mobile && <button ref={backButton} type="button" onClick={onBack}><ChevronLeft size={17} aria-hidden="true" />Back to item</button>}
         <h2 id="item-social-heading">Social</h2>
       </div>
-      <div className="item-social-content">
+      <div className="item-social-content" data-tv-scroll={tv ? '' : undefined}>
         <header className="item-social-title">
           {mobile && (item.poster_url ? <img src={item.poster_url} alt="" /> : <span className="item-social-no-poster"><Clapperboard size={22} aria-hidden="true" /></span>)}
           <div><h3>{title}</h3>{item.year && <p>{item.year}</p>}</div>
