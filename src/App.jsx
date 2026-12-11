@@ -1999,6 +1999,8 @@ export default function App({ tv = false } = {}) {
           onSelectCollection={(id) => selectCollection(id, { historyMode: 'none' })}
           onSelectLibrary={(id) => loadLibrary(id)} onPrepareCollection={prepareCollection}
           onOpenItem={openMediaDrawer} onOpenAccount={() => setAccountOpen(true)} notify={setToast}
+          renderCollectionAvatar={(collection) => <UserAvatar person={collectionOwnerIdentity(collection, userHub?.users, account?.profile)} size="nav" />}
+          accountAvatar={account && <UserAvatar person={account.profile} size="nav" />}
           credits={<ProviderCredits links={false} />}
           modalOpen={Boolean(selectedMedia || accountOpen || recoveryOpen || fightClubPrompt)}
           getSearchText={mediaSearchText} getTags={mediaDisplayTags} getSection={mediaSection} getTitle={cleanImportedMediaTitle}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, Search, Shuffle, UserRound } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
 import { pairedShelfSegments } from '../shelf-order.js';
 import { sortLibraries } from '../library-system.js';
@@ -21,6 +21,7 @@ export default function TvRoom({
   data, accountScope, account, collections, collectionId, mainWatchlistId, clubs, selectedClubId, onSelectClub,
   loading, error, onRetry, onSelectCollection, onSelectLibrary, onPrepareCollection, onOpenItem, onOpenAccount,
   onRandom, modalOpen, notify, credits, getSearchText, getTags, getSection, getTitle, getPosterUrl, Poster,
+  renderCollectionAvatar, accountAvatar,
 }) {
   const root = useRef(null);
   const left = useRef(null);
@@ -52,14 +53,14 @@ export default function TvRoom({
     !shelf.deleted_at && (data.mainWatchlist || (library ? shelf.library_id === library.id : shelf.section === 'screen'))),
   [data.mediaShelves, data.mainWatchlist, library?.id]);
   const allItems = useMemo(() => (data.media || []).filter((item) => !item.deleted_at && !item.optimistic), [data.media]);
-  const shelfItems = useMemo(() => {
+  const libraryItems = useMemo(() => {
     const visibleShelves = new Set(shelves.map((shelf) => shelf.shelf_id));
-    const items = data.mainWatchlist ? allItems : allItems.filter((item) => (
+    return data.mainWatchlist ? allItems : allItems.filter((item) => (
       getSection(item) === (library?.type || 'screen')
       && (!library || item.library_id === library.id || item.lists?.some((id) => visibleShelves.has(id)))
     ));
-    return indexShelfItems(items, data.media);
-  }, [allItems, data.mainWatchlist, data.media, getSection, library?.id, library?.type, shelves]);
+  }, [allItems, data.mainWatchlist, getSection, library?.id, library?.type, shelves]);
+  const shelfItems = useMemo(() => indexShelfItems(libraryItems, data.media), [libraryItems, data.media]);
   const shelfIndex = Math.max(0, shelves.findIndex((shelf) => shelf.shelf_id === position.shelfId));
   const shelf = shelves[shelfIndex];
   const items = shelfItems.get(shelf?.shelf_id) || [];
@@ -68,6 +69,7 @@ export default function TvRoom({
   const savedPage = Number.isInteger(savedShelf?.page) ? savedShelf.page : 0;
   const activePage = Math.max(0, Math.min(savedPage, segments.length - 1));
   const rows = segments[activePage] || [];
+  const hasPosters = rows.some((row) => row.length);
   const libraries = useMemo(() => sortLibraries((data.libraries || []).filter((entry) => !entry.deleted_at)), [data.libraries]);
   const choices = data.mainWatchlist ? clubs : libraries;
 
@@ -227,22 +229,14 @@ export default function TvRoom({
     });
   }
 
-  async function collectionPick() {
-    if (pickRequest.current || loading) return;
+  async function libraryPick() {
+    if (pickRequest.current || loading || !libraryItems.length) return;
     pickRequest.current = true;
     setPicking(true);
     try {
-      const complete = await onPrepareCollection();
-      if (!complete) return;
-      const candidates = new Map();
-      const activeLibraryIds = new Set((complete.libraries || []).filter((entry) => !entry.deleted_at).map((entry) => entry.id));
-      for (const item of complete.media || []) {
-        if (!item.deleted_at && !item.optimistic && (!item.library_id || !activeLibraryIds.size || activeLibraryIds.has(item.library_id))) {
-          candidates.set(item.database_id || item.item_id, item);
-        }
-      }
+      const candidates = new Map(libraryItems.map((item) => [item.database_id || item.item_id, item]));
       await onRandom([...candidates.values()]);
-    } catch { notify('The collection could not be prepared for Pick.'); }
+    } catch { notify('The library could not be prepared for Pick.'); }
     finally { pickRequest.current = false; setPicking(false); }
   }
 
@@ -251,9 +245,14 @@ export default function TvRoom({
     return <button key={id} className="tv-poster-card" data-tv-focus={id} onClick={onOpen}>
       <span className="tv-cover">
         {item.poster_url ? <Poster src={getPosterUrl(item.poster_url)} alt="" eager={!id.startsWith('result:')} /> : <span className="tv-cover-fallback"><Clapperboard aria-hidden="true" /><span>{title}</span></span>}
-        {meta.rank && <small className="tv-rank">{meta.rank}</small>}
       </span>
-      <span className="tv-poster-label"><strong>{title}</strong>{meta.date && <small>{meta.date}</small>}</span>
+      <span className="tv-poster-label">
+        <strong>{title}</strong>
+        {(meta.rank || meta.date) && <span className="tv-poster-meta">
+          {meta.rank && <small className="tv-rank">#{meta.rank}</small>}
+          {meta.date && <small>{meta.date}</small>}
+        </span>}
+      </span>
     </button>;
   }
 
@@ -261,53 +260,58 @@ export default function TvRoom({
   return <div ref={root} className="tv-room" onFocusCapture={rememberFocus}>
     <div className="tv-browse" inert={search || Boolean(panel) || modalOpen} hidden={search}>
       <aside className="tv-left" aria-label="Collection navigation">
-        <div className="tv-brand"><span className="brand-mark">KM</span><strong>Kit’s Media<br />Room</strong></div>
+        <div className="brand tv-brand"><span className="brand-mark">KM</span><span><strong>Kit’s Media<br />Room</strong></span></div>
         <nav ref={left} aria-label="Collections and library" className="tv-left-nav">
-          <button className="tv-rail-button" data-tv-focus="left:search" onClick={openSearch}><Search />Search</button>
-          <button className="tv-rail-button" data-tv-focus="left:pick" aria-disabled={loading || picking} onClick={collectionPick}><Shuffle />{picking ? 'Picking…' : 'Pick from collection'}</button>
+          <button className="tv-rail-button tv-search-trigger" data-tv-focus="left:search" onClick={openSearch}><Search />Search</button>
+          <button className="tv-rail-button" data-tv-focus="left:pick" aria-disabled={loading || picking || !libraryItems.length} onClick={libraryPick}><Shuffle />{picking ? 'Picking…' : 'Pick from library'}</button>
           <button className="tv-rail-button tv-library" data-tv-focus="left:library" aria-haspopup={choices.length ? 'dialog' : undefined} aria-disabled={!choices.length}
             onClick={() => { if (choices.length) { setPanel('library'); moveFocus('panel:back'); } }}>
             <LibraryBig /><span>{data.mainWatchlist ? clubs.find((club) => club.id === selectedClubId)?.name || 'Main Watchlist' : library?.name || 'Film & TV'}</span><ChevronDown />
           </button>
           {showCollections && <div className="tv-collections">
-            <button className="tv-rail-button" data-tv-focus={`left:collection:${mainWatchlistId}`} aria-current={collectionId === mainWatchlistId || undefined} onClick={() => onSelectCollection(mainWatchlistId)}>Main Watchlist</button>
+            <small className="tv-nav-label">Collections</small>
+            <button className="tv-rail-button" data-tv-focus={`left:collection:${mainWatchlistId}`} aria-current={collectionId === mainWatchlistId || undefined} onClick={() => onSelectCollection(mainWatchlistId)}><ListOrdered />Main Watchlist</button>
             {collections.map((collection) => <button key={collection.id} className="tv-rail-button" data-tv-focus={`left:collection:${collection.id}`} aria-current={collection.id === collectionId || undefined}
-              onClick={() => onSelectCollection(collection.id)}>{collection.title}</button>)}
+              onClick={() => onSelectCollection(collection.id)}>{renderCollectionAvatar(collection)}{collection.title}</button>)}
           </div>}
-          <button className="tv-rail-button tv-account" data-tv-focus="left:account" onClick={onOpenAccount}><UserRound />{account?.profile?.display_name || 'Sign in'}</button>
+          <button className="tv-rail-button tv-account" data-tv-focus="left:account" onClick={onOpenAccount}>{accountAvatar || <UserRound />}{account?.profile?.display_name || 'Sign in'}</button>
         </nav>
       </aside>
       <main className="tv-centre" aria-busy={loading}>
         <section className="tv-active-shelf" aria-labelledby="tv-shelf-title">
           <header className="tv-shelf-header">
-            {shelf?.ownerName && <span className="tv-shelf-owner">{shelf.ownerName}</span>}
-            <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
-            {shelf?.subtitle && <p>{shelf.subtitle}</p>}
-            <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
+            <div className="tv-shelf-heading">
+              {shelf?.ownerName && <span className="tv-nav-label">{shelf.ownerName}</span>}
+              <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
+              {shelf?.subtitle && <p>{shelf.subtitle}</p>}
+            </div>
+            <button className="button random-pick tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
               aria-disabled={!items.length || loading} onClick={() => { if (items.length && !loading) void onRandom(items, shelf.shelf_id); }}><Shuffle />Pick</button>
           </header>
-          {rows.some((row) => row.length) ? <div className="tv-poster-grid" data-rows={rows[1]?.length ? 2 : 1} key={`${shelf.shelf_id}:${activePage}`}>
-            {rows.map((row, rowIndex) => row.length > 0 && <div className="tv-poster-row" key={rowIndex}>
-              {row.map((item, column) => renderPoster(item, itemFocusId(item), () => onOpenItem(item.item_id, shelf.shelf_id), {
-                rank: shelf.numbered ? activePage * 14 + rowIndex * 7 + column + 1 : null,
-                date: shelf.datedItems ? formatLoggedDate(item.logged_on) : '',
-              }))}
-            </div>)}
-          </div> : <div className="tv-empty" role="status">
-            <Clapperboard aria-hidden="true" />
-            <p>{loading ? 'Opening the library…' : error ? 'This library could not be opened.' : shelf ? 'No items on this shelf yet.' : 'No shelves in this library yet.'}</p>
-            {!loading && error && <button className="tv-quiet" data-tv-focus="retry" onClick={() => void onRetry().catch(() => notify('The library could not be refreshed.'))}>Try again</button>}
-          </div>}
-          <button className="tv-set-control" data-tv-focus="sets" type="button" aria-label={segments.length ? `Set ${activePage + 1} of ${segments.length}. Use Left or Right to change sets.` : 'No sets'}
-            onClick={() => { if (segments[activePage + 1]) updatePage(activePage + 1, 'sets'); }}>
-            <ChevronLeft className={activePage === 0 ? 'tv-unavailable' : undefined} aria-hidden="true" />
-            <span>{segments.length ? `Set ${activePage + 1} of ${segments.length}` : 'No sets'}</span>
-            <ChevronRight className={activePage + 1 >= segments.length ? 'tv-unavailable' : undefined} aria-hidden="true" />
-          </button>
+          <div className="tv-shelf-body" data-empty={!hasPosters || undefined}>
+            {hasPosters ? <div className="tv-poster-grid" data-rows={rows[1]?.length ? 2 : 1} key={`${shelf.shelf_id}:${activePage}`}>
+              {rows.map((row, rowIndex) => row.length > 0 && <div className="tv-poster-row" key={rowIndex}>
+                {row.map((item, column) => renderPoster(item, itemFocusId(item), () => onOpenItem(item.item_id, shelf.shelf_id), {
+                  rank: shelf.numbered ? activePage * 14 + rowIndex * 7 + column + 1 : null,
+                  date: shelf.datedItems ? formatLoggedDate(item.logged_on) : '',
+                }))}
+              </div>)}
+            </div> : <div className="tv-empty" role="status">
+              <Clapperboard aria-hidden="true" />
+              <p>{loading ? 'Opening the library…' : error ? 'This library could not be opened.' : shelf ? 'No items on this shelf yet.' : 'No shelves in this library yet.'}</p>
+              {!loading && error && <button className="tv-quiet" data-tv-focus="retry" onClick={() => void onRetry().catch(() => notify('The library could not be refreshed.'))}>Try again</button>}
+            </div>}
+            <button className="tv-set-control" data-tv-focus="sets" type="button" aria-label={segments.length ? `Set ${activePage + 1} of ${segments.length}. Use Left or Right to change sets.` : 'No sets'}
+              onClick={() => { if (segments[activePage + 1]) updatePage(activePage + 1, 'sets'); }}>
+              <ChevronLeft className={activePage === 0 ? 'tv-unavailable' : undefined} aria-hidden="true" />
+              <span>{segments.length ? `Set ${activePage + 1} of ${segments.length}` : 'No sets'}</span>
+              <ChevronRight className={activePage + 1 >= segments.length ? 'tv-unavailable' : undefined} aria-hidden="true" />
+            </button>
+          </div>
         </section>
       </main>
       <aside className="tv-right" aria-label="Shelf navigation">
-        <h2>Shelves</h2>
+        <h2 className="tv-nav-label">Shelves</h2>
         <nav aria-label="Shelves">
           {shelves.map((entry, index) => <button key={entry.shelf_id} className="tv-shelf-link" data-tv-focus={shelfFocusId(entry)} aria-current={entry.shelf_id === shelf?.shelf_id || undefined}
             onClick={() => changeShelf(index, 'rail')}>
