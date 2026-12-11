@@ -157,9 +157,14 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (!pageFailed && webView != null && webView.canGoBack()) {
-            // Same-document history lets the website dismiss its innermost open view.
-            webView.goBack();
+        if (status.getVisibility() == View.GONE && webView != null && isTvPage(Uri.parse(webView.getUrl()))) {
+            // Use the same Back handling as a desktop remote. WebView history can skip
+            // same-document entries created by the website's browser Back guard.
+            webView.evaluateJavascript("""
+                (document.activeElement || document).dispatchEvent(new KeyboardEvent('keydown', {
+                    key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+                }))
+                """, null);
         } else {
             super.onBackPressed();
         }
