@@ -22,9 +22,48 @@
 }
 
 .drawer-social-trigger:focus-visible,
+.item-social-inline :focus-visible,
 .item-social-drawer :focus-visible {
   outline: 2px solid #905d48;
   outline-offset: 3px;
+}
+
+.drawer-layout.is-showing-social > :is(.drawer-copy, .item-social-inline) {
+  grid-area: 1 / 2;
+}
+
+.drawer-layout.is-showing-social > .drawer-copy {
+  visibility: hidden;
+}
+
+.item-social-inline {
+  align-self: stretch;
+  contain: size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  color: #48342b;
+}
+
+.item-social-inline .item-social-nav {
+  position: static;
+  padding: 0 4px 6px;
+  background: transparent;
+}
+
+.item-social-inline .item-social-content {
+  align-content: start;
+  gap: 18px;
+  padding: 18px 4px 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .item-social-inline { animation: item-social-appear 150ms ease-out; }
+  @keyframes item-social-appear { from { opacity: 0; } to { opacity: 1; } }
 }
 
 .item-social-layer {
@@ -37,6 +76,10 @@
 }
 
 .item-social-drawer {
+  --popup-accent-overlap-top: 0px;
+  --popup-accent-overlap-right: 0px;
+  --popup-accent-overlap-left: 0px;
+  position: relative;
   width: min(100%, 570px);
   height: 100%;
   overflow-y: auto;
@@ -46,6 +89,9 @@
   border-left: 1px solid #d5c4b4;
   box-shadow: -12px 0 34px rgba(48, 33, 24, .18);
 }
+
+.item-social-drawer:focus { outline: none; }
+.item-social-drawer .item-social-nav { margin-top: 9px; }
 
 .item-social-nav {
   position: sticky;
@@ -61,6 +107,7 @@
 }
 
 .item-social-nav h2 {
+  grid-column: 2;
   margin: 0;
   font: 600 23px/1.1 var(--serif);
 }
@@ -163,7 +210,6 @@
 .item-social-stamp { color: #7f302d; }
 
 .item-social-activity { display: grid; gap: 12px; }
-.item-social-activity > h3 { margin: 0 0 1px; font: 600 20px/1.25 var(--serif); }
 
 .item-social-entry {
   min-width: 0;
@@ -175,8 +221,8 @@
 
 .item-social-entry header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .item-social-person { flex: 1 1 110px; min-width: 0; }
-.item-social-person h4 { margin: 0; font: 600 17px/1.15 var(--serif); overflow-wrap: anywhere; }
-.item-social-person span { display: block; margin-top: 3px; color: #755f50; font-size: 11px; }
+.item-social-person h4 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; margin: 0; font: 600 17px/1.15 var(--serif); overflow-wrap: anywhere; }
+.item-social-you { color: #755f50; font: 500 11px/1.2 Inter, sans-serif; }
 
 .item-social-notes {
   margin-top: 12px;

@@ -2276,6 +2276,17 @@ test('Social coalesces pending lookups for the same account and item and recheck
   assert.equal(fetch.mock.callCount(), 3);
 });
 
+test('Social uses the desktop information column and preserves the separate mobile view', async () => {
+  const app = await read('src/App.jsx');
+  const styles = await read('src/media-social.css');
+  assert.match(app, /inlineSocialOpen && <section className="item-social-inline"[^>]*>\{socialView\}<\/section>/);
+  assert.match(app, /mobileSocialOpen && <MobileMediaSocial[^>]*>\{socialView\}<\/MobileMediaSocial>/);
+  assert.match(app, /!mobile && <button[^>]*onClick=\{onBack\}[^>]*>[^\n]*Back to item/);
+  assert.match(app, /person\.id === currentUserId && <span className="item-social-you">You<\/span>/);
+  assert.match(app, /<p>No activity from friends yet<\/p>/);
+  assert.match(styles, /\.item-social-inline\s*\{[^}]*contain: size;/);
+});
+
 test('static fallback snapshots cannot trigger live-only search or background requests', async () => {
   const [app, dataSource, cache] = await Promise.all([
     read('src/App.jsx'),
@@ -2741,7 +2752,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(app, /window\.history\.pushState\(marker, '', window\.location\.href\)/);
   assert.match(app, /window\.addEventListener\('popstate', closeFromHistory\)/);
   assert.match(app, /mediaRoomDialogEntry/);
-  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !socialOpen\)/);
+  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen\)/);
   assert.match(app, /<LightweightMarkdown className="drawer-description">\{hasDescription \? item\.description : 'No description has been added yet\.'\}<\/LightweightMarkdown>[\s\S]*hasDescription && hasNotes && <hr className="drawer-notes-divider" \/>[\s\S]*hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">/);
   assert.match(app, /className="drawer-item-actions"[\s\S]*drawer-collection-name[\s\S]*>Shelves<[\s\S]*Enrich poster[\s\S]*Enrich details[\s\S]*Move to Bin/);
   assert.match(app, /aria-label="Shelves"[\s\S]*<ListOrdered size=\{14\} \/>Shelves/);

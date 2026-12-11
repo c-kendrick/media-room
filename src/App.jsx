@@ -3401,13 +3401,23 @@ function MediaDrawer({ item, socialAccessToken, detailsPending, randomizerSelect
   const [detailReviewOpen, setDetailReviewOpen] = useState(false);
   const [shelvesOpen, setShelvesOpen] = useState(false);
   const [openSocialKey, setOpenSocialKey] = useState(null);
+  const mobileDrawerQuery = '(max-width: 760px), (hover: none) and (pointer: coarse)';
+  const [mobileDrawer, setMobileDrawer] = useState(() => window.matchMedia(mobileDrawerQuery).matches);
   const socialButtonRef = useRef(null);
   const currentItemId = useRef(item.database_id);
   currentItemId.current = item.database_id;
   const canOpenSocial = Boolean(socialAccessToken && item.database_id && !item.deleted_at);
   const socialKey = `${currentUserId}:${item.database_id}`;
   const socialOpen = canOpenSocial && openSocialKey === socialKey;
-  useEscape(onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !socialOpen);
+  const mobileSocialOpen = mobileDrawer && socialOpen;
+  const inlineSocialOpen = !mobileDrawer && socialOpen;
+  useEscape(onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen);
+  useEffect(() => {
+    const query = window.matchMedia(mobileDrawerQuery);
+    const update = () => setMobileDrawer(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, [mobileDrawerQuery]);
   function closeSocial() {
     setOpenSocialKey(null);
     requestAnimationFrame(() => socialButtonRef.current?.focus({ preventScroll: true }));
@@ -3428,18 +3438,27 @@ function MediaDrawer({ item, socialAccessToken, detailsPending, randomizerSelect
   const isScreenMedia = ['film', 'television'].includes(item.type);
   const priorityInitials = item.priorities?.map((person) => <span className="interest-initial" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>);
   const easterEggQuote = drawerQuoteFor(item, { randomizer: randomizerSelected });
+  const socialView = socialOpen && <MediaSocialView
+    key={socialKey}
+    item={item}
+    title={title}
+    accessToken={socialAccessToken}
+    currentUserId={currentUserId}
+    mobile={mobileDrawer}
+    onBack={closeSocial}
+  />;
   return (
     <div className="drawer-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="media-drawer public-drawer" inert={socialOpen} aria-hidden={socialOpen || undefined}>
+      <aside className="media-drawer public-drawer" inert={mobileSocialOpen} aria-hidden={mobileSocialOpen || undefined}>
         <button className="close" onClick={onClose} aria-label="Close media details"><X /></button>
-        <div className="drawer-layout">
+        <div className={cls('drawer-layout', inlineSocialOpen && 'is-showing-social')}>
           <div className="drawer-poster">
             {easterEggQuote && <blockquote className="drawer-easter-quote">{easterEggQuote}</blockquote>}
             {item.poster_url
               ? <img src={item.poster_url} alt={`${title} poster`} />
               : <div className="poster-fallback"><Clapperboard /><span>{title}</span></div>}
           </div>
-          <div className="drawer-copy">
+          <div className="drawer-copy" inert={inlineSocialOpen} aria-hidden={inlineSocialOpen || undefined}>
             {!isScreenMedia && <span className="drawer-mobile-only eyebrow">{item.type}</span>}
             <h1>{title}</h1>
             <div className="drawer-metadata eyebrow">
@@ -3468,7 +3487,7 @@ function MediaDrawer({ item, socialAccessToken, detailsPending, randomizerSelect
               {hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">{item.notes}</LightweightMarkdown>}
             </div>
             <div className="genre-row">{item.genres?.map((genre) => <span key={genre}>{genre}</span>)}</div>
-            {canOpenSocial && <button className="drawer-social-trigger" ref={socialButtonRef} type="button" aria-haspopup="dialog" onClick={() => setOpenSocialKey(socialKey)}>
+            {canOpenSocial && <button className="drawer-social-trigger" ref={socialButtonRef} type="button" aria-haspopup={mobileDrawer ? 'dialog' : undefined} onClick={() => setOpenSocialKey(socialKey)}>
               <Users size={17} aria-hidden="true" />Social<ChevronRight size={15} aria-hidden="true" />
             </button>}
             {isScreenMedia && <WhereToWatch key={item.item_id} item={item} title={title} detailsPending={detailsPending} />}
@@ -3484,9 +3503,10 @@ function MediaDrawer({ item, socialAccessToken, detailsPending, randomizerSelect
             </div>
             {canImport && <div className="drawer-import-actions"><Button className="drawer-import-button" icon={Download} onClick={onImport}>Import to Your Collection</Button></div>}
           </div>
+          {inlineSocialOpen && <section className="item-social-inline" aria-labelledby="item-social-heading">{socialView}</section>}
         </div>
       </aside>
-      {socialOpen && <MediaSocialDrawer key={socialKey} item={item} title={title} accessToken={socialAccessToken} onClose={closeSocial} />}
+      {mobileSocialOpen && <MobileMediaSocial onClose={closeSocial}>{socialView}</MobileMediaSocial>}
       {editing && <EditMediaDialog item={item} showLoggedDate={Boolean(item.logged_on || membershipShelves?.some((shelf) => shelf.datedItems && item.lists?.includes(shelf.shelf_id)))} onClose={() => setEditing(false)} onSaveDetails={onUpdate} onSaveRating={canRate ? onStarRatingChange : undefined} ratingPending={starRatingPending} />}
       {shelvesOpen && <ShelfMembershipDialog key={item.database_id} collectionTitle={sourceCollectionTitle} itemTitle={title} shelves={membershipShelves} libraries={libraries} originShelfId={originShelfId} selectedShelfIds={item.lists || []} canEdit={canManageShelves} onLoad={onLoadShelves} onUpdate={onUpdateShelves} onMove={onMoveShelf} onClose={() => setShelvesOpen(false)} />}
       {posterReviewOpen && <PosterEnrichmentDialog item={item} candidates={posterCandidates} busy={posterReviewBusy} error={posterReviewError} onClose={() => setPosterReviewOpen(false)} onLoad={async () => { const requestedItemId = item.database_id; setPosterReviewBusy(true); setPosterReviewError(''); try { const result = await onFindPosters(); if (currentItemId.current === requestedItemId) setPosterCandidates(result?.candidates || []); } catch (error) { if (currentItemId.current === requestedItemId) setPosterReviewError(error?.message || 'Provider candidates could not be loaded.'); } finally { if (currentItemId.current === requestedItemId) setPosterReviewBusy(false); } }} onChoose={(candidate) => { setPosterReviewOpen(false); setPosterReviewBusy(false); setPosterReviewError(''); onChoosePoster(candidate.poster_url).catch(() => null); }} />}
@@ -3496,13 +3516,36 @@ function MediaDrawer({ item, socialAccessToken, detailsPending, randomizerSelect
   );
 }
 
-function MediaSocialDrawer({ item, title, accessToken, onClose }) {
+function MobileMediaSocial({ onClose, children }) {
+  const drawerRef = useRef(null);
+  useEscape(onClose);
+  useLayoutEffect(() => { drawerRef.current?.focus({ preventScroll: true }); }, []);
+  function keepFocusInDrawer(event) {
+    if (event.key !== 'Tab') return;
+    const focusable = event.currentTarget.querySelectorAll('button:not(:disabled), a[href]');
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first) {
+      event.preventDefault();
+    } else if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
+  return <div className="item-social-layer" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <section ref={drawerRef} className="item-social-drawer" role="dialog" aria-modal="true" aria-labelledby="item-social-heading" tabIndex={-1} onKeyDown={keepFocusInDrawer}>{children}</section>
+  </div>;
+}
+
+function MediaSocialView({ item, title, accessToken, currentUserId, mobile, onBack }) {
   const backButton = useRef(null);
   const [snapshot, setSnapshot] = useState(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  useEscape(onClose);
-  useLayoutEffect(() => { backButton.current?.focus(); }, []);
+  useLayoutEffect(() => { backButton.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     let open = true;
     loadMediaSocial(accessToken, item.database_id)
@@ -3511,29 +3554,14 @@ function MediaSocialDrawer({ item, title, accessToken, onClose }) {
     return () => { open = false; };
   }, [accessToken, item.database_id, attempt]);
 
-  function keepFocusInDrawer(event) {
-    if (event.key !== 'Tab') return;
-    const focusable = event.currentTarget.querySelectorAll('button:not(:disabled), a[href]');
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first?.focus();
-    }
-  }
-
-  return <div className="item-social-layer" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="item-social-drawer" role="dialog" aria-modal="true" aria-labelledby="item-social-heading" onKeyDown={keepFocusInDrawer}>
+  return <>
       <div className="item-social-nav">
-        <button ref={backButton} type="button" onClick={onClose}><ChevronLeft size={17} aria-hidden="true" />Back to item</button>
+        {!mobile && <button ref={backButton} type="button" onClick={onBack}><ChevronLeft size={17} aria-hidden="true" />Back to item</button>}
         <h2 id="item-social-heading">Social</h2>
       </div>
       <div className="item-social-content">
         <header className="item-social-title">
-          {item.poster_url ? <img src={item.poster_url} alt="" /> : <span className="item-social-no-poster"><Clapperboard size={22} aria-hidden="true" /></span>}
+          {mobile && (item.poster_url ? <img src={item.poster_url} alt="" /> : <span className="item-social-no-poster"><Clapperboard size={22} aria-hidden="true" /></span>)}
           <div><h3>{title}</h3>{item.year && <p>{item.year}</p>}</div>
         </header>
         {snapshot && <>
@@ -3544,14 +3572,12 @@ function MediaSocialDrawer({ item, title, accessToken, onClose }) {
             <div><dt>Loved</dt><dd><Heart className="item-social-red" size={17} aria-hidden="true" />{snapshot.love_count}</dd></div>
             <div><dt>Priority watches</dt><dd><Stamp className="item-social-stamp" size={17} aria-hidden="true" />{snapshot.priority_count}</dd></div>
           </dl>
-          {snapshot.activity.length ? <section className="item-social-activity" aria-labelledby="item-social-activity-heading">
-            <h3 id="item-social-activity-heading">From friends and clubs</h3>
+          {snapshot.activity.length ? <div className="item-social-activity">
             {snapshot.activity.map((person) => <article className="item-social-entry" key={person.id}>
               <header>
                 <UserAvatar person={person} />
                 <div className="item-social-person">
-                  <h4>{personDisplayName(person)}</h4>
-                  <span>{person.friend && person.shared_club ? 'Friend · Shared club' : person.friend ? 'Friend' : 'Shared club'}</span>
+                  <h4>{personDisplayName(person)}{person.id === currentUserId && <span className="item-social-you">You</span>}</h4>
                 </div>
                 {person.rating != null && <StarRating value={person.rating} label={`${personDisplayName(person)}’s rating`} />}
               </header>
@@ -3561,7 +3587,7 @@ function MediaSocialDrawer({ item, title, accessToken, onClose }) {
                 {person.priority && <span><Stamp className="item-social-stamp" size={14} aria-hidden="true" />Priority Watch</span>}
               </div>}
             </article>)}
-          </section> : <div className="item-social-message"><Users size={23} aria-hidden="true" /><p>No activity from friends or club members yet.</p></div>}
+          </div> : <div className="item-social-message"><Users size={23} aria-hidden="true" /><p>No activity from friends yet</p></div>}
         </>}
         {!snapshot && !failed && <div className="item-social-message" role="status"><p>Loading activity…</p><span className="skeleton-line" aria-hidden="true" /></div>}
         {failed && <div className="item-social-message" role="status">
@@ -3569,8 +3595,7 @@ function MediaSocialDrawer({ item, title, accessToken, onClose }) {
           <button type="button" className="text-button" onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>Try again</button>
         </div>}
       </div>
-    </section>
-  </div>;
+  </>;
 }
 
 function WatchlistRequestDialog({ request, shelves, busy, onRespond, onDismiss }) {
