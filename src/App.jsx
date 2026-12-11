@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bell,
@@ -48,10 +48,10 @@ import { loadCollectionLibraries, loadCompatibleShelves, loadLibraryDeletionImpa
 import { bulkImportMedia, chooseDetailCandidate, choosePosterCandidate, copyShelfToLibrary, createCollaborativeShelfItem, createLibrary, createMediaItem, createShelf, deleteShelf, enrichSectionDetails, enrichSectionPosters, importCollectionBackup, moveMediaToShelf, moveShelfToLibrary, permanentlyDeleteLibrary, permanentlyDeleteMedia, replaceMediaShelfMemberships, reorderCollectionLibraries, reorderCollections, reorderLibraryShelves, reorderMainWatchlist, reorderShelfMedia, searchDetailCandidates, searchDraftEnrichment, searchPosterCandidates, setMediaDeleted, setMediaStarRating, updateLibrary, updateMediaItem, updateShelf } from './media-write.js';
 import { enrichmentCooldownRemaining, formatEnrichmentCooldown } from './enrichment-cooldown.js';
 import { approveProfile, createClub, deactivateProfile, deleteClub, listClubs, listProfiles, rejectProfile, renameClub, restoreProfile, setUserClubs } from './admin.js';
-import { applyMatchingStarRating, matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from './star-rating.js';
+import { applyMatchingStarRating, normalizeStarRating, STAR_RATING_STEPS } from './star-rating.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from './shelf-membership.js';
 import { SECTION_NOTE_DEFAULTS } from './section-notes.js';
-import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from './ownership-filter.js';
+import { OWNERSHIP_FILTER_OPTIONS } from './ownership-filter.js';
 import { BACKUP_IMPORT_LIMITS, parseCollectionBackup } from './backup-import.js';
 import { buildCollectionShareUrl, buildPublicCollectionUrl, createCollectionShare, deleteCollectionShare, getCollectionShare, getPublicCollectionStatus, loadPublicCollection, loadSharedCollection, readPublicCollectionUsername, readShareToken, restorePublicCollectionRoute, setCollectionShareEnabled, setPublicCollectionOpen } from './collection-share.js';
 import { acknowledgeShelfCollaboration, cancelFriendRequest, createMemberClub, inviteToClub, leaveClub, loadMediaSocial, loadUserHub, removeClubMember, requestFriend, respondClubInvitation, respondFriendRequest, setShelfCollaborator, transferClubOwnership, unfriend } from './social.js';
@@ -64,6 +64,7 @@ import { LoggedDateField } from './LoggedDateField.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
 import { observeNearbyPoster } from './poster-observer.js';
+import { matchesMediaFacets } from './media-search.js';
 import { libraryRequestKey, libraryViewState, ScopedRequestRegistry, selectLibrarySnapshot } from './library-loading.js';
 import {
   buildEverythingEverywhereSequence,
@@ -316,6 +317,29 @@ function pickRandomItem(items) {
   return items[Math.floor(Math.random() * items.length)];
 }
 
+async function openRandomMedia(pool, originShelfId, { data, prepareDetails, openMedia, notify }) {
+  if (!pool.length) {
+    notify('Nothing matches the current media filters.');
+    return;
+  }
+  const picked = pickRandomItem(pool);
+  if (matchesEasterEgg(picked, 'everythingEverywhere')) {
+    try {
+      const prepared = await prepareDetails?.() || data;
+      const selected = prepared.media.find((item) => item.item_id === picked.item_id) || picked;
+      const sequence = buildEverythingEverywhereSequence(active(prepared.media), selected, {
+        reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      });
+      await preloadRandomizerItems(sequence);
+      openMedia(selected.item_id, originShelfId, sequence, true);
+      return;
+    } catch { /* The original selection is still available. */ }
+  }
+  openMedia(picked.item_id, originShelfId, null, true);
+}
+
+const TvRoom = lazy(() => import('./tv/TvRoom.jsx'));
+
 function Button({ children, className, icon: Icon, type = 'button', ...props }) {
   return (
     <button type={type} className={cls('button', className)} {...props}>
@@ -327,6 +351,13 @@ function Button({ children, className, icon: Icon, type = 'button', ...props }) 
 
 function Empty({ children }) {
   return <div className="empty-state">{children}</div>;
+}
+
+function ProviderCredits({ links = true }) {
+  const credit = (label, href) => links ? <a href={href} target="_blank" rel="noreferrer">{label}</a> : label;
+  return <span className="provider-credits">
+    Poster data from {credit('TMDB', 'https://www.themoviedb.org/')}, {credit('Google Books', 'https://books.google.com/')}, {credit('Open Library', 'https://openlibrary.org/')} and {credit('SteamGridDB', 'https://www.steamgriddb.com/')}. This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability from {credit('JustWatch', 'https://www.justwatch.com/au')}.
+  </span>;
 }
 
 function WatchlistTitle({ title, clubs, selectedClubId, onChange }) {
@@ -517,7 +548,7 @@ function SectionLoadingState({ branded = false }) {
   </section>;
 }
 
-export default function App() {
+export default function App({ tv = false } = {}) {
   restorePublicCollectionRoute();
   const [recoveryOpen, setRecoveryOpen] = useState(() => consumeRecoverySessionFromUrl() || new URLSearchParams(window.location.search).get('auth') === 'recovery');
   const [shareToken] = useState(() => readShareToken());
@@ -1110,23 +1141,27 @@ export default function App() {
     return merged;
   };
 
+  const prepareCollection = async ({ details = false } = {}) => {
+    const current = dataRef.current;
+    if (current?.storage !== 'supabase' || current.mainWatchlist || sharedMode) return current;
+    const libraries = active(current.libraries);
+    if (libraries.length) {
+      await Promise.all(libraries.map(async (library) => {
+        await loadLibrary(library.id, { select: false });
+        if (details && dataRef.current?.collectionId === current.collectionId) await ensureSectionDetails(library.type, library.id);
+      }));
+    } else {
+      await Promise.all([...MEDIA_SECTIONS].map(async (section) => {
+        await loadSection(section);
+        if (details && dataRef.current?.collectionId === current.collectionId) await ensureSectionDetails(section);
+      }));
+    }
+    return dataRef.current?.collectionId === current.collectionId ? dataRef.current : null;
+  };
+
   const openGlobalSearch = () => {
     setSearchOpen(true);
-    if (dataRef.current?.storage !== 'supabase' || dataRef.current.mainWatchlist || sharedMode) return;
-    void (async () => {
-      const libraries = dataRef.current?.libraries || [];
-      if (libraries.length) {
-        await Promise.all(libraries.map(async (library) => {
-          await loadLibrary(library.id, { select: false });
-          await ensureSectionDetails(library.type, library.id);
-        }));
-      } else {
-        await Promise.all([...MEDIA_SECTIONS].map(async (section) => {
-          await loadSection(section);
-          await ensureSectionDetails(section);
-        }));
-      }
-    })().catch(() => setToast('Some collection search details could not be loaded.'));
+    void prepareCollection({ details: true }).catch(() => setToast('Some collection search details could not be loaded.'));
   };
 
   const selectCollection = (nextCollectionId, { userInitiated = true, historyMode = userInitiated ? 'push' : 'none' } = {}) => {
@@ -1135,7 +1170,7 @@ export default function App() {
       userSelectedCollection.current = true;
       rememberedSection.current = 'screen';
       rememberedLibrary.current = nextCollectionId === MAIN_WATCHLIST_ID ? '' : readLastLibrary(nextCollectionId);
-      if (!sharedMode) writeLastPage(account?.profile?.id, nextCollectionId, 'screen');
+      if (!sharedMode) writeLastPage(tv ? `tv:${accountScope}` : account?.profile?.id, nextCollectionId, 'screen');
     }
     const cached = nextCollectionId === MAIN_WATCHLIST_ID && mainWatchlistMemoryScope.current !== mainWatchlistScopeKey
       ? null
@@ -1173,6 +1208,7 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (tv) return undefined;
     const restoreNavigation = (event) => {
       const route = event.state?.mediaRoomNavigation;
       if (!route?.collectionId || sharedMode) return;
@@ -1191,7 +1227,7 @@ export default function App() {
     };
     window.addEventListener('popstate', restoreNavigation);
     return () => window.removeEventListener('popstate', restoreNavigation);
-  }, [sharedMode, accountScope, collections]);
+  }, [sharedMode, accountScope, collections, tv]);
 
   useEffect(() => {
     const viewCopiedShelf = (event) => {
@@ -1247,7 +1283,7 @@ export default function App() {
       ? data.loadedLibraries?.includes(selectedLibraryId)
       : data?.loadedSections?.includes(rememberedSection.current);
     if (
-      sharedMode
+      tv || sharedMode
       || !landingApplied
       || !data?.collectionId
       || data.collectionId === MAIN_WATCHLIST_ID
@@ -1445,7 +1481,7 @@ export default function App() {
   useEffect(() => {
     const profileId = account?.profile?.id;
     const requests = userHub?.watchlist_requests || [];
-    if (!profileId || !userHub || requestLoginHandled.current === profileId) return;
+    if (tv || !profileId || !userHub || requestLoginHandled.current === profileId) return;
     requestLoginHandled.current = profileId;
     if (requests.length === 1) void openPendingWatchlistRequest(requests[0]);
     else if (requests.length > 1) setWatchlistRequestListOpen(true);
@@ -1454,7 +1490,7 @@ export default function App() {
   useEffect(() => {
     const profileId = account?.profile?.id;
     const notifications = userHub?.shelf_collaboration_notifications || [];
-    if (!profileId || !userHub || collaborationLoginHandled.current === profileId) return;
+    if (tv || !profileId || !userHub || collaborationLoginHandled.current === profileId) return;
     collaborationLoginHandled.current = profileId;
     const nextInvitation = notifications.find((notification) => !notification.popup_acknowledged_at);
     if (nextInvitation) setCollaborationInvitePopup(nextInvitation);
@@ -1480,7 +1516,7 @@ export default function App() {
     const collectionsPending = collectionsReadyFor !== accountScope;
     if (authLoading || collectionsPending || !collections.length || visibilityPending || landingApplied || userSelectedCollection.current) return;
     const canRestore = Boolean(account?.profile?.id && account.profile.approved_at && !account.profile.deactivated_at);
-    const remembered = canRestore ? readLastPage(account.profile.id) : null;
+    const remembered = tv ? readLastPage(`tv:${accountScope}`) : canRestore ? readLastPage(account.profile.id) : null;
     const rememberedCollectionIsVisible = remembered?.collectionId === MAIN_WATCHLIST_ID
       || displayedCollections.some((collection) => collection.id === remembered?.collectionId);
     const landingCollection = canRestore
@@ -1523,6 +1559,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (tv) return undefined;
     const onKeyDown = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -1539,7 +1576,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [accessToken, sharedMode]);
+  }, [accessToken, sharedMode, tv]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -1597,7 +1634,7 @@ export default function App() {
     ? selectedMainWatchlistClub.id
     : null;
   useEffect(() => {
-    if (!selectedMedia?.database_id || !accessToken || sharedMode || pendingWatchlistRequest) {
+    if (tv || !selectedMedia?.database_id || !accessToken || sharedMode || pendingWatchlistRequest) {
       setWatchlistRequestActions(null);
       return undefined;
     }
@@ -1706,7 +1743,7 @@ export default function App() {
       <div className={cls('loading-screen', sharedMode && 'shared-unavailable')}>
         {sharedMode && <><div className="brand-mark"><Link2 /></div><span className="eyebrow">SHARED COLLECTION</span><h1>Link unavailable</h1></>}
         <p>{sharedMode ? 'This collection address is invalid, unavailable, Closed, disabled, deleted, or has been replaced.' : (error || 'The public media collection could not be opened.')}</p>
-        <Button onClick={() => refresh({ fresh: true })}>Try again</Button>
+        <Button autoFocus={tv && shouldAutoFocusTextField()} onClick={() => refresh({ fresh: true })}>Try again</Button>
       </div>
     );
   }
@@ -1945,10 +1982,35 @@ export default function App() {
     setCollectionDropTarget(null);
   };
   const draggedCollectionIndex = displayedCollections.findIndex((collection) => collection.id === draggedCollectionId);
+  const tvLibraryState = data.selectedLibrary?.id
+    ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)]
+    : null;
 
   return (
-    <div className={cls('app-shell media-only-shell public-media-shell', navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell')}>
+    <div className={cls('app-shell media-only-shell public-media-shell', tv && 'tv-shell', !tv && navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell')}>
       <div className="paper-texture" />
+      {tv ? <Suspense fallback={<InitialLoadingScreen stage="brand" />}>
+        <TvRoom
+          data={data} accountScope={accountScope} account={account}
+          collections={displayedCollections} collectionId={collectionId || data.collectionId} mainWatchlistId={MAIN_WATCHLIST_ID}
+          clubs={memberClubs} selectedClubId={mainWatchlistClubId} onSelectClub={chooseMainWatchlist}
+          loading={collectionLoading || tvLibraryState?.status === 'loading'} error={tvLibraryState?.error || error}
+          onRetry={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true })}
+          onSelectCollection={(id) => selectCollection(id, { historyMode: 'none' })}
+          onSelectLibrary={(id) => loadLibrary(id)} onPrepareCollection={prepareCollection}
+          onOpenItem={openMediaDrawer} onOpenAccount={() => setAccountOpen(true)} notify={setToast}
+          credits={<ProviderCredits links={false} />}
+          modalOpen={Boolean(selectedMedia || accountOpen || recoveryOpen || fightClubPrompt)}
+          getSearchText={mediaSearchText} getTags={mediaDisplayTags} getSection={mediaSection} getTitle={cleanImportedMediaTitle}
+          getPosterUrl={cardPosterUrl} Poster={ProgressivePoster}
+          onRandom={(pool, shelfId) => openRandomMedia(pool, shelfId, {
+            data: dataRef.current,
+            prepareDetails: () => ensureSectionDetails(dataRef.current?.selectedLibrary?.type || rememberedSection.current),
+            openMedia: openMediaDrawer,
+            notify: setToast,
+          })}
+        />
+      </Suspense> : <>
       <aside className={cls('sidebar', mobileNav && 'open')}>
         <button className="brand" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
           <span className="brand-mark">KM</span>
@@ -2027,13 +2089,15 @@ export default function App() {
         <main className={cls(collectionLoading && 'collection-loading')} aria-busy={collectionLoading}>
           <MediaView key={data.collectionId} data={data} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} onCreatedStarRating={syncCreatedStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
         </main>
-        <footer><span>Published from Kit’s Local Media Room.</span><span className="provider-credits">Poster data from <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer">TMDB</a>, <a href="https://books.google.com/" target="_blank" rel="noreferrer">Google Books</a>, <a href="https://openlibrary.org/" target="_blank" rel="noreferrer">Open Library</a> and <a href="https://www.steamgriddb.com/" target="_blank" rel="noreferrer">SteamGridDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability from <a href="https://www.justwatch.com/au" target="_blank" rel="noreferrer">JustWatch</a>.</span></footer>
+        <footer><span>Published from Kit’s Local Media Room.</span><ProviderCredits /></footer>
       </div>
 
+      </>}
       {selectedMedia && (
         <MediaDrawer
           item={selectedMedia}
-          socialAccessToken={canReact && data.storage === 'supabase' ? accessToken : null}
+          tv={tv}
+          socialAccessToken={!tv && canReact && data.storage === 'supabase' ? accessToken : null}
           detailsPending={selectedMediaNeedsDetails && unavailableDetailId !== selectedMedia.database_id}
           randomizerSelected={selectedMedia.item_id === randomizerSelectionId}
           shelves={active(data.mainWatchlist ? data.mediaShelves : (data.mediaShelves || []).filter((shelf) => shelf.library_id ? shelf.library_id === selectedMedia.library_id : shelf.section === mediaSection(selectedMedia)))}
@@ -2049,9 +2113,10 @@ export default function App() {
             accessToken,
           ) : undefined}
           onClose={closeSelectedMedia}
-          canEdit={canEditSelectedMedia}
+          canEdit={!tv && canEditSelectedMedia}
+          canSetOwned={tv ? Boolean(canReact && selectedMedia.database_id && !selectedMedia.deleted_at && (selectedSourceCollection?.owner_id === account?.profile?.id || canEditCollection)) : canEditSelectedMedia}
           canManageShelves={canEditCollection && !selectedMedia.deleted_at}
-          canRate={canEditCollection}
+          canRate={!tv && canEditCollection}
           starRatingPending={isStarRatingPending(selectedMedia)}
           onStarRatingChange={(starRating) => saveStarRating(selectedMedia.database_id, starRating)}
           canReviewPoster={Boolean((canEditSelectedMedia || isAdmin) && !data.mainWatchlist && selectedMedia.type !== 'other')}
@@ -2154,7 +2219,7 @@ export default function App() {
             setToast('Shelf membership saved.');
             void refresh({ fresh: true }).catch(() => setToast('Shelf membership saved. Reload to refresh shelf positions.'));
           }}
-          canReact={canReact}
+          canReact={canReact && (!tv || (Boolean(selectedMedia.database_id) && !selectedMedia.deleted_at))}
           currentUserId={account?.profile?.id}
           onReaction={(kind, enabled) => saveReaction(selectedMedia, kind, enabled)}
           watchlistRequest={pendingWatchlistRequest}
@@ -2165,7 +2230,7 @@ export default function App() {
           onRespondWatchlistRequest={answerPendingWatchlistRequest}
           onDismissWatchlistRequest={() => setPendingWatchlistRequest(null)}
           sourceCollectionTitle={selectedSourceCollectionTitle}
-          canImport={canImportSelectedMedia}
+          canImport={!tv && canImportSelectedMedia}
           onImport={beginMediaImport}
           onDelete={() => setConfirmation({ title: 'Move item to Bin?', message: `${cleanImportedMediaTitle(selectedMedia.title)} can be restored later from the Bin.`, confirmLabel: 'Move to Bin', tone: 'danger', optimistic: true, onConfirm: async () => { const previousData = data; const deletedAt = new Date().toISOString(); const optimisticData = { ...data, media: data.media.map((item) => item.database_id === selectedMedia.database_id ? { ...item, deleted_at: deletedAt } : item) }; setData(optimisticData); cacheSnapshot(optimisticData, data.collectionId); setRandomizerSelectionId(null); setSelectedMediaId(null); try { await setMediaDeleted(account.session.access_token, selectedMedia.database_id, true); snapshotCache.current.delete(MAIN_WATCHLIST_ID); await refreshUserHub().catch(() => null); setToast(successfulBinToast(selectedMedia)); } catch (error) { setData((currentData) => currentData?.collectionId === previousData.collectionId ? previousData : currentData); cacheSnapshot(previousData, previousData.collectionId); setToast('The item could not be moved to Bin.'); throw error; } } })}
           onRestore={async () => { await setMediaDeleted(account.session.access_token, selectedMedia.database_id, false); await refresh({ fresh: true }); setToast('Media restored.'); }}
@@ -2232,8 +2297,9 @@ export default function App() {
             setToast('Signed out.');
           }}
           onManageUsers={() => { setAccountOpen(false); setAdminOpen(true); }}
-          watchlistRequests={pendingWatchlistRequests}
-          collaborationNotifications={userHub?.shelf_collaboration_notifications || []}
+          watchlistRequests={tv ? [] : pendingWatchlistRequests}
+          collaborationNotifications={tv ? [] : userHub?.shelf_collaboration_notifications || []}
+          tv={tv}
           onOpenCollaboration={openCollaborativeShelf}
           onOpenWatchlistRequest={async (request) => {
             const opened = await openPendingWatchlistRequest(request);
@@ -2426,16 +2492,10 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
   const contentFiltered = items.filter((item) => {
     const searchable = mediaSearchText(item);
     return (!queryLower || searchable.includes(queryLower))
-      && matchesAny(typeFilters, [item.type])
-      && matchesStarRatings(item.star_rating, ratingFilters)
-      && matchesOwnership(item.owned, ownershipFilters)
-      && matchesAny(formatFilters, mediaDisplayTags(item))
-      && matchesAny(genreFilters, item.genres || [])
-      && (!data.mainWatchlist || !stampFilters.length || stampFilters.some((count) => (
-        count === '1'
-          ? (item.priorities?.length || 0) === 1
-          : count === String(Math.min(item.demandCount || 0, 4))
-      )));
+      && matchesMediaFacets(item, {
+        type: typeFilters, rating: ratingFilters, ownership: ownershipFilters,
+        format: formatFilters, genre: genreFilters, interest: data.mainWatchlist ? stampFilters : [],
+      }, mediaDisplayTags);
   });
   const randomPool = contentFiltered.filter((item) => matchesAny(listFilters, item.lists || []));
   const searchResults = queryLower
@@ -2525,30 +2585,9 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
     }
   };
 
-  const openRandomPick = async (pool, originShelfId = null) => {
-    if (!pool.length) {
-      notify('Nothing matches the current media filters.');
-      return;
-    }
-    const picked = pickRandomItem(pool);
-    if (!matchesEasterEgg(picked, 'everythingEverywhere')) {
-      openMedia(picked.item_id, originShelfId, null, true);
-      return;
-    }
-    try {
-      const preparedData = await onEnsureSectionDetails?.(section, currentLibrary?.id) || data;
-      const preparedSelected = preparedData.media.find((item) => item.item_id === picked.item_id) || picked;
-      const sequence = buildEverythingEverywhereSequence(
-        active(preparedData.media),
-        preparedSelected,
-        { reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches },
-      );
-      await preloadRandomizerItems(sequence);
-      openMedia(preparedSelected.item_id, originShelfId, sequence, true);
-    } catch {
-      openMedia(picked.item_id, originShelfId, null, true);
-    }
-  };
+  const openRandomPick = (pool, originShelfId = null) => openRandomMedia(pool, originShelfId, {
+    data, prepareDetails: () => onEnsureSectionDetails?.(section, currentLibrary?.id), openMedia, notify,
+  });
   const pickRandom = () => void openRandomPick(randomPool);
 
   const clearFilters = () => {
@@ -3391,7 +3430,7 @@ function MediaCard({ item, shelfRank = null, showLoggedDate = false, eagerPoster
   );
 }
 
-function MediaDrawer({ item, socialAccessToken, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
+function MediaDrawer({ item, tv = false, socialAccessToken, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canSetOwned = canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
   const [editing, setEditing] = useState(false);
   const [optimisticOwned, setOptimisticOwned] = useState(Boolean(item.owned));
   const [posterCandidates, setPosterCandidates] = useState(null);
@@ -3449,7 +3488,7 @@ function MediaDrawer({ item, socialAccessToken, detailsPending, randomizerSelect
   />;
   return (
     <div className="drawer-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="media-drawer public-drawer" inert={mobileSocialOpen} aria-hidden={mobileSocialOpen || undefined}>
+      <aside className="media-drawer public-drawer" role={tv ? 'dialog' : undefined} aria-modal={tv || undefined} aria-label={tv ? title : undefined} inert={mobileSocialOpen} aria-hidden={mobileSocialOpen || undefined}>
         <button className="close" onClick={onClose} aria-label="Close media details"><X /></button>
         <div className={cls('drawer-layout', inlineSocialOpen && 'is-showing-social')}>
           <div className="drawer-poster">
@@ -3476,7 +3515,7 @@ function MediaDrawer({ item, socialAccessToken, detailsPending, randomizerSelect
               <ReactionControls item={item} canReact={canReact} currentUserId={currentUserId} onReaction={(_item, kind, enabled) => onReaction(kind, enabled)} labelled>
                 {canEdit && <Button className="drawer-edit-button primary" icon={Pencil} onClick={() => setEditing(true)}>Edit</Button>}
               </ReactionControls>
-              {canEdit && <button className={cls('owned-toggle', optimisticOwned && 'active')} onClick={async () => { const previous = optimisticOwned; const next = !previous; setOptimisticOwned(next); try { await onUpdate({ owned: next }, { success: next ? 'Marked as owned.' : 'Owned tag removed.', failure: 'Owned status could not be saved.' }); } catch { setOptimisticOwned(previous); } }}>
+              {canSetOwned && <button className={cls('owned-toggle', optimisticOwned && 'active')} aria-pressed={tv ? optimisticOwned : undefined} onClick={async () => { const previous = optimisticOwned; const next = !previous; setOptimisticOwned(next); try { await onUpdate({ owned: next }, { success: next ? 'Marked as owned.' : 'Owned tag removed.', failure: 'Owned status could not be saved.' }); } catch { setOptimisticOwned(previous); } }}>
                 <span className="owned-toggle-icon">{optimisticOwned ? <Check size={12} /> : <Plus size={12} />}</span>
                 <OwnershipLabel owned={optimisticOwned} />
               </button>}
@@ -3494,7 +3533,7 @@ function MediaDrawer({ item, socialAccessToken, detailsPending, randomizerSelect
             <div className="drawer-item-actions">
               <span className="drawer-collection-name">{sourceCollectionTitle}</span>
               {item.contributor && item.contributedShelfId && <span className="drawer-contributor"><UserRound size={13} />{personDisplayName(item.contributor)} added</span>}
-              <button type="button" aria-label="Shelves" onClick={() => setShelvesOpen(true)}><ListOrdered size={14} />Shelves</button>
+              {!tv && <button type="button" aria-label="Shelves" onClick={() => setShelvesOpen(true)}><ListOrdered size={14} />Shelves</button>}
               {canEdit && !item.poster_url && canReviewPoster && <button aria-label="Enrich poster" onClick={() => setPosterReviewOpen(true)}><Search size={14} />Enrich poster</button>}
               {canEdit && canReviewPoster && <button aria-label="Enrich details" onClick={() => setDetailReviewOpen(true)}><Search size={14} />Enrich details</button>}
               {canEdit && (item.deleted_at ? <button aria-label="Restore from Bin" onClick={onRestore}>Restore from Bin</button> : <button aria-label="Move to Bin" onClick={onDelete}><Trash2 size={14} />Move to Bin</button>)}
@@ -4542,7 +4581,7 @@ function AccountShelfCollaborations({ notifications, onOpen }) {
   </section>;
 }
 
-function AccountDialog({ account, onClose, onSignedIn, onSignedOut, onManageUsers, watchlistRequests = [], collaborationNotifications = [], onOpenWatchlistRequest, onOpenCollaboration, viewAsAdmin, onViewAsAdminChange, onAccountUpdated, notify }) {
+function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, onManageUsers, watchlistRequests = [], collaborationNotifications = [], onOpenWatchlistRequest, onOpenCollaboration, viewAsAdmin, onViewAsAdminChange, onAccountUpdated, notify }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -4631,7 +4670,7 @@ function AccountDialog({ account, onClose, onSignedIn, onSignedOut, onManageUser
             <div className="account-identity"><UserAvatar person={account.profile} size="large" /><div><h2>{personDisplayName(account.profile, 'Media Room member')}</h2><p>{account.profile?.role === 'admin' && viewAsAdmin ? 'Administrator account' : account.profile?.deactivated_at ? 'Account deactivated — your library is safely stored.' : account.profile?.approved_at ? 'Approved member' : 'Pending approval'}</p></div></div>
             {watchlistRequests.length > 0 && <AccountWatchlistRequests requests={watchlistRequests} openingRequestId={openingRequestId} onOpen={openAccountWatchlistRequest} />}
             {collaborationNotifications.length > 0 && <AccountShelfCollaborations notifications={collaborationNotifications} onOpen={onOpenCollaboration} />}
-            {account.profile?.role === 'admin' && <label className="admin-view-toggle"><input type="checkbox" checked={viewAsAdmin} onChange={(event) => onViewAsAdminChange(event.target.checked)} /><span><b>View as Admin</b><small>Turn on administrator controls and the full collection view.</small></span></label>}
+            {!tv && account.profile?.role === 'admin' && <label className="admin-view-toggle"><input type="checkbox" checked={viewAsAdmin} onChange={(event) => onViewAsAdminChange(event.target.checked)} /><span><b>View as Admin</b><small>Turn on administrator controls and the full collection view.</small></span></label>}
             <button className="account-settings-toggle" type="button" onClick={() => { setSettingsOpen((current) => !current); setError(''); }}>{settingsOpen ? 'Hide account settings' : 'Display name & password'}</button>
             {settingsOpen && <form className="account-settings" onSubmit={async (event) => { event.preventDefault(); setSubmitting(true); setError(''); try { let profile = account.profile; if (nextDisplayName.trim() !== account.profile.display_name) profile = await updateDisplayName(account.session.access_token, nextDisplayName.trim()); if (nextPassword) { if (nextPassword.length < 8) throw new Error('short-password'); await updatePassword(account.session.access_token, nextPassword); setNextPassword(''); } await onAccountUpdated(profile); } catch (settingsError) { setError(settingsError?.message === 'short-password' ? 'Use at least 8 characters for the new password.' : 'Those account settings could not be saved. Apply the latest Supabase migration and try again.'); } finally { setSubmitting(false); } }}>
               <label>Display name<input value={nextDisplayName} minLength="2" maxLength="80" onChange={(event) => setNextDisplayName(event.target.value)} required /></label>
@@ -4639,7 +4678,7 @@ function AccountDialog({ account, onClose, onSignedIn, onSignedOut, onManageUser
               <Button type="submit" disabled={submitting}>{submitting ? 'Saving…' : 'Save Account Settings'}</Button>
             </form>}
             {error && <p className="auth-error">{error}</p>}
-            <div className="account-actions">{account.profile?.role === 'admin' && viewAsAdmin && <Button onClick={onManageUsers}>User Management</Button>}<Button icon={LogOut} onClick={leave} disabled={submitting}>Sign Out</Button></div>
+            <div className="account-actions">{!tv && account.profile?.role === 'admin' && viewAsAdmin && <Button onClick={onManageUsers}>User Management</Button>}<Button icon={LogOut} onClick={leave} disabled={submitting}>Sign Out</Button></div>
           </>
         ) : (
           <>

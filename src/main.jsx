@@ -19,10 +19,11 @@ function registerMediaRoomServiceWorker() {
   });
 }
 
-registerMediaRoomServiceWorker();
+const tv = document.body.dataset.edition === 'tv';
+if (!tv) registerMediaRoomServiceWorker();
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <App />
+    <App tv={tv} />
   </React.StrictMode>,
 );

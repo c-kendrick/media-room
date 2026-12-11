@@ -36,7 +36,8 @@ function withStaticLibraries(snapshot) {
 
 async function loadStaticSnapshot({ fresh = false } = {}) {
   const relative = `${import.meta.env.BASE_URL}media-data.json`;
-  const url = new URL(relative, window.location.href);
+  const pageBase = document.body.dataset.edition === 'tv' ? new URL('../', window.location.href) : window.location.href;
+  const url = new URL(relative, pageBase);
   if (fresh) url.searchParams.set('refresh', Date.now().toString());
 
   const response = await fetch(url, { cache: fresh ? 'no-store' : 'default' });

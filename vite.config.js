@@ -16,5 +16,8 @@ export default defineConfig({
     port: 4176,
     strictPort: true,
   },
-  build: { outDir: 'dist' },
+  build: {
+    outDir: 'dist',
+    rolldownOptions: { input: ['index.html', 'tv/index.html'] },
+  },
 });

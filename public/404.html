@@ -11,6 +11,10 @@
         var parts = window.location.pathname.split('/').filter(Boolean);
         var repositoryIndex = parts.indexOf('media-room');
         var basePath = repositoryIndex >= 0 ? '/' + parts.slice(0, repositoryIndex + 1).join('/') + '/' : '/';
+        if (window.location.pathname === basePath + 'tv') {
+          window.location.replace(basePath + 'tv/' + window.location.search + window.location.hash);
+          return;
+        }
         sessionStorage.setItem('media-room-public-route', window.location.pathname + window.location.search + window.location.hash);
         window.location.replace(window.location.origin + basePath);
       }());
