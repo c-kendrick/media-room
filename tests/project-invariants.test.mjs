@@ -776,7 +776,7 @@ test('navigation and metadata refinements remain present', async () => {
   assert.match(app, /<kbd>Ctrl K<\/kbd>/);
   assert.match(app, /navCollapsed/);
   assert.match(styles, /\.nav-collapsed \.workspace\{margin-left:0\}/);
-  assert.match(mediaStyles, /\.media-card-meta,[\s\S]*font-size: 10px/);
+  assert.match(mediaStyles, /\.media-card-meta\s*\{[^}]*font-size: 10px/);
   assert.match(app, /Save Changes/);
 });
 
