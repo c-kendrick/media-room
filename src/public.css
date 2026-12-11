@@ -953,6 +953,7 @@
 .arrange-sort-order>span{color:#746a60;font-size:10px;font-weight:700}
 .arrange-history button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:78px;height:32px;border:1px solid #cbbdad;border-radius:4px;background:#fffaf3;color:#665b52;font-size:9px;font-weight:800;cursor:pointer}
 .arrange-history button:hover:not(:disabled){border-color:#968174;background:#f2e7da}.arrange-history button:disabled{opacity:.38;cursor:default}
+.arrange-sort-order button[aria-pressed="true"]{border-color:#968174;background:#f2e7da;color:var(--brand-brown)}
 .arrange-lanes{display:flex;flex-direction:column;gap:14px;min-height:0;overflow:auto;padding:2px 4px 12px 2px}
 .arrange-lane-headings,.arrange-set-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:18px}
 .arrange-lane-headings{position:sticky;top:0;z-index:4}
