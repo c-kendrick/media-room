@@ -12,7 +12,8 @@ import './tv.css';
 const shelfFocusId = (shelf) => `shelf:${shelf.shelf_id}`;
 const DEFAULT_POSITION = { shelfId: null, shelves: {} };
 const EMPTY_ITEMS = [];
-const SHELF_PREVIEW_DELAY_MS = 180;
+const SHELF_PREVIEW_DELAY_MS = 350;
+const SHELF_KEY_RELEASE_FALLBACK_MS = 1200;
 
 function readPosition(key) {
   try { return JSON.parse(localStorage.getItem(key)) || DEFAULT_POSITION; }
@@ -33,6 +34,7 @@ export default function TvRoom({
   const activePosterGrid = useRef(null);
   const setControl = useRef(null);
   const pendingShelfPreview = useRef(null);
+  const shelfScrollKeys = useRef(new Set());
   const searchOrigin = useRef('left:search');
   const lastLeft = useRef('left:search');
   const searchLoad = useRef(0);
@@ -80,7 +82,6 @@ export default function TvRoom({
   const rows = segments[activePage] || [];
   const hasPosters = rows.some((row) => row.length);
   const hasTwoRows = Boolean(rows[1]?.length);
-  const isWatchlist = data.mainWatchlist || (shelf?.section === 'screen' && (shelf.required || shelf.showInMainWatchlist));
   const hasLowerShelves = !loading && shelfIndex + 1 < shelves.length;
   const libraries = useMemo(() => sortLibraries((data.libraries || []).filter((entry) => !entry.deleted_at)), [data.libraries]);
   const choices = data.mainWatchlist ? clubs : libraries;
@@ -96,7 +97,10 @@ export default function TvRoom({
   useLayoutEffect(() => {
     const pending = pendingShelfPreview.current;
     if (pending && (pending.key !== key || search || panel || modalOpen
-      || !shelves.some((entry) => entry.shelf_id === pending.shelfId))) cancelShelfPreview();
+      || !shelves.some((entry) => entry.shelf_id === pending.shelfId))) {
+      shelfScrollKeys.current.clear();
+      cancelShelfPreview();
+    }
   }, [key, search, panel, modalOpen, shelves, cancelShelfPreview]);
 
   useLayoutEffect(() => {
@@ -219,13 +223,31 @@ export default function TvRoom({
     moveFocus(shelfFocusId(next));
     if (next === shelf) return;
 
-    // Move the rail cursor without remounting the poster grid on every key press.
-    const shelfId = next.shelf_id;
-    const timer = window.setTimeout(() => {
+    pendingShelfPreview.current = { shelfId: next.shelf_id, key, timer: null };
+  }
+
+  function scheduleShelfPreview(delay) {
+    const pending = pendingShelfPreview.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pending.timer = window.setTimeout(() => {
       pendingShelfPreview.current = null;
-      updatePosition(shelfId, {});
-    }, SHELF_PREVIEW_DELAY_MS);
-    pendingShelfPreview.current = { shelfId, key, timer };
+      shelfScrollKeys.current.clear();
+      updatePosition(pending.shelfId, {});
+    }, delay);
+  }
+
+  function handleShelfScrollKeyDown({ key: arrow }) {
+    if (arrow !== 'ArrowUp' && arrow !== 'ArrowDown') return;
+    shelfScrollKeys.current.add(arrow);
+    // Even throttled repeats keep the preview pending. Recover if a remote drops keyup.
+    scheduleShelfPreview(SHELF_KEY_RELEASE_FALLBACK_MS);
+  }
+
+  function handleShelfScrollKeyUp({ key: arrow }) {
+    if (shelfScrollKeys.current.delete(arrow) && !shelfScrollKeys.current.size) {
+      scheduleShelfPreview(SHELF_PREVIEW_DELAY_MS);
+    }
   }
 
   function updatePage(page, target) {
@@ -323,7 +345,10 @@ export default function TvRoom({
     const id = event.target.dataset.tvFocus;
     if (!id) return;
     focus.current = id;
-    if (!id.startsWith('shelf:')) cancelShelfPreview();
+    if (!id.startsWith('shelf:')) {
+      shelfScrollKeys.current.clear();
+      cancelShelfPreview();
+    }
     if (id.startsWith('left:')) lastLeft.current = id;
     if (id.startsWith('item:')) updatePosition(shelf?.shelf_id, { page: activePage, focus: id, item: id });
     else if (id === 'pick' || id === 'sets') updatePosition(shelf?.shelf_id, { page: activePage, focus: id });
@@ -411,15 +436,19 @@ export default function TvRoom({
         <section className="tv-active-shelf" aria-labelledby="tv-shelf-title">
           <header className="tv-shelf-header">
             <div className="tv-shelf-heading">
-              {shelf?.ownerName && <span className="tv-nav-label">{shelf.ownerName}</span>}
+              {!data.mainWatchlist && shelf?.ownerName && <span className="tv-nav-label">{shelf.ownerName}</span>}
               <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
-              {shelf?.subtitle && <p>{shelf.subtitle}</p>}
+              {!data.mainWatchlist && shelf?.subtitle && <p>{shelf.subtitle}</p>}
             </div>
             <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
               aria-disabled={!items.length || loading} onClick={() => { if (items.length && !loading) void onRandom(items, shelf.shelf_id); }}><Shuffle />Pick</button>
+            {data.mainWatchlist && (shelf?.ownerName || shelf?.subtitle) && <div className="tv-shelf-context">
+              {shelf.ownerName && <span className="tv-nav-label">{shelf.ownerName}</span>}
+              {shelf.subtitle && <span className="tv-shelf-context-note">{shelf.subtitle}</span>}
+            </div>}
           </header>
           <div className="tv-shelf-body" data-empty={!hasPosters || undefined} data-has-lower={hasLowerShelves || undefined} data-two-rows={hasTwoRows || undefined}>
-            {hasPosters ? <div className="tv-poster-grid" ref={activePosterGrid} data-rows={hasTwoRows ? 2 : 1} data-watchlist={isWatchlist || undefined} key={`${shelf.shelf_id}:${activePage}`}>
+            {hasPosters ? <div className="tv-poster-grid" ref={activePosterGrid} data-rows={hasTwoRows ? 2 : 1} key={`${shelf.shelf_id}:${activePage}`}>
               {renderShelfRows(shelf, rows, activePage, true)}
             </div> : <div className="tv-empty" role="status">
               <Clapperboard aria-hidden="true" />
@@ -449,7 +478,7 @@ export default function TvRoom({
       </main>
       <aside className="tv-right" aria-label="Shelf navigation">
         <h2 className="tv-nav-label">Shelves</h2>
-        <nav aria-label="Shelves">
+        <nav aria-label="Shelves" onKeyDown={handleShelfScrollKeyDown} onKeyUp={handleShelfScrollKeyUp}>
           {shelves.map((entry, index) => <button key={entry.shelf_id} className="tv-shelf-link" data-tv-focus={shelfFocusId(entry)} aria-current={entry.shelf_id === shelf?.shelf_id || undefined}
             onClick={() => changeShelf(index, 'rail')}>
             {entry.ownerName && <small>{entry.ownerName}</small>}<span>{entry.name}</span>

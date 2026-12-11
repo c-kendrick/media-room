@@ -171,6 +171,8 @@ body[data-edition="tv"] { overflow: hidden; }
   font: 700 clamp(22px, min(2.7vw, 5.3vh), 100px)/1.08 var(--brand-serif);
 }
 .tv-shelf-header p { max-width: 100%; margin: .15em 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 500 .9em/1.15 var(--serif); }
+.tv-shelf-context { min-width: 0; line-height: 1.05; text-align: right; overflow-wrap: anywhere; }
+.tv-shelf-context-note { margin-inline-start: .6em; color: var(--muted); font: 500 .85em/1.1 var(--serif); }
 
 .tv-quiet, .tv-set-control {
   display: inline-flex;
@@ -227,8 +229,8 @@ body[data-edition="tv"] { overflow: hidden; }
   margin-top: .55em;
 }
 .tv-poster-grid[data-rows="2"] { --tv-grid-gap: clamp(8px, 1.35vh, 32px); }
-.tv-poster-grid[data-rows="2"]:not([data-watchlist]) .tv-poster-row { column-gap: clamp(4px, .5vw, 18px); }
-.tv-poster-grid[data-rows="2"]:not([data-watchlist]) .tv-poster-card { padding-inline: .12em; }
+.tv-poster-grid[data-rows="2"] .tv-poster-row { column-gap: clamp(4px, .5vw, 18px); }
+.tv-poster-grid[data-rows="2"] .tv-poster-card { padding-inline: .12em; }
 
 .tv-poster-card {
   --tv-star-size: clamp(10px, 1vw, 37px);
