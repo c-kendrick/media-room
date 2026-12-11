@@ -3423,16 +3423,14 @@ function MediaDrawer({ item, detailsPending, randomizerSelected = false, shelves
             <h1>{title}</h1>
             <div className="drawer-metadata eyebrow">
               <StarRating value={item.star_rating} editable={canRate} pending={starRatingPending} onChange={onStarRatingChange} label={`${title} rating`} />
+              {tags.length > 0 && <span className="drawer-format-list">
+                {tags.map((tag) => <span className={cls('drawer-format-tag', mediaTagTone(tag, item.type === 'game'))} key={tag}>{tag}</span>)}
+              </span>}
               {creator && <span className="drawer-desktop-only">{creator}</span>}
               {item.runtime && <span>{item.runtime} min</span>}
               {item.year && <span>{item.year}</span>}
               {priorityInitials?.length > 0 && <span className="drawer-priority-initials">{priorityInitials}</span>}
             </div>
-            {tags.length > 0 && <div className="drawer-meta-tags">
-              <span className="drawer-format-list">
-                {tags.map((tag) => <span className={cls('drawer-format-tag', mediaTagTone(tag, item.type === 'game'))} key={tag}>{tag}</span>)}
-              </span>
-            </div>}
             {creator && <p className="drawer-mobile-only creator">{creator}</p>}
             <div className="drawer-status-actions">
               <ReactionControls item={item} canReact={canReact} currentUserId={currentUserId} onReaction={(_item, kind, enabled) => onReaction(kind, enabled)} labelled>
