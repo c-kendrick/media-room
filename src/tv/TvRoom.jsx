@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
 import { pairedShelfSegments } from '../shelf-order.js';
@@ -37,7 +37,9 @@ export default function TvRoom({
   const pickRequest = useRef(false);
   const refreshOnResume = useRef(null);
   const focus = useRef('left:search');
-  const [, redrawFocus] = useState(0);
+  const latestPositions = useRef(new Map());
+  const dirtyPositionKeys = useRef(new Set());
+  const positionSaveTimer = useRef(null);
   const [search, setSearch] = useState(false);
   const [editing, setEditing] = useState(false);
   const [query, setQuery] = useState('');
@@ -116,48 +118,69 @@ export default function TvRoom({
     return () => observer.disconnect();
   }, [hasLowerShelves, search]);
 
-  function moveFocus(id) {
+  function moveFocus(id, afterRender = false) {
     focus.current = id;
-    redrawFocus((value) => value + 1);
+    if (!afterRender) restoreFocus();
   }
 
   function findFocus(id) {
-    return [...(root.current?.querySelectorAll('[data-tv-focus]') || [])].find((node) => node.dataset.tvFocus === id
-      && node.getClientRects().length > 0 && !node.closest('[inert], [hidden]') && !node.disabled);
+    const node = root.current?.querySelector(`[data-tv-focus="${CSS.escape(id)}"]`);
+    if (node && !node.disabled && !node.closest('[inert], [hidden]') && node.getClientRects().length > 0) return node;
   }
 
   function restoreFocus() {
     const fallback = panel ? 'panel:back' : search ? 'search:input' : focus.current.startsWith('left:') ? 'left:search' : 'pick';
     const node = findFocus(focus.current) || findFocus(fallback) || findFocus('left:search');
-    if (node && document.activeElement !== node) focusControl(node);
+    if (!node) return;
+    if (document.activeElement !== node) focusControl(node);
+    else focus.current = node.dataset.tvFocus;
+  }
+
+  const flushPositions = useCallback(() => {
+    window.clearTimeout(positionSaveTimer.current);
+    positionSaveTimer.current = null;
+    for (const dirtyKey of dirtyPositionKeys.current) {
+      try { localStorage.setItem(dirtyKey, JSON.stringify(latestPositions.current.get(dirtyKey))); }
+      catch { /* Keep this session’s position in memory. */ }
+    }
+    dirtyPositionKeys.current.clear();
+  }, []);
+
+  function rememberedShelf() {
+    return (latestPositions.current.get(key) || position).shelves?.[shelf?.shelf_id];
   }
 
   function updatePosition(shelfId, update) {
     if (!shelfId) return;
-    setPositions((current) => {
-      const previous = current[key] || stored;
-      const existing = previous.shelves?.[shelfId];
-      if (shelfId === previous.shelfId && Object.entries(update).every(([name, value]) => existing?.[name] === value)) return current;
-      return { ...current, [key]: {
-        shelfId,
-        shelves: { ...previous.shelves, [shelfId]: { ...existing, ...update } },
-      } };
-    });
+    const previous = latestPositions.current.get(key) || position;
+    const existing = previous.shelves?.[shelfId];
+    if (shelfId === previous.shelfId && Object.entries(update).every(([name, value]) => existing?.[name] === value)) return;
+    const next = {
+      shelfId,
+      shelves: { ...previous.shelves, [shelfId]: { ...existing, ...update } },
+    };
+    latestPositions.current.set(key, next);
+    dirtyPositionKeys.current.add(key);
+    if (positionSaveTimer.current === null) positionSaveTimer.current = window.setTimeout(flushPositions, 250);
+    // Moving focus within the current set affects position memory, not the rendered shelf.
+    if (shelfId !== previous.shelfId || (update.page !== undefined && update.page !== (existing?.page ?? 0))) {
+      setPositions((current) => ({ ...current, [key]: next }));
+    }
   }
 
   useEffect(() => {
-    if (!positions[key]) return;
-    try { localStorage.setItem(key, JSON.stringify(positions[key])); }
-    catch { /* Keep this session’s position in memory. */ }
-  }, [positions, key]);
-
-  useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState === 'visible') void refreshOnResume.current?.().catch(() => {});
+      if (document.visibilityState === 'hidden') flushPositions();
+      else void refreshOnResume.current?.().catch(() => {});
     };
+    window.addEventListener('pagehide', flushPositions);
     document.addEventListener('visibilitychange', refresh);
-    return () => document.removeEventListener('visibilitychange', refresh);
-  }, []);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('pagehide', flushPositions);
+      flushPositions();
+    };
+  }, [flushPositions]);
 
   useEffect(() => {
     if (shelf) findFocus(shelfFocusId(shelf))?.scrollIntoView({ block: 'nearest' });
@@ -167,17 +190,17 @@ export default function TvRoom({
     const next = shelves[index];
     if (!next) return;
     updatePosition(next.shelf_id, {});
-    moveFocus(target === 'rail' ? shelfFocusId(next) : target);
+    moveFocus(target === 'rail' ? shelfFocusId(next) : target, next !== shelf);
   }
 
   function updatePage(page, target) {
-    updatePosition(shelf?.shelf_id, { page, focus: target });
-    moveFocus(target);
+    const changingPage = page !== activePage;
+    if (changingPage) updatePosition(shelf?.shelf_id, { page, focus: target });
+    moveFocus(target, changingPage);
   }
 
   function focusShelf() {
-    const last = savedShelf?.focus;
-    moveFocus(last && findFocus(last) ? last : 'pick');
+    moveFocus(rememberedShelf()?.focus || 'pick');
   }
 
   function onDirection(direction, id) {
@@ -210,7 +233,8 @@ export default function TvRoom({
         changeShelf(shelfIndex + (top ? -1 : 1), top ? 'pick' : 'sets');
       } else {
         const row = top ? rows[0] : rows.filter((entry) => entry.length).at(-1);
-        const last = row?.find((item) => itemFocusId(item) === savedShelf?.item);
+        const lastItem = rememberedShelf()?.item;
+        const last = row?.find((item) => itemFocusId(item) === lastItem);
         const target = last || row?.[Math.floor((row.length - 1) / 2)];
         moveFocus(target ? itemFocusId(target) : findFocus('retry') ? 'retry' : top ? 'sets' : 'pick');
       }
@@ -229,16 +253,16 @@ export default function TvRoom({
     setSearch(false);
     setEditing(false);
     setSearchLoading(false);
-    moveFocus(searchOrigin.current);
+    moveFocus(searchOrigin.current, true);
   }
 
   function onBack() {
     if (filter) {
       setFilter(null);
-      moveFocus(`panel:group:${filter}`);
+      moveFocus(`panel:group:${filter}`, true);
     } else if (panel) {
       setPanel(null);
-      moveFocus(panel === 'library' ? 'left:library' : 'search:advanced');
+      moveFocus(panel === 'library' ? 'left:library' : 'search:advanced', true);
     } else if (editing) {
       setEditing(false);
       moveFocus('search:advanced');
@@ -263,7 +287,7 @@ export default function TvRoom({
     setQuery('');
     setFilters({});
     setSearchLoading(true);
-    moveFocus('search:input');
+    moveFocus('search:input', true);
     const request = ++searchLoad.current;
     void onPrepareCollection({ details: true }).catch(() => {
       if (searchLoad.current === request) notify('Some collection search details could not be loaded.');
@@ -275,7 +299,7 @@ export default function TvRoom({
   function openLibraryPicker() {
     if (!choices.length) return;
     setPanel('library');
-    moveFocus(selectedChoice ? `panel:library:${selectedChoice}` : 'panel:back');
+    moveFocus(selectedChoice ? `panel:library:${selectedChoice}` : 'panel:back', true);
   }
 
   async function libraryPick() {
@@ -387,7 +411,7 @@ export default function TvRoom({
     </div>
     {search && <div className="tv-search-layer" ref={content} inert={Boolean(panel) || modalOpen}>
       <TvSearch data={data} items={allItems} query={query} setQuery={setQuery} filters={filters} setFilters={setFilters} editing={editing} setEditing={setEditing}
-        loading={searchLoading} onClose={closeSearch} onAdvanced={() => { setPanel('advanced'); moveFocus('panel:back'); }} onFocusId={moveFocus}
+        loading={searchLoading} onClose={closeSearch} onAdvanced={() => { setPanel('advanced'); moveFocus('panel:back', true); }} onFocusId={moveFocus}
         onOpen={onOpenItem} getSearchText={getSearchText} getTags={getTags} renderPoster={renderPoster} />
     </div>}
     {panel && <div className="tv-panel-layer" ref={options}>
@@ -402,7 +426,7 @@ export default function TvRoom({
             else void onSelectLibrary(choice.id).catch(() => notify('That library could not be loaded.'));
           }}>{choice.name}</button>)}</div>
       </section> : <TvFilterPicker data={data} items={allItems} getTags={getTags} filters={filters} setFilters={setFilters} filter={filter}
-        onSelect={(key) => { setFilter(key); moveFocus('panel:option:0'); }} onBack={onBack} />}
+        onSelect={(key) => { setFilter(key); moveFocus('panel:option:0', true); }} onBack={onBack} />}
     </div>}
     {!search && <div className="tv-credits">{credits}</div>}
   </div>;
