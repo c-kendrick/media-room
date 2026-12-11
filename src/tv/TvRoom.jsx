@@ -12,6 +12,7 @@ import './tv.css';
 const shelfFocusId = (shelf) => `shelf:${shelf.shelf_id}`;
 const DEFAULT_POSITION = { shelfId: null, shelves: {} };
 const EMPTY_ITEMS = [];
+const SHELF_PREVIEW_DELAY_MS = 180;
 
 function readPosition(key) {
   try { return JSON.parse(localStorage.getItem(key)) || DEFAULT_POSITION; }
@@ -31,6 +32,7 @@ export default function TvRoom({
   const lowerShelfArea = useRef(null);
   const activePosterGrid = useRef(null);
   const setControl = useRef(null);
+  const pendingShelfPreview = useRef(null);
   const searchOrigin = useRef('left:search');
   const lastLeft = useRef('left:search');
   const searchLoad = useRef(0);
@@ -83,6 +85,19 @@ export default function TvRoom({
   const libraries = useMemo(() => sortLibraries((data.libraries || []).filter((entry) => !entry.deleted_at)), [data.libraries]);
   const choices = data.mainWatchlist ? clubs : libraries;
   const selectedChoice = data.mainWatchlist ? selectedClubId : library?.id;
+
+  const cancelShelfPreview = useCallback(() => {
+    const pending = pendingShelfPreview.current;
+    if (pending) window.clearTimeout(pending.timer);
+    pendingShelfPreview.current = null;
+    return pending?.shelfId;
+  }, []);
+
+  useLayoutEffect(() => {
+    const pending = pendingShelfPreview.current;
+    if (pending && (pending.key !== key || search || panel || modalOpen
+      || !shelves.some((entry) => entry.shelf_id === pending.shelfId))) cancelShelfPreview();
+  }, [key, search, panel, modalOpen, shelves, cancelShelfPreview]);
 
   useLayoutEffect(() => {
     if (search || !hasTwoRows) return;
@@ -179,19 +194,38 @@ export default function TvRoom({
     return () => {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('pagehide', flushPositions);
+      cancelShelfPreview();
       flushPositions();
     };
-  }, [flushPositions]);
+  }, [cancelShelfPreview, flushPositions]);
 
   useEffect(() => {
-    if (shelf) findFocus(shelfFocusId(shelf))?.scrollIntoView({ block: 'nearest' });
+    if (shelf && !focus.current.startsWith('shelf:')) findFocus(shelfFocusId(shelf))?.scrollIntoView({ block: 'nearest' });
   }, [shelf?.shelf_id, search]);
 
   function changeShelf(index, target) {
     const next = shelves[index];
     if (!next) return;
+    cancelShelfPreview();
+    if (target === 'rail') moveFocus(shelfFocusId(next));
     updatePosition(next.shelf_id, {});
-    moveFocus(target === 'rail' ? shelfFocusId(next) : target, next !== shelf);
+    if (target !== 'rail') moveFocus(target, next !== shelf);
+  }
+
+  function previewShelf(index) {
+    const next = shelves[index];
+    if (!next) return;
+    cancelShelfPreview();
+    moveFocus(shelfFocusId(next));
+    if (next === shelf) return;
+
+    // Move the rail cursor without remounting the poster grid on every key press.
+    const shelfId = next.shelf_id;
+    const timer = window.setTimeout(() => {
+      pendingShelfPreview.current = null;
+      updatePosition(shelfId, {});
+    }, SHELF_PREVIEW_DELAY_MS);
+    pendingShelfPreview.current = { shelfId, key, timer };
   }
 
   function updatePage(page, target) {
@@ -216,8 +250,10 @@ export default function TvRoom({
       return true;
     }
     if (id.startsWith('shelf:')) {
-      if (direction === 'Left') moveFocus('pick');
-      if (direction === 'Up' || direction === 'Down') changeShelf(shelfIndex + (direction === 'Down' ? 1 : -1), 'rail');
+      const index = shelves.findIndex((entry) => shelfFocusId(entry) === id);
+      if (index < 0) moveFocus('pick');
+      else if (direction === 'Left') changeShelf(index, 'pick');
+      else if (direction === 'Up' || direction === 'Down') previewShelf(index + (direction === 'Down' ? 1 : -1));
       return true;
     }
     if (id === 'pick' || id === 'sets' || id === 'retry') {
@@ -268,7 +304,11 @@ export default function TvRoom({
       setEditing(false);
       moveFocus('search:advanced');
     } else if (search) closeSearch();
-    else moveFocus(lastLeft.current);
+    else {
+      const pending = cancelShelfPreview();
+      if (pending) updatePosition(pending, {});
+      moveFocus(lastLeft.current);
+    }
   }
 
   function canRepeatWithinSet(direction, id) {
@@ -283,6 +323,7 @@ export default function TvRoom({
     const id = event.target.dataset.tvFocus;
     if (!id) return;
     focus.current = id;
+    if (!id.startsWith('shelf:')) cancelShelfPreview();
     if (id.startsWith('left:')) lastLeft.current = id;
     if (id.startsWith('item:')) updatePosition(shelf?.shelf_id, { page: activePage, focus: id, item: id });
     else if (id === 'pick' || id === 'sets') updatePosition(shelf?.shelf_id, { page: activePage, focus: id });
