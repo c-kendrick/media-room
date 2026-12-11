@@ -8,6 +8,18 @@ function rpc(accessToken, name, body = {}) {
 }
 
 export const loadUserHub = (token) => rpc(token, 'list_user_hub');
+
+const pendingMediaSocial = new Map();
+
+export function loadMediaSocial(token, itemId) {
+  const key = JSON.stringify([token, itemId]);
+  if (pendingMediaSocial.has(key)) return pendingMediaSocial.get(key);
+  const request = rpc(token, 'load_media_social', { target_media_item_id: itemId })
+    .finally(() => pendingMediaSocial.delete(key));
+  pendingMediaSocial.set(key, request);
+  return request;
+}
+
 export const requestFriend = (token, userId) => rpc(token, 'request_friend', { target_user_id: userId });
 export const requestFriendFromShare = (token, shareToken) => rpc(token, 'request_friend_from_share', { share_token: shareToken });
 export const respondFriendRequest = (token, requestId, accept) => rpc(token, 'respond_friend_request', { request_id: requestId, accept_request: accept });

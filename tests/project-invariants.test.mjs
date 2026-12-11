@@ -8,6 +8,7 @@ import { SECTION_NOTE_COLUMNS, SECTION_NOTE_DEFAULTS } from '../src/section-note
 import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from '../src/ownership-filter.js';
 import { parseCollectionBackup, validateCollectionBackup } from '../src/backup-import.js';
 import { supabaseRequest } from '../src/supabase.js';
+import { loadMediaSocial } from '../src/social.js';
 import { collectionSummaryStats } from '../src/collection-stats.js';
 import { appSiteUrl, authenticatedProfilePath, selectAuthenticatedProfile, signupRateLimitDetails } from '../src/auth.js';
 import { applyMainWatchlistInterest, applyReactionToSnapshot, mediaReactionIdentity, priorityInterestPresentation, qualifyingInterestCount } from '../src/media-reactions.js';
@@ -2256,6 +2257,25 @@ test('drawer detail requests deduplicate in flight without retaining stale resul
   assert.match(layout, /contain-intrinsic-size: auto 720px/);
 });
 
+test('Social coalesces pending lookups for the same account and item and rechecks access on reopening', async (t) => {
+  const response = { average_rating: null, love_count: 0, priority_count: 0, activity: [] };
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(new URL(url).pathname, '/rest/v1/rpc/load_media_social');
+    assert.equal(options.cache, 'no-store');
+    assert.ok(['Bearer first-account', 'Bearer second-account'].includes(options.headers.Authorization));
+    assert.deepEqual(JSON.parse(options.body), { target_media_item_id: 'item-id' });
+    return new Response(JSON.stringify(response));
+  });
+  const first = loadMediaSocial('first-account', 'item-id');
+  assert.equal(loadMediaSocial('first-account', 'item-id'), first);
+  const second = loadMediaSocial('second-account', 'item-id');
+  assert.notEqual(first, second);
+  assert.deepEqual(await Promise.all([first, second]), [response, response]);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.deepEqual(await loadMediaSocial('first-account', 'item-id'), response);
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
 test('static fallback snapshots cannot trigger live-only search or background requests', async () => {
   const [app, dataSource, cache] = await Promise.all([
     read('src/App.jsx'),
@@ -2721,8 +2741,8 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(app, /window\.history\.pushState\(marker, '', window\.location\.href\)/);
   assert.match(app, /window\.addEventListener\('popstate', closeFromHistory\)/);
   assert.match(app, /mediaRoomDialogEntry/);
-  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest\)/);
-  assert.match(app, /<LightweightMarkdown className="drawer-description">\{item\.description \|\| 'No description has been added yet\.'\}<\/LightweightMarkdown>[\s\S]*item\.notes\?\.trim\(\) && <LightweightMarkdown className="drawer-description drawer-notes">/);
+  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !socialOpen\)/);
+  assert.match(app, /<LightweightMarkdown className="drawer-description">\{hasDescription \? item\.description : 'No description has been added yet\.'\}<\/LightweightMarkdown>[\s\S]*hasDescription && hasNotes && <hr className="drawer-notes-divider" \/>[\s\S]*hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">/);
   assert.match(app, /className="drawer-item-actions"[\s\S]*drawer-collection-name[\s\S]*>Shelves<[\s\S]*Enrich poster[\s\S]*Enrich details[\s\S]*Move to Bin/);
   assert.match(app, /aria-label="Shelves"[\s\S]*<ListOrdered size=\{14\} \/>Shelves/);
   assert.match(styles, /\.drawer-collection-name\{[^}]*color:var\(--brand-brown\)/);

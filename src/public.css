@@ -310,6 +310,8 @@
 .owned-toggle.active .owned-toggle-icon{background:#ddd5ca;border-color:#9a9084;color:#514a43}
 .owned-label-mobile{display:none}
 .drawer-notes{color:#6f655b}
+.drawer-notes-divider{height:0;margin:13px 0;border:0;border-top:1px solid #dfd3c4}
+.drawer-writing>.drawer-description+.drawer-notes{margin-top:13px}
 .drawer-poster>.drawer-easter-quote{box-sizing:border-box;width:100%;margin:0 0 14px;padding:0 12px;border:0;color:#82776d;font-family:var(--serif);font-size:10px;font-style:italic;line-height:1.5;text-align:center;overflow-wrap:anywhere;word-break:normal}
 .drawer-description>p,.drawer-description>blockquote,.drawer-description>ul,.drawer-description>ol{margin:0 0 .8em}
 .drawer-description>:last-child{margin-bottom:0}
@@ -369,10 +371,9 @@
   .drawer-copy>.creator{margin-bottom:18px}
   .drawer-status-actions{margin:2px 0 16px}
   .drawer-metadata+.drawer-status-actions{margin-top:12px}
-  .drawer-description+.genre-row:not(:empty){margin-top:8px}
-  .drawer-notes{margin-top:12px;padding-top:12px;border-top:1px solid #e5dacd}
-  .drawer-watch-providers{margin-top:16px;padding-top:13px;border-top:1px solid #e5dacd}
-  .drawer-item-actions{margin-top:30px;padding-top:12px;border-top:1px solid #e0d5c7}
+  .drawer-writing+.genre-row:not(:empty){margin-top:8px}
+  .drawer-watch-providers{margin-top:16px}
+  .drawer-item-actions{margin-top:30px}
   .drawer-import-actions{margin-top:14px}
 }
 .shelf-membership-dialog{width:min(560px,calc(100vw - 32px))!important}
