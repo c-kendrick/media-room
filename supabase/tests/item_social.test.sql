@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(24);
+select plan(28);
 
 create function pg_temp.social_id(label text) returns uuid
 language sql immutable as $$select md5('media-room-social-test:' || label)::uuid$$;
@@ -56,7 +56,7 @@ select pg_temp.social_id(item), pg_temp.social_id(person || '-collection'), titl
   case when item = 'may-copy' then now() - interval '1 day' else now() end
 from (values
   ('target', 'viewer', 'The Long Voyage', 1990, '{"tmdb":"movie:123"}', 5.0, 'Viewer note'),
-  ('may-alias', 'may', 'Voyage across the sea', 1991, '{"tmdb":{"movie":123}}', 4.5, 'A friend’s existing note'),
+  ('may-alias', 'may', 'Voyage across the sea', 1991, '{"tmdb":{"movie":123}}', 4.0, 'A friend’s existing note'),
   ('may-copy', 'may', 'Crossing the sea', 1990, '{"tmdb_id":123}', 2.0, 'Older duplicate note'),
   ('bob-copy', 'bob', 'Long Voyage', 1990, '{}', 3.5, null),
   ('notes-copy', 'notesfriend', 'Long Voyage', 1990, '{"imdb":"tt0001234"}', null, 'A note with no rating'),
@@ -65,6 +65,7 @@ from (values
   ('inactive-copy', 'inactive', 'The Long Voyage', 1990, '{"tmdb":"movie:123"}', 1.0, 'Inactive note'),
   ('deleted', 'bob', 'Deleted voyage', 1990, '{"tmdb":"movie:123"}', 1.0, 'Deleted note'),
   ('private-anchor', 'privateuser', 'Unlisted voyage alias', 1990, '{"tmdb":"movie:123"}', null, 'Private source note'),
+  ('viewer-only', 'viewer', 'Only my rating', 2001, '{}', 5.0, null),
   ('blank-year', 'viewer', 'Undated title', null, '{}', null, null),
   ('blank-year-copy', 'may', 'Undated title', null, '{}', null, 'Too little to match'),
   ('different-year', 'viewer', 'The Long Voyage', 2025, '{}', null, null)
@@ -85,6 +86,8 @@ begin
   perform pg_temp.social_as('cynthia');
   perform public.set_media_reaction(pg_temp.social_id('target'), 'like', true);
   perform public.set_media_reaction(pg_temp.social_id('private-anchor'), 'priority', true);
+  perform pg_temp.social_as('viewer');
+  perform public.set_media_reaction(pg_temp.social_id('target'), 'priority', true);
 end;
 $$;
 
@@ -103,13 +106,19 @@ select throws_ok($$select pg_temp.social_snapshot('private-anchor')$$, 'P0001', 
 select throws_ok($$select pg_temp.social_snapshot('deleted')$$, 'P0001', 'Visible media item required',
   'a deleted item ID cannot be used as the lookup target');
 
-select is(jsonb_array_length(pg_temp.social_snapshot()->'activity'), 4,
-  'four eligible people are included once each, excluding the viewer, pending friend and inactive or mismatched users');
-select is(pg_temp.social_snapshot()->>'rating_count', '2', 'one rating per person enters the average');
-select is(pg_temp.social_snapshot()->>'average_rating', '4.00', 'average uses the best matching active item from each person');
-select is(pg_temp.social_snapshot()->>'love_count', '3', 'aliases and duplicate copies count as one Love per person');
-select is(pg_temp.social_snapshot()->>'priority_count', '1', 'a priority on an inaccessible source does not count');
-select ok(pg_temp.social_snapshot()->'activity' @> '[{"username":"may","friend":true,"shared_club":true,"rating":4.5,"notes":"A friend’s existing note","loved":true,"priority":true}]',
+select is(jsonb_array_length(pg_temp.social_snapshot()->'activity'), 5,
+  'the viewer and four eligible people are included once each, excluding pending friends and inactive or mismatched users');
+select is(pg_temp.social_snapshot()->>'rating_count', '3', 'one rating per person enters the average and unrated activity is ignored');
+select is(pg_temp.social_snapshot()->>'average_rating', '4.17', 'the viewer and other eligible people contribute their best matching ratings');
+select is(pg_temp.social_snapshot()->>'love_count', '4', 'Loves include the viewer and count aliases or duplicate copies once');
+select is(pg_temp.social_snapshot()->>'priority_count', '2', 'Priority Watch includes the viewer and omits inaccessible sources');
+select ok(pg_temp.social_snapshot()->'activity' @> '[{"username":"viewer","rating":5,"notes":"Viewer note","loved":true,"priority":true}]',
+  'the viewer appears with their rating, notes, Love and active Priority Stamp');
+select is(pg_temp.social_snapshot('viewer-only')->>'average_rating', '5.00', 'a single rating from the viewer is still the average');
+select ok(pg_temp.social_snapshot('viewer-only')->'activity' @> '[{"username":"viewer","rating":5,"notes":null,"loved":false,"priority":false}]',
+  'the viewer appears when their rating is the only activity');
+select is(pg_temp.social_snapshot('may-alias')->>'average_rating', '4.50', 'a viewer’s 5 and a friend’s 4 average to 4.5 on the friend’s equivalent item');
+select ok(pg_temp.social_snapshot()->'activity' @> '[{"username":"may","friend":true,"shared_club":true,"rating":4,"notes":"A friend’s existing note","loved":true,"priority":true}]',
   'canonical TMDB ID joins a renamed film and labels a friend shared across two clubs');
 select ok(pg_temp.social_snapshot()->'activity' @> '[{"username":"bob","friend":false,"shared_club":true,"rating":3.5,"notes":null,"loved":true}]',
   'dated legacy copies and Loves still match and members without notes appear');
@@ -126,7 +135,7 @@ select is(public.media_social_provider_ids('television', '{"tmdb":"movie:123"}')
 
 update public.media_reactions set state = 'removal_requested'
 where user_id = pg_temp.social_id('may') and kind = 'priority';
-select is(pg_temp.social_snapshot()->>'priority_count', '0', 'pending removal stamps are not treated as active');
+select is(pg_temp.social_snapshot()->>'priority_count', '1', 'pending removal stamps are ignored while the viewer’s active stamp remains');
 
 delete from public.friendships
 where (user_low, user_high) = (least(pg_temp.social_id('viewer'), pg_temp.social_id('notesfriend')),
