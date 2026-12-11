@@ -19,7 +19,8 @@ import {
   mergeSectionSnapshot,
   sortTopmostWatchlistByInterest,
 } from '../src/supabase-data.js';
-import { completeShelfOrder } from '../src/media-write.js';
+import { completeShelfOrder, enrichSectionDetails, enrichSectionPosters, searchDetailCandidates, searchDraftEnrichment, searchPosterCandidates } from '../src/media-write.js';
+import { enrichmentCooldownRemaining, formatEnrichmentCooldown } from '../src/enrichment-cooldown.js';
 import { canPersistSnapshot, invalidateLibrarySnapshot, librarySnapshot, sectionSnapshot } from '../src/section-cache.js';
 import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, sortShelfDraftByLoggedDate, sortShelfDraftByStars, validateShelfDraft } from '../src/shelf-order.js';
 import { formatLoggedDate, normalizeLoggedDate, parseLoggedDateInput, todayLoggedDate } from '../src/logged-date.js';
@@ -1160,7 +1161,7 @@ test('detail enrichment is section-scoped, reviewable, and blank-only', async ()
   assert.match(app, /function DetailEnrichmentDialog/);
   assert.match(app, /Save New Details/);
   assert.doesNotMatch(app, /poster-review-panel/);
-  assert.match(writes, /\/functions\/v1\/enrich-details/);
+  assert.match(writes, /requestEnrichment\(accessToken, 'details'/);
   assert.match(edge, /slice\(0, 50\)/);
   assert.match(edge, /isBlank\(item\[field\]\) && !isBlank\(next\)/);
   assert.match(edge, /RAWG_API_KEY/);
@@ -1357,31 +1358,85 @@ test('enrichment requests are cached, server-rate-limited, and return retry timi
   const client = await read('src/supabase.js');
   const poster = await read('supabase/functions/enrich-poster/index.ts');
   const details = await read('supabase/functions/enrich-details/index.ts');
-  const migration = await read('supabase/migrations/20260717010000_enrichment_rate_limits.sql');
+  const migration = await read('supabase/migrations/20261211010000_enrichment_token_buckets.sql');
 
   assert.match(writes, /ENRICHMENT_CACHE_MS = 30 \* 60 \* 1000/);
   assert.match(writes, /cachedEnrichmentRequest\(`poster:/);
   assert.match(writes, /cachedEnrichmentRequest\(`details:/);
   assert.match(client, /error\.retryAfter = Number\(payload\?\.retry_after/);
-  assert.match(app, /Find posters in \$\{retryLabel\(posterRetryAfter\)\}/);
-  assert.match(app, /Enrich details in \$\{retryLabel\(detailsRetryAfter\)\}/);
+  assert.match(app, /Find posters in \$\{formatEnrichmentCooldown\(posterRetryAfter\)\}/);
+  assert.match(app, /Enrich details in \$\{formatEnrichmentCooldown\(detailsRetryAfter\)\}/);
   for (const edge of [poster, details]) {
     assert.match(edge, /claim_enrichment_request/);
     assert.match(edge, /'Retry-After'/);
     assert.match(edge, /status, headers/);
   }
   assert.match(migration, /pg_advisory_xact_lock/);
-  assert.match(migration, /\('poster-batch', 120, 10\)/);
-  assert.match(migration, /\('details-search', 6, 60\)/);
+  assert.match(migration, /\('poster-search', 1, 600\)/);
+  assert.match(migration, /\('details-search', 1, 600\)/);
+  assert.match(migration, /\('poster-batch', 10, 60\)/);
+  assert.match(migration, /\('details-batch', 10, 60\)/);
   assert.match(migration, /grant execute on function public\.claim_enrichment_request\(text\) to authenticated/);
-  assert.match(migration, /alter table public\.enrichment_requests enable row level security/);
+  assert.match(migration, /alter table public\.enrichment_token_buckets enable row level security/);
+});
 
+test('enrichment cooldowns format seconds and account for elapsed time when the tab is idle', () => {
+  assert.equal(formatEnrichmentCooldown(0), '0s');
+  assert.equal(formatEnrichmentCooldown(1), '1s');
+  assert.equal(formatEnrichmentCooldown(60), '1m 00s');
+  assert.equal(formatEnrichmentCooldown(65.2), '1m 06s');
+  assert.equal(formatEnrichmentCooldown(125), '2m 05s');
+  assert.equal(enrichmentCooldownRemaining(65000, 0), 65);
+  assert.equal(enrichmentCooldownRemaining(65000, 61999), 4);
+  assert.equal(enrichmentCooldownRemaining(65000, 65000), 0);
+  assert.equal(enrichmentCooldownRemaining(65000, 70000), 0);
+});
+
+test('batch and single-item enrichment display formatted server cooldowns and can retry', async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({ error: 'Please wait 42 seconds before enriching again.', retry_after: 42 }), { status: 429, headers: { 'Retry-After': '42' } });
   try {
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+      requests.push([new URL(url).pathname, options.method, options.headers.Authorization, JSON.parse(options.body)]);
+      return new Response(JSON.stringify({ error: 'Please wait 125 seconds before enriching again.', retry_after: 125 }), { status: 429 });
+    };
+    for (const [kind, enrich] of [['poster', enrichSectionPosters], ['details', enrichSectionDetails]]) {
+      await assert.rejects(
+        () => enrich('example-token', 'collection', 'screen', 'library'),
+        { status: 429, retryAfter: 125, message: 'Please wait 2m 05s before enriching again.' },
+      );
+      assert.deepEqual(requests.pop(), [`/functions/v1/enrich-${kind}`, 'POST', 'Bearer example-token', {
+        collection_id: 'collection', library_id: 'library', enrich_section: 'screen',
+      }]);
+    }
+
+    const draft = { type: 'film', title: 'Cooldown test', year: 2026 };
+    const searches = [
+      () => searchPosterCandidates('example-token', 'poster-cooldown-test'),
+      () => searchDetailCandidates('example-token', 'details-cooldown-test'),
+      () => searchDraftEnrichment('example-token', 'details', draft),
+    ];
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: 'Please wait 65 seconds before enriching again.' }), { status: 429, headers: { 'Retry-After': '65' } });
+    for (const search of searches) {
+      await assert.rejects(search, { status: 429, retryAfter: 65, message: 'Please wait 1m 05s before enriching again.' });
+    }
+
+    let calls = 0;
+    const response = { candidates: [{ title: 'Cooldown test' }] };
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(JSON.stringify(response));
+    };
+    for (const search of searches) {
+      assert.deepEqual(await search(), response);
+      assert.deepEqual(await search(), response);
+    }
+    assert.equal(calls, searches.length);
+
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: 'Provider unavailable.' }), { status: 503 });
     await assert.rejects(
-      () => supabaseRequest('/functions/v1/enrich-poster'),
-      (error) => error.status === 429 && error.retryAfter === 42 && /Please wait 42 seconds/.test(error.message),
+      () => enrichSectionDetails('example-token', 'collection', 'screen'),
+      { status: 503, message: 'Provider unavailable.' },
     );
   } finally {
     globalThis.fetch = originalFetch;

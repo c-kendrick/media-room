@@ -45,6 +45,7 @@ import { loadMediaSnapshot } from './data.js';
 import { appSiteUrl, consumeRecoverySessionFromUrl, loadAuthenticatedAccount, registerWithPassword, requestPasswordRecovery, signInWithPassword, signOut, signupRateLimitDetails, updateDisplayName, updatePassword } from './auth.js';
 import { loadCollectionLibraries, loadCompatibleShelves, loadLibraryDeletionImpact, loadMediaDetails, loadPublicCollections, loadSectionDetails, mergeSectionSnapshot } from './supabase-data.js';
 import { bulkImportMedia, chooseDetailCandidate, choosePosterCandidate, copyShelfToLibrary, createCollaborativeShelfItem, createLibrary, createMediaItem, createShelf, deleteShelf, enrichSectionDetails, enrichSectionPosters, importCollectionBackup, moveMediaToShelf, moveShelfToLibrary, permanentlyDeleteLibrary, permanentlyDeleteMedia, replaceMediaShelfMemberships, reorderCollectionLibraries, reorderCollections, reorderLibraryShelves, reorderMainWatchlist, reorderShelfMedia, searchDetailCandidates, searchDraftEnrichment, searchPosterCandidates, setMediaDeleted, setMediaStarRating, updateLibrary, updateMediaItem, updateShelf } from './media-write.js';
+import { enrichmentCooldownRemaining, formatEnrichmentCooldown } from './enrichment-cooldown.js';
 import { approveProfile, createClub, deactivateProfile, deleteClub, listClubs, listProfiles, rejectProfile, renameClub, restoreProfile, setUserClubs } from './admin.js';
 import { applyMatchingStarRating, matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from './star-rating.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from './shelf-membership.js';
@@ -282,13 +283,6 @@ function mediaSearchText(item) {
     .filter((value) => value !== null && value !== undefined)
     .join(' ')
     .toLowerCase();
-}
-
-function retryLabel(seconds) {
-  if (!seconds) return '';
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return minutes ? `${minutes}m ${String(remainder).padStart(2, '0')}s` : `${remainder}s`;
 }
 
 const ADMIN_MAIN_CLUB_KEY = 'kits-media-admin-main-club';
@@ -2337,8 +2331,9 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
   const [bulkImportType, setBulkImportType] = useState(null);
   const [enrichingPosters, setEnrichingPosters] = useState(false);
   const [enrichingDetails, setEnrichingDetails] = useState(false);
-  const [posterRetryAfter, setPosterRetryAfter] = useState(0);
-  const [detailsRetryAfter, setDetailsRetryAfter] = useState(0);
+  const [posterRetryUntil, setPosterRetryUntil] = useState(0);
+  const [detailsRetryUntil, setDetailsRetryUntil] = useState(0);
+  const [enrichmentClock, setEnrichmentClock] = useState(Date.now);
   const [importingBackup, setImportingBackup] = useState(false);
   const [binOpen, setBinOpen] = useState(false);
   const [binLibraries, setBinLibraries] = useState([]);
@@ -2362,14 +2357,19 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
   const shelfOrderSavingRef = useRef(false);
   const creatingShelfRequestRef = useRef(false);
 
+  const posterRetryAfter = enrichmentCooldownRemaining(posterRetryUntil, enrichmentClock);
+  const detailsRetryAfter = enrichmentCooldownRemaining(detailsRetryUntil, enrichmentClock);
+  const enrichmentCoolingDown = posterRetryAfter > 0 || detailsRetryAfter > 0;
   useEffect(() => {
-    if (!posterRetryAfter && !detailsRetryAfter) return undefined;
-    const timer = window.setInterval(() => {
-      setPosterRetryAfter((seconds) => Math.max(0, seconds - 1));
-      setDetailsRetryAfter((seconds) => Math.max(0, seconds - 1));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [posterRetryAfter > 0, detailsRetryAfter > 0]);
+    if (!enrichmentCoolingDown) return undefined;
+    const updateClock = () => setEnrichmentClock(Date.now());
+    const timer = window.setInterval(updateClock, 1000);
+    document.addEventListener('visibilitychange', updateClock);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', updateClock);
+    };
+  }, [enrichmentCoolingDown, posterRetryUntil, detailsRetryUntil]);
 
   const currentLibrary = data.selectedLibrary || null;
   useEffect(() => {
@@ -2632,7 +2632,11 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
       await refresh({ fresh: true });
       notify(`${result?.enriched || 0} posters added${result?.unmatched ? `; ${result.unmatched} left for review` : ''}${result?.warnings?.length ? ` (${result.warnings.join(', ')})` : ''}.`);
     } catch (error) {
-      if (error?.retryAfter) setPosterRetryAfter(error.retryAfter);
+      if (error?.status === 429 && Number.isFinite(error.retryAfter) && error.retryAfter > 0) {
+        const now = Date.now();
+        setEnrichmentClock(now);
+        setPosterRetryUntil(now + error.retryAfter * 1000);
+      }
       notify(error?.message || 'Poster enrichment could not run. Check the provider secrets and Edge Function deployment.');
     } finally {
       setEnrichingPosters(false);
@@ -2646,7 +2650,11 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
       await refresh({ fresh: true });
       notify(`${result?.enriched || 0} items enriched${result?.reviewed ? ` from ${result.reviewed} reviewed` : ''}${result?.warnings?.length ? ` (${result.warnings.join(', ')})` : ''}.`);
     } catch (error) {
-      if (error?.retryAfter) setDetailsRetryAfter(error.retryAfter);
+      if (error?.status === 429 && Number.isFinite(error.retryAfter) && error.retryAfter > 0) {
+        const now = Date.now();
+        setEnrichmentClock(now);
+        setDetailsRetryUntil(now + error.retryAfter * 1000);
+      }
       notify(error?.message || 'Detail enrichment could not run. Check the provider secrets and Edge Function deployment.');
     } finally {
       setEnrichingDetails(false);
@@ -2780,8 +2788,8 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
         <div className="collection-tools-intro"><span className="eyebrow">COLLECTION TOOLS</span><p>{canEdit ? 'Manage this section without cluttering the shelves.' : 'Administrative backup and artwork tools.'}</p></div>
         <div className="collection-tool-actions">
           {canEdit && <Button className="quiet-button create-shelf-button" icon={Plus} onClick={() => setCreatingShelf(true)}>Create Shelf</Button>}
-          {section !== 'other' && <Button className="quiet-button" icon={RotateCw} disabled={enrichingPosters || posterRetryAfter > 0} onClick={enrichCurrentSection}>{enrichingPosters ? 'Finding posters…' : posterRetryAfter ? `Find posters in ${retryLabel(posterRetryAfter)}` : 'Find posters'}</Button>}
-          {section !== 'other' && <Button className="quiet-button" icon={Search} disabled={enrichingDetails || detailsRetryAfter > 0} onClick={enrichDetailsInCurrentSection}>{enrichingDetails ? 'Enriching details…' : detailsRetryAfter ? `Enrich details in ${retryLabel(detailsRetryAfter)}` : 'Enrich details'}</Button>}
+          {section !== 'other' && <Button className="quiet-button" icon={RotateCw} disabled={enrichingPosters || posterRetryAfter > 0} onClick={enrichCurrentSection}>{enrichingPosters ? 'Finding posters…' : posterRetryAfter ? `Find posters in ${formatEnrichmentCooldown(posterRetryAfter)}` : 'Find posters'}</Button>}
+          {section !== 'other' && <Button className="quiet-button" icon={Search} disabled={enrichingDetails || detailsRetryAfter > 0} onClick={enrichDetailsInCurrentSection}>{enrichingDetails ? 'Enriching details…' : detailsRetryAfter ? `Enrich details in ${formatEnrichmentCooldown(detailsRetryAfter)}` : 'Enrich details'}</Button>}
           <Button className="quiet-button" icon={Download} disabled={exportingBackup} onClick={exportCompleteBackup}>{exportingBackup ? 'Preparing backupâ€¦' : 'Export backup'}</Button>
           {canEdit && <><input ref={backupInputRef} hidden type="file" accept=".json,application/json" onChange={importBackupFile} /><Button className="quiet-button" icon={Upload} disabled={importingBackup} onClick={() => backupInputRef.current?.click()}>{importingBackup ? 'Importing backup…' : 'Import backup'}</Button></>}
           {canEdit && <Button className="quiet-button bin-button" icon={Trash2} onClick={openBin}>Bin{binCount ? ` (${binCount})` : ''}</Button>}
