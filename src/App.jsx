@@ -3475,6 +3475,7 @@ function MediaDrawer({ item, tv = false, socialAccessToken, detailsPending, rand
     if (inlineSocialOpen || !restoreTvSocialFocus.current) return;
     restoreTvSocialFocus.current = false;
     socialButtonRef.current?.focus({ preventScroll: true });
+    socialButtonRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [inlineSocialOpen]);
   useEffect(() => {
     const query = window.matchMedia(mobileDrawerQuery);
