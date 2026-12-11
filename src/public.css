@@ -1164,6 +1164,7 @@
 :is(.media-edit-dialog,.record-dialog,.search-modal,.account-dialog,.media-drawer,.collection-bin-drawer,.item-social-drawer):not(.fight-club-dialog):not(.watchlist-request-dialog):not(.shelf-collaboration-invite-dialog)::before,
 .fight-club-dotted-strip,
 .watchlist-request-dotted-strip,
+.tv-room::before,
 .shelf-collaboration-invite-dialog>.shelf-collaboration-dotted-strip{
   content:"";
   position:absolute;

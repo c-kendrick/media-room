@@ -11,6 +11,7 @@ import './tv.css';
 
 const shelfFocusId = (shelf) => `shelf:${shelf.shelf_id}`;
 const DEFAULT_POSITION = { shelfId: null, shelves: {} };
+const EMPTY_ITEMS = [];
 
 function readPosition(key) {
   try { return JSON.parse(localStorage.getItem(key)) || DEFAULT_POSITION; }
@@ -20,13 +21,14 @@ function readPosition(key) {
 export default function TvRoom({
   data, accountScope, account, collections, collectionId, mainWatchlistId, clubs, selectedClubId, onSelectClub,
   loading, error, onRetry, onSelectCollection, onSelectLibrary, onPrepareCollection, onOpenItem, onOpenAccount,
-  onRandom, modalOpen, notify, credits, getSearchText, getTags, getSection, getTitle, getPosterUrl, Poster,
+  onRandom, modalOpen, notify, credits, getSearchText, getTags, getSection, getTitle, getPosterUrl, Poster, CardDetails,
   renderCollectionAvatar, accountAvatar,
 }) {
   const root = useRef(null);
   const left = useRef(null);
   const content = useRef(null);
   const options = useRef(null);
+  const lowerShelfArea = useRef(null);
   const searchOrigin = useRef('left:search');
   const lastLeft = useRef('left:search');
   const searchLoad = useRef(0);
@@ -43,6 +45,7 @@ export default function TvRoom({
   const [searchLoading, setSearchLoading] = useState(false);
   const [picking, setPicking] = useState(false);
   const [positions, setPositions] = useState({});
+  const [lowerShelfCapacity, setLowerShelfCapacity] = useState(0);
   refreshOnResume.current = data.storage === 'supabase' && !loading && !modalOpen && !picking && !search ? onRetry : null;
 
   const library = data.selectedLibrary;
@@ -63,15 +66,30 @@ export default function TvRoom({
   const shelfItems = useMemo(() => indexShelfItems(libraryItems, data.media), [libraryItems, data.media]);
   const shelfIndex = Math.max(0, shelves.findIndex((shelf) => shelf.shelf_id === position.shelfId));
   const shelf = shelves[shelfIndex];
-  const items = shelfItems.get(shelf?.shelf_id) || [];
+  const items = shelfItems.get(shelf?.shelf_id) || EMPTY_ITEMS;
   const segments = useMemo(() => pairedShelfSegments(items), [items]);
   const savedShelf = position.shelves?.[shelf?.shelf_id];
   const savedPage = Number.isInteger(savedShelf?.page) ? savedShelf.page : 0;
   const activePage = Math.max(0, Math.min(savedPage, segments.length - 1));
   const rows = segments[activePage] || [];
   const hasPosters = rows.some((row) => row.length);
+  const hasLowerShelves = !loading && shelfIndex + 1 < shelves.length;
   const libraries = useMemo(() => sortLibraries((data.libraries || []).filter((entry) => !entry.deleted_at)), [data.libraries]);
   const choices = data.mainWatchlist ? clubs : libraries;
+
+  useEffect(() => {
+    if (search || !hasLowerShelves) return;
+    const region = lowerShelfArea.current;
+    if (!region) return;
+    const measure = () => {
+      const fontSize = Number.parseFloat(getComputedStyle(region).fontSize);
+      setLowerShelfCapacity(Math.floor(region.clientHeight / (4 * fontSize)));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(region);
+    return () => observer.disconnect();
+  }, [hasLowerShelves, search]);
 
   function moveFocus(id) {
     focus.current = id;
@@ -242,18 +260,27 @@ export default function TvRoom({
 
   function renderPoster(item, id, onOpen, meta = {}) {
     const title = getTitle(item.title);
-    return <button key={id} className="tv-poster-card" data-tv-focus={id} onClick={onOpen}>
+    const face = <>
       <span className="tv-cover">
-        {item.poster_url ? <Poster src={getPosterUrl(item.poster_url)} alt="" eager={!id.startsWith('result:')} /> : <span className="tv-cover-fallback"><Clapperboard aria-hidden="true" /><span>{title}</span></span>}
+        {item.poster_url ? <Poster src={getPosterUrl(item.poster_url)} alt="" eager={Boolean(onOpen) && !id.startsWith('result:')} /> : <span className="tv-cover-fallback"><Clapperboard aria-hidden="true" /><span>{title}</span></span>}
       </span>
-      <span className="tv-poster-label">
-        <strong>{title}</strong>
-        {(meta.rank || meta.date) && <span className="tv-poster-meta">
-          {meta.rank && <small className="tv-rank">#{meta.rank}</small>}
-          {meta.date && <small>{meta.date}</small>}
-        </span>}
-      </span>
-    </button>;
+      <span className="tv-poster-label">{title}</span>
+    </>;
+    return <article key={id} className="tv-poster-card">
+      {onOpen ? <button className="tv-poster-open" type="button" data-tv-focus={id} onClick={onOpen}>{face}</button>
+        : <div className="tv-poster-open">{face}</div>}
+      <CardDetails item={item} title={title} loggedDate={meta.date} currentUserId={account?.profile?.id} readOnly />
+      {meta.rank && <small className="tv-rank" aria-label={`Shelf position ${meta.rank}`}>#{meta.rank}</small>}
+    </article>;
+  }
+
+  function renderShelfRows(entry, segment, page, active) {
+    return segment.map((row, rowIndex) => row.length > 0 && <div className="tv-poster-row" key={rowIndex}>
+      {row.map((item, column) => renderPoster(item, itemFocusId(item), active ? () => onOpenItem(item.item_id, entry.shelf_id) : null, {
+        rank: entry.numbered ? page * 14 + rowIndex * 7 + column + 1 : null,
+        date: entry.datedItems ? formatLoggedDate(item.logged_on) : '',
+      }))}
+    </div>);
   }
 
   const showCollections = data.storage === 'supabase' && !data.shared;
@@ -285,17 +312,12 @@ export default function TvRoom({
               <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
               {shelf?.subtitle && <p>{shelf.subtitle}</p>}
             </div>
-            <button className="button random-pick tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
+            <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
               aria-disabled={!items.length || loading} onClick={() => { if (items.length && !loading) void onRandom(items, shelf.shelf_id); }}><Shuffle />Pick</button>
           </header>
-          <div className="tv-shelf-body" data-empty={!hasPosters || undefined}>
+          <div className="tv-shelf-body" data-empty={!hasPosters || undefined} data-has-lower={hasLowerShelves || undefined}>
             {hasPosters ? <div className="tv-poster-grid" data-rows={rows[1]?.length ? 2 : 1} key={`${shelf.shelf_id}:${activePage}`}>
-              {rows.map((row, rowIndex) => row.length > 0 && <div className="tv-poster-row" key={rowIndex}>
-                {row.map((item, column) => renderPoster(item, itemFocusId(item), () => onOpenItem(item.item_id, shelf.shelf_id), {
-                  rank: shelf.numbered ? activePage * 14 + rowIndex * 7 + column + 1 : null,
-                  date: shelf.datedItems ? formatLoggedDate(item.logged_on) : '',
-                }))}
-              </div>)}
+              {renderShelfRows(shelf, rows, activePage, true)}
             </div> : <div className="tv-empty" role="status">
               <Clapperboard aria-hidden="true" />
               <p>{loading ? 'Opening the library…' : error ? 'This library could not be opened.' : shelf ? 'No items on this shelf yet.' : 'No shelves in this library yet.'}</p>
@@ -307,6 +329,18 @@ export default function TvRoom({
               <span>{segments.length ? `Set ${activePage + 1} of ${segments.length}` : 'No sets'}</span>
               <ChevronRight className={activePage + 1 >= segments.length ? 'tv-unavailable' : undefined} aria-hidden="true" />
             </button>
+            {hasLowerShelves && <div className="tv-lower-shelves" ref={lowerShelfArea} role="region" aria-label="Lower shelves">
+              {shelves.slice(shelfIndex + 1, shelfIndex + 1 + lowerShelfCapacity).map((entry) => {
+                const pages = pairedShelfSegments(shelfItems.get(entry.shelf_id) || EMPTY_ITEMS);
+                const remembered = position.shelves?.[entry.shelf_id]?.page;
+                const page = Math.max(0, Math.min(Number.isInteger(remembered) ? remembered : 0, pages.length - 1));
+                return <section className="tv-lower-shelf" key={entry.shelf_id}>
+                  {entry.ownerName && <span className="tv-nav-label">{entry.ownerName}</span>}
+                  <h2>{entry.name}</h2>
+                  {pages[page] && <div className="tv-poster-grid">{renderShelfRows(entry, pages[page], page, false)}</div>}
+                </section>;
+              })}
+            </div>}
           </div>
         </section>
       </main>
