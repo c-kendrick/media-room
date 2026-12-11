@@ -2339,6 +2339,14 @@ test('TV has its own static page and keeps standard management controls out of i
   assert.match(app, /canSetOwned=\{tv \?/);
 });
 
+test('TV library Pick uses the active library pool without loading the rest of the collection', async () => {
+  const tv = await read('src/tv/TvRoom.jsx');
+  const pick = tv.slice(tv.indexOf('async function libraryPick()'), tv.indexOf('function renderPoster('));
+  assert.match(tv, /onClick=\{libraryPick\}>[\s\S]*?'Pick from library'/);
+  assert.match(pick, /new Map\(libraryItems\.map/);
+  assert.doesNotMatch(pick, /onPrepareCollection/);
+});
+
 test('shelf indexing performs one membership pass while preserving positions and source order', () => {
   const source = [
     { item_id: 'one', lists: ['a', 'b'], list_positions: { a: 2 } },
