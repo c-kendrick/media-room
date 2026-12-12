@@ -504,8 +504,7 @@ export default function TvRoom({
 
   const showCollections = data.storage === 'supabase' && !data.shared;
   return <div ref={root} className="tv-room" onFocusCapture={rememberFocus}>
-    <div className="tv-browse" inert={search || Boolean(panel) || modalOpen} hidden={search}
-      onKeyUp={warmAtEdge} onKeyDown={() => window.clearTimeout(edgeTimer.current)}>
+    <div className="tv-browse" inert={search || Boolean(panel) || modalOpen} hidden={search}>
       <aside className="tv-left" aria-label="Collection navigation">
         <div className="brand tv-brand"><span className="brand-mark">KM</span><span><strong>Kit’s Media<br />Room</strong></span></div>
         <nav ref={left} aria-label="Collections and library" className="tv-left-nav">
@@ -532,7 +531,7 @@ export default function TvRoom({
               <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
               {!data.mainWatchlist && shelf?.subtitle && <p>{shelf.subtitle}</p>}
             </div>
-            <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
+            <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" onKeyUp={warmAtEdge} aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
               aria-disabled={!items.length || loading} onClick={() => { if (items.length && !loading) void onRandom(items, shelf.shelf_id); }}><Shuffle />Pick</button>
             {data.mainWatchlist && (shelf?.ownerName || shelf?.subtitle) && <div className="tv-shelf-context">
               {shelf.ownerName && <span className="tv-nav-label">{shelf.ownerName}</span>}
@@ -547,7 +546,7 @@ export default function TvRoom({
               <p>{loading ? 'Opening the library…' : error ? 'This library could not be opened.' : shelf ? 'No items on this shelf yet.' : 'No shelves in this library yet.'}</p>
               {!loading && error && <button className="tv-quiet" data-tv-focus="retry" onClick={() => void onRetry().catch(() => notify('The library could not be refreshed.'))}>Try again</button>}
             </div>}
-            <button className="tv-set-control" ref={setControl} data-tv-focus="sets" type="button" aria-label={segments.length ? `Set ${activePage + 1} of ${segments.length}. Use Left or Right to change sets.` : 'No sets'}
+            <button className="tv-set-control" ref={setControl} data-tv-focus="sets" onKeyUp={warmAtEdge} type="button" aria-label={segments.length ? `Set ${activePage + 1} of ${segments.length}. Use Left or Right to change sets.` : 'No sets'}
               onClick={() => { if (segments[activePage + 1]) updatePage(activePage + 1, 'sets'); }}>
               <ChevronLeft className={activePage === 0 ? 'tv-unavailable' : undefined} aria-hidden="true" />
               <span>{segments.length ? `Set ${activePage + 1} of ${segments.length}` : 'No sets'}</span>
