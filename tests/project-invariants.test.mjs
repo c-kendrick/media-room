@@ -11,6 +11,7 @@ import { supabaseRequest } from '../src/supabase.js';
 import { loadMediaSocial } from '../src/social.js';
 import { matchesMediaFacets } from '../src/media-search.js';
 import { directionalTarget, moveShelfItem } from '../src/tv/navigation.js';
+import { preloadShelfPosters } from '../src/tv/preload-posters.js';
 import { collectionSummaryStats } from '../src/collection-stats.js';
 import { appSiteUrl, authenticatedProfilePath, selectAuthenticatedProfile, signupRateLimitDetails } from '../src/auth.js';
 import { applyMainWatchlistInterest, applyReactionToSnapshot, mediaReactionIdentity, priorityInterestPresentation, qualifyingInterestCount } from '../src/media-reactions.js';
@@ -2303,6 +2304,61 @@ test('static fallback snapshots cannot trigger live-only search or background re
   assert.doesNotMatch(app, /startupKitRequest|warmCollectionFromNav/);
   assert.match(app, /data\?\.loadedSections\?\.includes\(rememberedSection\.current\)/);
   assert.match(cache, /SECTION_CACHE_VERSION = 9/);
+});
+
+test('TV poster preload resolves URLs as slots open, respects visibility and cancels pending work', (t) => {
+  const images = [];
+  const connection = { saveData: true };
+  const baseURI = 'https://example.test/tv/';
+  const browser = {
+    window: { navigator: { connection } },
+    document: Object.assign(new EventTarget(), { hidden: false, baseURI }),
+    location: new URL(baseURI),
+    Image: class {
+      constructor() { images.push(this); }
+      removeAttribute(name) { delete this[name]; }
+    },
+  };
+  for (const [name, value] of Object.entries(browser)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else delete globalThis[name];
+    });
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+
+  const first = [Array.from({ length: 8 }, (_, i) => ({ poster_url: i + '.jpg' }))];
+  const second = [[
+    { poster_url: '0.jpg' }, { poster_url: 'https://other.test/private.jpg' },
+    { poster_url: 'https://[' }, { poster_url: 'http://image.tmdb.org/insecure.jpg' },
+    { poster_url: 'https://image.tmdb.org/9.jpg' }, { poster_url: '10.jpg' },
+  ]];
+  let resolved = 0;
+  const start = () => preloadShelfPosters([first, first, undefined, second], (url) => {
+    resolved++;
+    return url;
+  });
+  assert.equal(start(), undefined);
+  assert.equal(resolved, 0);
+  connection.saveData = false;
+  const cancel = start();
+  assert.equal(resolved, 8);
+  assert.deepEqual(images.map((image) => image.src), first[0].map((item) => baseURI + item.poster_url));
+  assert(images.every((image) => image.fetchPriority === 'low'));
+  document.hidden = true;
+  images[0].onload();
+  assert.equal(resolved, 8);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(resolved, 13);
+  assert.equal(images[8].src, 'https://image.tmdb.org/9.jpg');
+  images[1].onerror();
+  assert.equal(images[9].src, baseURI + '10.jpg');
+  cancel();
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(images.length, 10);
+  assert(images.slice(2).every((image) => !image.src && !image.onload && !image.onerror));
 });
 
 test('TV shelf focus turns pages in the same row and works with incomplete sets', () => {

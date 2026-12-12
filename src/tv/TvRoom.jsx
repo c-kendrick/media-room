@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
 import { pairedShelfSegments } from '../shelf-order.js';
@@ -42,6 +42,20 @@ function readPosition(key) {
   catch { return DEFAULT_POSITION; }
 }
 
+const PosterFace = memo(function PosterFace({ src, title, prepareArtwork, Poster, eager }) {
+  const artwork = src && (prepareArtwork ? <TvShelfPoster key={src} src={src} />
+    : <Poster key={src} src={src} alt="" eager={eager} />);
+  return <>
+    <span className="tv-cover">
+      {artwork}
+      {(!src || prepareArtwork) && <span className="tv-cover-fallback" aria-hidden="true">
+        <Clapperboard aria-hidden="true" /><span>{title}</span>
+      </span>}
+    </span>
+    <span className="tv-poster-label">{title}</span>
+  </>;
+});
+
 export default function TvRoom({
   data, accountScope, account, collections, collectionId, mainWatchlistId, clubs, selectedClubId, onSelectClub,
   loading, error, onRetry, onSelectCollection, onSelectLibrary, onPrepareCollection, onOpenItem, onOpenAccount,
@@ -79,6 +93,7 @@ export default function TvRoom({
   const [picking, setPicking] = useState(false);
   const [positions, setPositions] = useState({});
   const [lowerShelfCapacity, setLowerShelfCapacity] = useState(0);
+  const [firstRowFillsPreview, setFirstRowFillsPreview] = useState(false);
   const [stagedSet, setStagedSet] = useState(null);
   const [recentSets, setRecentSets] = useState([]);
   refreshOnResume.current = data.storage === 'supabase' && !loading && !modalOpen && !picking && !search ? onRetry : null;
@@ -178,9 +193,6 @@ export default function TvRoom({
 
   function showShelfSet(shelfId, page, apply) {
     const id = setKey(key, shelfId, page);
-    if (artworkRequest.current?.id === id) return;
-    cancelArtworkSwap();
-
     function commitPosition() {
       if (preloadArtwork && (hasPosters || hasLowerShelves) && id !== currentSetKey) {
         const previous = { scope: key, id: currentSetKey, shelfId: shelf.shelf_id, page: activePage };
@@ -190,6 +202,14 @@ export default function TvRoom({
       }
       apply();
     }
+
+    // Left can enter a rail preview while it is decoding. Keep the original
+    // deadline and images, but honor the latest focus destination.
+    if (artworkRequest.current?.id === id) {
+      artworkRequest.current.commitPosition = commitPosition;
+      return;
+    }
+    cancelArtworkSwap();
 
     const hasActiveArtwork = shelfPages.get(shelfId)?.[page]?.some((row) => row.some((item) => item.poster_url));
     const hasPreviews = lowerPreviews(shelfId, 1).length > 0;
@@ -208,16 +228,16 @@ export default function TvRoom({
       return;
     }
 
-    const request = {
+    const request = { id, commitPosition };
+    artworkRequest.current = request;
+    setStagedSet({
       scope: key, id, shelfId, page,
       commit() {
         if (artworkRequest.current !== request) return;
         cancelArtworkSwap();
-        commitPosition();
+        request.commitPosition();
       },
-    };
-    artworkRequest.current = request;
-    setStagedSet(request);
+    });
   }
 
   useLayoutEffect(() => {
@@ -249,12 +269,17 @@ export default function TvRoom({
     const measure = () => {
       const fontSize = Number.parseFloat(getComputedStyle(region).fontSize);
       setLowerShelfCapacity(Math.floor(region.clientHeight / (4 * fontSize)));
+      // The heading budget can fit several empty shelves. A single populated
+      // row often extends past the clip edge, even before any further rows.
+      const row = region.firstElementChild?.querySelector('.tv-poster-row');
+      setFirstRowFillsPreview(Boolean(row && row.getBoundingClientRect().bottom >= region.getBoundingClientRect().bottom));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(region);
+    if (region.firstElementChild) observer.observe(region.firstElementChild);
     return () => observer.disconnect();
-  }, [currentSetKey, hasLowerShelves, search]);
+  }, [currentSetKey, hasLowerShelves, lowerShelfCapacity, search, shelfPages]);
 
   function moveFocus(id, afterRender = false) {
     cancelArtworkSwap();
@@ -526,17 +551,8 @@ export default function TvRoom({
   function renderPoster(item, id, onOpen, meta = {}) {
     const title = getTitle(item.title);
     const src = item.poster_url && getPosterUrl(item.poster_url);
-    const artwork = src && (meta.prepareArtwork ? <TvShelfPoster key={src} src={src} />
-      : <Poster key={src} src={src} alt="" eager={Boolean(onOpen) && !id.startsWith('result:')} />);
-    const face = <>
-      <span className="tv-cover">
-        {artwork}
-        {(!src || meta.prepareArtwork) && <span className="tv-cover-fallback" aria-hidden="true">
-          <Clapperboard aria-hidden="true" /><span>{title}</span>
-        </span>}
-      </span>
-      <span className="tv-poster-label">{title}</span>
-    </>;
+    const face = <PosterFace src={src} title={title} prepareArtwork={meta.prepareArtwork}
+      Poster={Poster} eager={Boolean(onOpen) && !id.startsWith('result:')} />;
     return <article key={meta.slot ?? id} className="tv-poster-card">
       {onOpen ? <button className="tv-poster-open" type="button" data-tv-focus={meta.hidden ? undefined : id} onClick={onOpen}>{face}</button>
         : <div className="tv-poster-open">{face}</div>}
@@ -626,10 +642,14 @@ export default function TvRoom({
               const previews = lowerPreviews(entry.shelfId, Math.max(1, previewCount));
               if (!previews.length) return null;
               const visible = entry.id === currentSetKey;
+              // An empty destination or preview can expose more of the next
+              // shelves. Stage those too, so they arrive with artwork ready.
+              const populated = shelfPages.get(entry.shelfId)?.length && shelfPages.get(previews[0].shelf_id)?.length;
+              const count = firstRowFillsPreview && populated ? Math.min(1, previewCount) : previewCount;
               return <div key={entry.id} className="tv-lower-shelves" hidden={!visible} data-tv-lower-set={entry.id}
                 ref={visible ? lowerShelfArea : entry.id === stagedSet?.id ? stagedLowerShelfArea : null}
                 role="region" aria-label="Lower shelves">
-                {previews.slice(0, previewCount).map((preview, index) => {
+                {previews.slice(0, count).map((preview, index) => {
                   const pages = shelfPages.get(preview.shelf_id);
                   const page = shelfPage(pages, position.shelves?.[preview.shelf_id]?.page);
                   return <section className="tv-lower-shelf" key={preview.shelf_id} hidden={visible && index >= lowerShelfCapacity}>

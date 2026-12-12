@@ -1,4 +1,4 @@
-// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|preload|preview|web]
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|preload|preview|cached|short|focus|web]
 // Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
 // Only the temporary loopback server supplies data and artwork.
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
 if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
-assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'web'].includes(mode), 'Unknown scenario');
+assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'web'].includes(mode), 'Unknown scenario');
 assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
 const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
 const shelves = Array.from({ length: 24 }, (_, s) => ({
@@ -21,8 +21,10 @@ const shelves = Array.from({ length: 24 }, (_, s) => ({
   section: 'screen',
   position: s,
 }));
+const previewSizes = [7, 21, 7, 7, 7, 0, 0, 7];
+const firstSetSize = mode === 'short' ? 7 : 14;
 const media = shelves.flatMap(({ shelf_id }, s) =>
-  Array.from({ length: mode === 'preview' ? [7, 21, 7, 7][s] || 0 : 42 }, (_, i) => ({
+  Array.from({ length: mode === 'preview' ? previewSizes[s] || 0 : mode === 'short' ? 7 : 42 }, (_, i) => ({
     item_id: s + '-' + i,
     title: 'Film ' + s + ' / ' + i,
     type: 'film',
@@ -65,7 +67,7 @@ const server = http.createServer(async (req, res) => {
     } else if (url.pathname.startsWith('/art/')) {
       imageRequests++;
       requested.push(url.pathname);
-      await delay(100);
+      await delay(mode === 'focus' && url.pathname.startsWith('/art/1-') ? 600 : 100);
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600' });
       res.end(artwork);
       served.add(url.pathname);
@@ -161,7 +163,7 @@ try {
   await call('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
   await call('Emulation.setCPUThrottlingRate', { rate: Number(cpu) });
   await call('Page.enable');
-  if (mode === 'reduced') {
+  if (mode === 'reduced' || mode === 'focus') {
     await call('Page.addScriptToEvaluateOnNewDocument', {
       source: "Object.defineProperty(navigator, 'connection', {value:{saveData:true}})",
     });
@@ -186,7 +188,7 @@ try {
   const active = 'document.activeElement.dataset.tvFocus';
   const title = 'document.querySelector("#tv-shelf-title")?.textContent';
   const images = '[...document.querySelectorAll(".tv-shelf-body > .tv-poster-grid:not([hidden]) img")]';
-  const ready = images + '.length === 14 && ' + images + '.every(i => i.complete && i.naturalWidth && (!i.matches(".tv-shelf-artwork") || i.dataset.tvArtwork === "ready"))';
+  const ready = images + '.length === ' + firstSetSize + ' && ' + images + '.every(i => i.complete && i.naturalWidth && (!i.matches(".tv-shelf-artwork") || i.dataset.tvArtwork === "ready"))';
   // Each sample starts at the actual DOM event. rAF samples are pre-paint opportunities.
   await call('Page.addScriptToEvaluateOnNewDocument', {
     source: `window.tvRuns = []; window.keyRuns = [];
@@ -279,8 +281,71 @@ try {
         throw new Error('One-row shelf did not become visible');
       })()`);
       assert.deepEqual(firstFrame, { name: 'Shelf 3', count: 7 });
-      console.log(JSON.stringify({ width, height, firstFrame, finalSetKeepsTwoRowLayout: true }));
+      // Empty headings leave room for a populated preview further down.
+      await until(() => served.has('/art/7-6.jpg'), 'mixed shelf preload');
+      const mixed = await evaluate(`(async () => {
+        document.querySelectorAll('.tv-shelf-link')[4].click();
+        for (let frame = 0; frame < 180; frame++) {
+          await new Promise(requestAnimationFrame);
+          if (${title} !== 'Shelf 4') continue;
+          const previews = document.querySelectorAll('${lower}');
+          const posters = previews[2]?.querySelectorAll('img') || [];
+          return { name: previews[2]?.querySelector('h2').textContent,
+            ready: [...posters].filter(image => image.dataset.tvArtwork === 'ready').length };
+        }
+        throw new Error('Mixed preview did not become visible');
+      })()`);
+      assert.deepEqual(mixed, { name: 'Shelf 7', ready: 7 });
+      console.log(JSON.stringify({ width, height, firstFrame, mixed, finalSetKeepsTwoRowLayout: true }));
     }
+  } else if (mode === 'cached' || mode === 'short') {
+    await call('Page.navigate', { url: base + '/tv/' });
+    await until(() => evaluate(ready), 'initial shelf');
+    await until(() => served.size === media.length, 'background preload', 60000);
+    const requestCount = imageRequests;
+    const inspectSwitch = async (index) => evaluate(`(async () => {
+      const target = document.querySelectorAll('.tv-shelf-link')[${index}];
+      const start = performance.now();
+      target.click();
+      for (let frame = 0; frame < 180; frame++) {
+        await new Promise(requestAnimationFrame);
+        if (${title} !== target.textContent || !(${ready})) continue;
+        const readyMs = performance.now() - start;
+        await new Promise(requestAnimationFrame);
+        return {readyMs, nextFrameMs:performance.now()-start, focused:document.activeElement === target};
+      }
+      throw new Error('Shelf did not become ready');
+    })()`);
+    for (const index of [1, 2]) await inspectSwitch(index);
+    const phases = {};
+    for (const [phase, indices] of [
+      ['retained', [1, 0, 2, 1, 0, 2, 1, 0, 2, 1, 0, 2]],
+      ['evicted', [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]],
+    ]) {
+      const start = await metrics();
+      const samples = [];
+      for (const index of indices) {
+        const sample = await inspectSwitch(index);
+        assert(sample.focused, 'Shelf rail focus should follow the selected shelf');
+        samples.push(sample);
+      }
+      const end = await metrics();
+      phases[phase] = { samples, work: Object.fromEntries(Object.keys(end).map(key => [key, end[key] - start[key]])) };
+    }
+    assert.equal(imageRequests, requestCount, 'Cached navigation should not request additional artwork');
+    const preview = await evaluate(`(() => {
+      const region = document.querySelector('.tv-lower-shelves:not([hidden])');
+      if (!region) return null;
+      const bounds = region.getBoundingClientRect();
+      return { elements:document.getElementsByTagName('*').length,
+        height: bounds.height, width:bounds.width,
+        mounted:document.querySelectorAll('.tv-lower-shelf').length,
+        rows:[...region.children].map(node => node.getBoundingClientRect().top - bounds.top),
+        visible:[...region.children].filter(node => node.getBoundingClientRect().top < bounds.bottom)
+          .map(node => node.querySelector('h2').textContent) };
+    })()`);
+    if (mode === 'short') assert.equal(preview.visible[0], 'Shelf 15');
+    console.log(JSON.stringify({cpu:Number(cpu), requestCount, phases, preview}, null, 2));
   } else if (mode === 'preload') {
     for (const [width, height] of [[1920, 1080], [390, 844]]) {
       await call('Page.navigate', { url: 'about:blank' });
@@ -381,6 +446,20 @@ try {
     await press('ArrowRight');
     await press('ArrowRight');
     assert.equal(await evaluate(active), 'shelf:s0');
+    if (mode === 'focus') {
+      // Left should enter the destination even if its preview is already decoding.
+      await press('ArrowDown');
+      await until(() => evaluate('!!document.querySelector(".tv-poster-grid[hidden]")'), 'staged shelf');
+      assert.equal(await evaluate(title), 'Shelf 0');
+      await press('ArrowLeft');
+      await until(() => evaluate(`${title} === 'Shelf 1'`), 'entered shelf');
+      assert.equal(await evaluate(active), 'pick');
+      await press('ArrowDown');
+      await until(() => evaluate(ready), 'slow artwork');
+      assert.equal(await evaluate(active), 'item:1-3');
+      console.log(JSON.stringify({enteredWhileDecoding:true, focus:await evaluate(active)}));
+      return;
+    }
     const samples = [];
     const screenshots = [];
     // Sample the deterministic textured artwork separately from the latency test.

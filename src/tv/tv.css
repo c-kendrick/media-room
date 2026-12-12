@@ -318,6 +318,11 @@ button.tv-poster-open::before {
 .tv-poster-card .media-card-rating-row { min-height: 1.3em; column-gap: .12em; }
 .tv-poster-card .star-rating { min-height: 0; margin-top: 0; }
 .tv-poster-card .star-half { width: calc(var(--tv-star-size) / 2); height: 1.05em; }
+/* Match the rounding of two half-width boxes even at fractional viewport sizes. */
+.tv-poster-card .star-half[data-side="both"] {
+  box-sizing: content-box;
+  padding-right: calc(var(--tv-star-size) / 2);
+}
 .tv-poster-card .star-half::before { width: var(--tv-star-size); font-size: var(--tv-star-size); line-height: 1.05; }
 .tv-poster-card .star-half[data-side="right"]::before { left: calc(var(--tv-star-size) / -2); }
 .tv-poster-card .reaction-controls { gap: .13em; }
