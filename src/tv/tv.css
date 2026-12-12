@@ -398,7 +398,10 @@ button.tv-poster-open::before {
   outline: .14em solid var(--tv-focus);
   outline-offset: .1em;
 }
-.tv-room :is(button, input):focus-visible { position: relative; z-index: 1; }
+/* Keep a stacking context before focus moves. Creating one on each key
+   press can force the neighbouring poster grid through layout again. */
+.tv-room :is(button, input) { position: relative; z-index: 0; }
+.tv-room :is(button, input):focus-visible { z-index: 1; }
 .tv-room .tv-poster-open:focus-visible { outline-offset: -.1em; }
 button.tv-poster-open:focus-visible::before { opacity: 1; }
 .tv-left .tv-rail-button:focus-visible { outline-offset: -.12em; }

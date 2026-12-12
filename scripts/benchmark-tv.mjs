@@ -1,4 +1,4 @@
-// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|preload|preview|cached|short|focus|web]
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
 // Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
 // Only the temporary loopback server supplies data and artwork.
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
 if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
-assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'web'].includes(mode), 'Unknown scenario');
+assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
 assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
 const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
 const shelves = Array.from({ length: 24 }, (_, s) => ({
@@ -22,9 +22,10 @@ const shelves = Array.from({ length: 24 }, (_, s) => ({
   position: s,
 }));
 const previewSizes = [7, 21, 7, 7, 7, 0, 0, 7];
-const firstSetSize = mode === 'short' ? 7 : 14;
+const shortShelves = mode === 'short' || mode === 'pacing-short';
+const firstSetSize = shortShelves ? 7 : 14;
 const media = shelves.flatMap(({ shelf_id }, s) =>
-  Array.from({ length: mode === 'preview' ? previewSizes[s] || 0 : mode === 'short' ? 7 : 42 }, (_, i) => ({
+  Array.from({ length: mode === 'preview' ? previewSizes[s] || 0 : shortShelves ? 7 : 42 }, (_, i) => ({
     item_id: s + '-' + i,
     title: 'Film ' + s + ' / ' + i,
     type: 'film',
@@ -207,7 +208,8 @@ try {
       });
     });
     window.addEventListener('keyup',e => {
-      if (!['ArrowUp','ArrowDown'].includes(e.key) || !document.activeElement.matches('.tv-shelf-link')) return;
+      // Synthetic pacing bursts have their own observer for the final shelf.
+      if (!e.isTrusted || !['ArrowUp','ArrowDown'].includes(e.key) || !document.activeElement.matches('.tv-shelf-link')) return;
       const start = performance.now(), name = document.activeElement.textContent;
       window.lastRelease = start;
       let commit;
@@ -446,6 +448,103 @@ try {
     await press('ArrowRight');
     await press('ArrowRight');
     assert.equal(await evaluate(active), 'shelf:s0');
+    if (mode === 'pacing' || mode === 'pacing-short') {
+      // Isolate switching cost from downloads. A retained grid and a new grid
+      // should respond at similar times, without revealing passed shelves.
+      await until(() => served.size === media.length, 'background preload', 60000);
+      const before = imageRequests;
+      await evaluate(`window.tvRuns.length = window.keyRuns.length = 0;
+        window.shown = [];
+        new MutationObserver(() => shown.push(${title})).observe(
+          document.getElementById('tv-shelf-title'), {childList:true, characterData:true, subtree:true}
+        );`);
+      const steps = [];
+      let index = 0;
+      for (const direction of [...Array(8).fill(1), -1, 1, -1, 1, -1, 1, -1, 1]) {
+        index += direction;
+        await press(direction > 0 ? 'ArrowDown' : 'ArrowUp');
+        await until(() => evaluate('tvRuns.length > ' + steps.length), 'preview ready');
+        const sample = await evaluate('tvRuns.at(-1)');
+        assert.equal(sample.name, 'Shelf ' + index);
+        assert.equal(await evaluate(active), 'shelf:s' + index);
+        steps.push(sample);
+      }
+      const keys = await evaluate('keyRuns.slice()');
+      const bursts = [];
+      // Time the gaps inside the browser, avoiding a CDP round trip per tap.
+      for (const [direction, gap] of [[1, 100], [-1, 100], [1, 65], [-1, 65]]) {
+        const start = await metrics();
+        const burst = await evaluate(`(async () => {
+          window.keyRuns.length = window.shown.length = 0;
+          const key = '${direction > 0 ? 'ArrowDown' : 'ArrowUp'}';
+          const gaps = [];
+          // Sample continuously so headless Chrome does not coalesce idle
+          // timers between taps. Keep the actual input and frame gaps.
+          const frames = [];
+          let lastFrame = performance.now();
+          let frameId;
+          function sampleFrame() {
+            const now = performance.now();
+            frames.push(now - lastFrame);
+            lastFrame = now;
+            frameId = requestAnimationFrame(sampleFrame);
+          }
+          frameId = requestAnimationFrame(sampleFrame);
+          let previous;
+          for (let i = 1; i <= 7; i++) {
+            if (previous) {
+              await new Promise(resolve => setTimeout(resolve, ${gap}));
+              gaps.push(performance.now() - previous);
+            }
+            document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
+            if (${active} !== 'shelf:s' + (${index} + ${direction} * i)) throw Error('Incorrect rail focus');
+            document.activeElement.dispatchEvent(new KeyboardEvent('keyup', {key, bubbles:true}));
+            previous = performance.now();
+          }
+          cancelAnimationFrame(frameId);
+          for (let frame = 0; frame < 180; frame++) {
+            await new Promise(requestAnimationFrame);
+            if (${title} === 'Shelf ${index + direction * 7}' && ${ready}) {
+              return {gap:${gap}, gaps, frames, keys:keyRuns.slice(), shown:shown.slice(), ready:performance.now()-previous};
+            }
+          }
+          throw Error('Burst did not settle');
+        })()`);
+        index += direction * 7;
+        const end = await metrics();
+        assert.deepEqual(burst.shown, ['Shelf ' + index], 'Only the destination should appear during rapid taps');
+        bursts.push({ ...burst, taskMs: (end.TaskDuration - start.TaskDuration) * 1000 });
+      }
+      // Keep the key down past the scroll boundary and reverse to the
+      // starting shelf. Every intermediate link must have visible focus.
+      await evaluate('window.keyRuns.length = window.shown.length = 0');
+      const scrollStart = await metrics();
+      for (const direction of [1, -1]) {
+        for (let i = 0; i < 15; i++) {
+          index += direction;
+          await keyEvent(direction > 0 ? 'ArrowDown' : 'ArrowUp', 'rawKeyDown');
+          assert.equal(await evaluate(active), 'shelf:s' + index);
+          assert(await evaluate(`(() => {
+            const link = document.activeElement;
+            const bounds = link.getBoundingClientRect();
+            const rail = link.closest('nav').getBoundingClientRect();
+            return bounds.top >= rail.top - 1 && bounds.bottom <= rail.bottom + 1
+              && getComputedStyle(link).outlineStyle !== 'none';
+          })()`), 'Focused shelf should be outlined and in view');
+          await delay(50);
+        }
+      }
+      await keyEvent('ArrowDown', 'keyUp');
+      await keyEvent('ArrowUp', 'keyUp');
+      const scrollEnd = await metrics();
+      const scroll = await evaluate('({keys:keyRuns.slice(), shown:shown.slice()})');
+      scroll.work = Object.fromEntries(Object.keys(scrollEnd).map((key) => [key, scrollEnd[key] - scrollStart[key]]));
+      assert.equal(scroll.keys.length, 30);
+      assert.deepEqual(scroll.shown, []);
+      assert.equal(imageRequests, before);
+      console.log(JSON.stringify({ cpu:Number(cpu), fresh:steps.slice(0, 8), retained:steps.slice(8), keys, bursts, scroll }, null, 2));
+      return;
+    }
     if (mode === 'focus') {
       // Left should enter the destination even if its preview is already decoding.
       await press('ArrowDown');

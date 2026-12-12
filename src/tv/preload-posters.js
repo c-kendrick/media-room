@@ -3,6 +3,17 @@ import { prefersReducedData } from '../poster-observer.js';
 const PRELOAD_CONCURRENCY = 8;
 const KNOWN_ARTWORK = new Set(['image.tmdb.org', 'covers.openlibrary.org', 'books.google.com', 'books.googleusercontent.com', 'cdn2.steamgriddb.com']);
 
+export function preloadUrl(item, getPosterUrl) {
+  if (!item.poster_url) return;
+  try {
+    const url = new URL(getPosterUrl(item.poster_url), document.baseURI);
+    // Custom artwork hosts are contacted only when their posters are shown.
+    if (url.origin === location.origin || (url.protocol === 'https:' && KNOWN_ARTWORK.has(url.hostname))) {
+      return url.href;
+    }
+  } catch { /* The normal poster can handle invalid URLs. */ }
+}
+
 // Resolve URLs as download slots open. The first eight requests can start
 // without parsing the rest of a large library on the navigation thread.
 function* posterUrls(pages, getPosterUrl) {
@@ -14,15 +25,10 @@ function* posterUrls(pages, getPosterUrl) {
     visited.add(page);
     for (const row of page) {
       for (const item of row) {
-        if (!item.poster_url) continue;
-        try {
-          const url = new URL(getPosterUrl(item.poster_url), document.baseURI);
-          // Custom artwork hosts are contacted only when their posters are shown.
-          const trusted = url.origin === location.origin || (url.protocol === 'https:' && KNOWN_ARTWORK.has(url.hostname));
-          if (!trusted || urls.has(url.href)) continue;
-          urls.add(url.href);
-          yield url.href;
-        } catch { /* The normal poster can handle invalid URLs. */ }
+        const url = preloadUrl(item, getPosterUrl);
+        if (!url || urls.has(url)) continue;
+        urls.add(url);
+        yield url;
       }
     }
   }
