@@ -2361,8 +2361,8 @@ test('TV shows lower shelves in spare space and keeps directional focus on the a
   const [tv, styles] = await Promise.all([read('src/tv/TvRoom.jsx'), read('src/tv/tv.css')]);
   assert.match(tv, /new ResizeObserver\(measure\)/);
   assert.match(tv, /renderShelfRows\(shelf, rows, activePage, true\)/);
-  assert.match(tv, /shelves\.slice\(shelfIndex \+ 1, shelfIndex \+ 1 \+ lowerShelfCapacity\)/);
-  assert.match(tv, /renderShelfRows\(entry, pages\[page\], page, false\)/);
+  assert.match(tv, /if \(loading \|\| index < 0 \|\| usesTwoRows\(shelfPages\.get\(shelfId\)\)\) return EMPTY_ITEMS/);
+  assert.match(tv, /renderShelfRows\(preview, pages\[page\], page, false\)/);
   assert.match(styles, /\.tv-lower-shelves \{[^}]*overflow: clip/);
 });
 

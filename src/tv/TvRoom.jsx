@@ -24,6 +24,11 @@ function setKey(scope, shelfId, page) {
   return JSON.stringify([scope, shelfId, page]);
 }
 
+function usesTwoRows(pages) {
+  // The first set is full if there are enough items for two rows anywhere on the shelf.
+  return Boolean(pages?.[0]?.[1]?.length);
+}
+
 function artworkImages(grid) {
   return [...(grid?.querySelectorAll('.tv-shelf-artwork') || [])];
 }
@@ -53,6 +58,7 @@ export default function TvRoom({
   const pendingShelfPreview = useRef(null);
   const artworkRequest = useRef(null);
   const stagedPosterGrid = useRef(null);
+  const stagedLowerShelfArea = useRef(null);
   const shelfScrollKeys = useRef(new Set());
   const searchOrigin = useRef('left:search');
   const lastLeft = useRef('left:search');
@@ -105,11 +111,18 @@ export default function TvRoom({
   const rows = segments[activePage] || [];
   const hasPosters = rows.some((row) => row.length);
   const currentSetKey = setKey(key, shelf?.shelf_id, activePage);
-  const hasTwoRows = Boolean(rows[1]?.length);
-  const hasLowerShelves = !loading && shelfIndex + 1 < shelves.length;
+  const hasTwoRows = usesTwoRows(segments);
+  const hasLowerShelves = !loading && !hasTwoRows && shelfIndex + 1 < shelves.length;
+  const previewCount = preloadArtwork ? Math.max(1, lowerShelfCapacity) : lowerShelfCapacity;
   const libraries = useMemo(() => sortLibraries((data.libraries || []).filter((entry) => !entry.deleted_at)), [data.libraries]);
   const choices = data.mainWatchlist ? clubs : libraries;
   const selectedChoice = data.mainWatchlist ? selectedClubId : library?.id;
+
+  function lowerPreviews(shelfId, count) {
+    const index = shelves.findIndex((entry) => entry.shelf_id === shelfId);
+    if (loading || index < 0 || usesTwoRows(shelfPages.get(shelfId))) return EMPTY_ITEMS;
+    return shelves.slice(index + 1, index + 1 + count);
+  }
 
   const preloadLibrary = useEffectEvent(() => {
     const byDistance = shelves.map((_, index) => index)
@@ -155,9 +168,8 @@ export default function TvRoom({
   }, [key, search, panel, modalOpen, loading, shelfPages, cancelArtworkSwap]);
 
   useLayoutEffect(() => {
-    const grid = stagedPosterGrid.current;
-    if (!stagedSet || !grid) return;
-    const images = artworkImages(grid);
+    if (!stagedSet) return;
+    const images = [...artworkImages(stagedPosterGrid.current), ...artworkImages(stagedLowerShelfArea.current)];
     // Commit after the current layout effects restore focus to the outgoing set.
     const timer = window.setTimeout(stagedSet.commit, ARTWORK_SWAP_TIMEOUT_MS);
     void Promise.all(images.map(prepareShelfPoster)).then(stagedSet.commit);
@@ -170,7 +182,7 @@ export default function TvRoom({
     cancelArtworkSwap();
 
     function commitPosition() {
-      if (preloadArtwork && hasPosters && id !== currentSetKey) {
+      if (preloadArtwork && (hasPosters || hasLowerShelves) && id !== currentSetKey) {
         const previous = { scope: key, id: currentSetKey, shelfId: shelf.shelf_id, page: activePage };
         setRecentSets((recent) => [
           previous, ...recent.filter((entry) => entry.scope === key && entry.id !== id && entry.id !== previous.id),
@@ -179,14 +191,19 @@ export default function TvRoom({
       apply();
     }
 
-    const nextRows = shelfPages.get(shelfId)?.[page];
-    if (!preloadArtwork || loading || id === currentSetKey || !nextRows?.some((row) => row.some((item) => item.poster_url))) {
+    const hasActiveArtwork = shelfPages.get(shelfId)?.[page]?.some((row) => row.some((item) => item.poster_url));
+    const hasPreviews = lowerPreviews(shelfId, 1).length > 0;
+    if (!preloadArtwork || loading || id === currentSetKey || (!hasActiveArtwork && !hasPreviews)) {
       commitPosition();
       return;
     }
 
-    const retainedGrid = root.current?.querySelector(`[data-tv-set="${CSS.escape(id)}"]`);
-    if (retainedGrid && artworkImages(retainedGrid).every((image) => image.dataset.tvArtwork)) {
+    const selectorId = CSS.escape(id);
+    const retainedGrid = root.current?.querySelector(`[data-tv-set="${selectorId}"]`);
+    const retainedPreviews = root.current?.querySelector(`[data-tv-lower-set="${selectorId}"]`);
+    const retainedImages = [...artworkImages(retainedGrid), ...artworkImages(retainedPreviews)];
+    if ((!hasActiveArtwork || retainedGrid) && (!hasPreviews || retainedPreviews)
+      && retainedImages.every((image) => image.dataset.tvArtwork)) {
       commitPosition();
       return;
     }
@@ -210,9 +227,10 @@ export default function TvRoom({
     const body = grid.parentElement;
     const measure = () => {
       // Reserve each row's tallest combination of labels, reactions and metadata.
-      const detailsHeight = [...grid.children].reduce((sum, row) => sum + Math.max(
+      const [firstRowDetails, secondRowDetails = firstRowDetails] = [...grid.children].map((row) => Math.max(
         ...[...row.children].map((card) => card.getBoundingClientRect().height - card.querySelector('.tv-cover').getBoundingClientRect().height),
-      ), 0);
+      ));
+      const detailsHeight = firstRowDetails + secondRowDetails;
       const rowGap = parseFloat(getComputedStyle(grid).rowGap);
       const controlHeight = control.offsetHeight + parseFloat(getComputedStyle(control).marginTop);
       const coverHeight = Math.max(0, Math.floor((body.clientHeight - controlHeight - rowGap - detailsHeight) / 2));
@@ -224,7 +242,7 @@ export default function TvRoom({
     return () => observer.disconnect();
   }, [activePage, hasTwoRows, search, shelf?.shelf_id]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (search || !hasLowerShelves) return;
     const region = lowerShelfArea.current;
     if (!region) return;
@@ -236,7 +254,7 @@ export default function TvRoom({
     const observer = new ResizeObserver(measure);
     observer.observe(region);
     return () => observer.disconnect();
-  }, [hasLowerShelves, search]);
+  }, [currentSetKey, hasLowerShelves, search]);
 
   function moveFocus(id, afterRender = false) {
     cancelArtworkSwap();
@@ -531,7 +549,7 @@ export default function TvRoom({
     return segment.map((row, rowIndex) => row.length > 0 && <div className="tv-poster-row" key={rowIndex}>
       {row.map((item, column) => renderPoster(item, itemFocusId(item), active ? () => onOpenItem(item.item_id, entry.shelf_id) : null, {
         slot: active ? column : undefined,
-        prepareArtwork: active && preloadArtwork,
+        prepareArtwork: preloadArtwork,
         hidden,
         rank: entry.numbered ? page * 14 + rowIndex * 7 + column + 1 : null,
         date: entry.datedItems ? formatLoggedDate(item.logged_on) : '',
@@ -540,7 +558,7 @@ export default function TvRoom({
   }
 
   const mountedSets = new Map();
-  if (hasPosters) mountedSets.set(currentSetKey, { id: currentSetKey, shelfId: shelf.shelf_id, page: activePage });
+  if (shelf) mountedSets.set(currentSetKey, { id: currentSetKey, shelfId: shelf.shelf_id, page: activePage });
   for (const entry of [stagedSet, ...recentSets]) {
     if (entry?.scope === key && !mountedSets.has(entry.id)) mountedSets.set(entry.id, entry);
   }
@@ -589,7 +607,7 @@ export default function TvRoom({
               if (!setShelf || !setRows?.some((row) => row.length)) return null;
               return <div key={entry.id} className="tv-poster-grid" hidden={!visible}
                 ref={visible ? activePosterGrid : entry.id === stagedSet?.id ? stagedPosterGrid : null}
-                data-tv-set={entry.id} data-rows={setRows[1]?.length ? 2 : 1}>
+                data-tv-set={entry.id} data-rows={usesTwoRows(shelfPages.get(entry.shelfId)) ? 2 : 1}>
                 {visible ? renderShelfRows(shelf, rows, activePage, true) : renderShelfRows(setShelf, setRows, entry.page, true, true)}
               </div>;
             })}
@@ -604,17 +622,24 @@ export default function TvRoom({
               <span>{segments.length ? `Set ${activePage + 1} of ${segments.length}` : 'No sets'}</span>
               <ChevronRight className={activePage + 1 >= segments.length ? 'tv-unavailable' : undefined} aria-hidden="true" />
             </button>
-            {hasLowerShelves && <div className="tv-lower-shelves" ref={lowerShelfArea} role="region" aria-label="Lower shelves">
-              {shelves.slice(shelfIndex + 1, shelfIndex + 1 + lowerShelfCapacity).map((entry) => {
-                const pages = shelfPages.get(entry.shelf_id) || EMPTY_PAGES;
-                const page = shelfPage(pages, position.shelves?.[entry.shelf_id]?.page);
-                return <section className="tv-lower-shelf" key={entry.shelf_id}>
-                  {entry.ownerName && <span className="tv-nav-label">{entry.ownerName}</span>}
-                  <h2>{entry.name}</h2>
-                  {pages[page] && <div className="tv-poster-grid">{renderShelfRows(entry, pages[page], page, false)}</div>}
-                </section>;
-              })}
-            </div>}
+            {[...mountedSets.values()].map((entry) => {
+              const previews = lowerPreviews(entry.shelfId, Math.max(1, previewCount));
+              if (!previews.length) return null;
+              const visible = entry.id === currentSetKey;
+              return <div key={entry.id} className="tv-lower-shelves" hidden={!visible} data-tv-lower-set={entry.id}
+                ref={visible ? lowerShelfArea : entry.id === stagedSet?.id ? stagedLowerShelfArea : null}
+                role="region" aria-label="Lower shelves">
+                {previews.slice(0, previewCount).map((preview, index) => {
+                  const pages = shelfPages.get(preview.shelf_id);
+                  const page = shelfPage(pages, position.shelves?.[preview.shelf_id]?.page);
+                  return <section className="tv-lower-shelf" key={preview.shelf_id} hidden={visible && index >= lowerShelfCapacity}>
+                    {preview.ownerName && <span className="tv-nav-label">{preview.ownerName}</span>}
+                    <h2>{preview.name}</h2>
+                    {pages[page] && <div className="tv-poster-grid">{renderShelfRows(preview, pages[page], page, false)}</div>}
+                  </section>;
+                })}
+              </div>;
+            })}
           </div>
         </section>
       </main>

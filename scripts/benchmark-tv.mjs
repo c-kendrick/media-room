@@ -1,4 +1,4 @@
-// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|preload|web]
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|preload|preview|web]
 // Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
 // Only the temporary loopback server supplies data and artwork.
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
 if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
-assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'preload', 'web'].includes(mode), 'Unknown scenario');
+assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'web'].includes(mode), 'Unknown scenario');
 assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
 const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
 const shelves = Array.from({ length: 24 }, (_, s) => ({
@@ -22,7 +22,7 @@ const shelves = Array.from({ length: 24 }, (_, s) => ({
   position: s,
 }));
 const media = shelves.flatMap(({ shelf_id }, s) =>
-  Array.from({ length: 42 }, (_, i) => ({
+  Array.from({ length: mode === 'preview' ? [7, 21, 7, 7][s] || 0 : 42 }, (_, i) => ({
     item_id: s + '-' + i,
     title: 'Film ' + s + ' / ' + i,
     type: 'film',
@@ -236,6 +236,50 @@ try {
       await evaluate('document.querySelector(".media-card-open").click()');
       await until(() => evaluate('!!document.querySelector(".media-drawer")'), 'web drawer');
       console.log(JSON.stringify(state));
+    }
+  } else if (mode === 'preview') {
+    await call('Page.addScriptToEvaluateOnNewDocument', {
+      // Clear the old viewport's shelf position after its pagehide save.
+      source: `if (location.origin === ${JSON.stringify(base)}) localStorage.clear();`,
+    });
+    for (const [width, height] of [[1920, 1080], [390, 844]]) {
+      await call('Page.navigate', { url: 'about:blank' });
+      await call('Network.clearBrowserCache');
+      await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+      served.clear();
+      await call('Page.navigate', { url: base + '/tv/' });
+      const lower = '.tv-lower-shelves:not([hidden]) .tv-lower-shelf:not([hidden])';
+      const lowerImages = `[...document.querySelectorAll('${lower}:first-child img')]`;
+      await until(() => evaluate(`${title} === 'Shelf 0'
+        && ${lowerImages}.length === 14 && ${lowerImages}.every(i => i.dataset.tvArtwork === 'ready')`), 'opening shelf and preview');
+      assert.equal(await evaluate(`document.querySelector('${lower} h2').textContent`), 'Shelf 1');
+
+      await evaluate('document.querySelectorAll(".tv-shelf-link")[1].click()');
+      await until(() => evaluate(`${title} === 'Shelf 1' && ${ready}`), 'two-row shelf');
+      assert.equal(await evaluate(`document.querySelector('${lower}') === null`), true);
+      const footerTop = 'document.querySelector(".tv-set-control").getBoundingClientRect().top';
+      const controlTop = await evaluate(footerTop);
+      await evaluate('document.querySelector(".tv-set-control").click()');
+      await until(() => evaluate(`${images}.length === 7 && ${images}[0].src.endsWith('/1-14.jpg')`), 'hanging final row');
+      assert.equal(await evaluate('document.querySelector(".tv-shelf-body").dataset.twoRows'), 'true');
+      assert.equal(await evaluate(`${images}[0].closest('.tv-poster-grid').dataset.rows`), '2');
+      assert.equal(await evaluate(`document.querySelector('${lower}') === null`), true);
+      assert(Math.abs(await evaluate(footerTop) - controlTop) <= 1);
+
+      // On the first frame of the incoming one-row shelf, its first lower preview is ready too.
+      const firstFrame = await evaluate(`(async () => {
+        document.querySelectorAll('.tv-shelf-link')[2].click();
+        for (let frame = 0; frame < 180; frame++) {
+          await new Promise(requestAnimationFrame);
+          if (${title} !== 'Shelf 2') continue;
+          const posters = ${lowerImages};
+          return { name: document.querySelector('${lower} h2')?.textContent,
+            count: posters.filter(image => image.dataset.tvArtwork === 'ready').length };
+        }
+        throw new Error('One-row shelf did not become visible');
+      })()`);
+      assert.deepEqual(firstFrame, { name: 'Shelf 3', count: 7 });
+      console.log(JSON.stringify({ width, height, firstFrame, finalSetKeepsTwoRowLayout: true }));
     }
   } else if (mode === 'preload') {
     for (const [width, height] of [[1920, 1080], [390, 844]]) {
