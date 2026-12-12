@@ -170,25 +170,6 @@ try {
   // Each sample starts at the actual DOM event. rAF samples are pre-paint opportunities.
   await call('Page.addScriptToEvaluateOnNewDocument', {
     source: `window.tvRuns = []; window.keyRuns = [];
-    window.posterPaint = {};
-    if (PerformanceObserver.supportedEntryTypes.includes('element')) {
-      new PerformanceObserver(list => {
-        for (const entry of list.getEntries()) {
-          if (entry.identifier && entry.renderTime) posterPaint[entry.identifier] ??= entry.renderTime;
-        }
-      }).observe({type:'element', buffered:true});
-      new MutationObserver(records => {
-        for (const record of records) {
-          for (const node of record.addedNodes) {
-            if (node.nodeType !== 1) continue;
-            const images = node.matches('img') ? [node] : node.querySelectorAll('img');
-            for (const image of images) {
-              if (image.closest('.tv-shelf-body > .tv-poster-grid')) image.setAttribute('elementtiming', image.src);
-            }
-          }
-        }
-      }).observe(document,{childList:true,subtree:true});
-    }
     let keyStart, previous;
     window.addEventListener('keydown', e => {
       if (!e.key.startsWith('Arrow')) return;
@@ -206,6 +187,7 @@ try {
     window.addEventListener('keyup',e => {
       if (!['ArrowUp','ArrowDown'].includes(e.key) || !document.activeElement.matches('.tv-shelf-link')) return;
       const start = performance.now(), name = document.activeElement.textContent;
+      window.lastRelease = start;
       let commit;
       function sample(){
         if (${title} === name){
@@ -260,6 +242,38 @@ try {
     await press('ArrowRight');
     assert.equal(await evaluate(active), 'shelf:s0');
     const samples = [];
+    const screenshots = [];
+    // Sample the deterministic textured artwork separately from the latency test.
+    // The capture itself can add delay, so record a time bracket for each frame.
+    async function sampleArtwork(targetMs) {
+      await delay(targetMs);
+      const before = await evaluate(`({time:performance.now()-lastRelease, title:${title},
+        positions:${images}.map(image => {
+          const r = image.getBoundingClientRect();
+          return [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
+        })})`);
+      const { data } = await call('Page.captureScreenshot', { format: 'jpeg', quality: 80 });
+      const end = await evaluate('performance.now()-lastRelease');
+      const textured = await evaluate(`(async () => {
+        const image = new Image();
+        image.src = 'data:image/jpeg;base64,${data}';
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 16;
+        const context = canvas.getContext('2d', {willReadFrequently:true});
+        return ${JSON.stringify(before.positions)}.filter(([x,y]) => {
+          context.drawImage(image, x-8, y-8, 16, 16, 0, 0, 16, 16);
+          const pixels = context.getImageData(0,0,16,16).data;
+          let min = 255, max = 0;
+          for (let i=0; i<pixels.length; i+=4) {
+            min = Math.min(min,pixels[i]);
+            max = Math.max(max,pixels[i]);
+          }
+          return max-min > 30;
+        }).length;
+      })()`);
+      screenshots.push({targetMs, start:before.time, end, title:before.title, textured});
+    }
     const before = await metrics();
     for (const [direction, count] of ['shelves', 'paint'].includes(mode)
       ? [
@@ -269,20 +283,13 @@ try {
       : []) {
       for (let i = 0; i < count; i++) {
         await press(direction);
+        if (mode === 'paint' && direction === 'ArrowDown') await sampleArtwork([600,800,1000,1200][i%4]);
         await until(() => evaluate('tvRuns.length > ' + samples.length), 'destination artwork');
         samples.push(await evaluate('tvRuns.at(-1)'));
-        if (mode === 'paint' && direction === 'ArrowDown') await delay(800);
+
       }
     }
     const after = await metrics();
-    // Same-origin Element Timing is available on some Chromium builds. Require
-    // every image and report missing coverage explicitly rather than estimating it.
-    const paints = await evaluate('posterPaint');
-    for (const sample of samples.slice(0, 8)) {
-      const shelf = Number(sample.name.split(' ')[1]);
-      const times = Array.from({ length: 14 }, (_, i) => paints[base + '/art/' + shelf + '-' + i + '.jpg']);
-      sample.allRendered = times.every((t) => t >= sample.start) ? Math.max(...times) - sample.start : null;
-    }
     const work = Object.fromEntries(Object.keys(after).map((key) => [key, after[key] - before[key]]));
     await press('ArrowLeft');
     await press('ArrowDown');
@@ -300,7 +307,7 @@ try {
     assert(posterKeys.every((k) => k.changed));
     const search = {};
     const stress = {};
-    if (['stress','dwell','reduced'].includes(mode)) {
+    if (['stress', 'dwell', 'reduced'].includes(mode)) {
       const move = async (key, expected) => {
         await press(key);
         await until(() => evaluate(`${active} === ${JSON.stringify(expected)}`), expected);
@@ -454,6 +461,8 @@ try {
           revisits: samples.length && shelfStats(samples.slice(8)),
           posterKeyHandler: summary(posterKeys.map((k) => k.handler)),
           posterKeyFrame: summary(posterKeys.map((k) => k.frame)),
+          mode,
+          screenshots,
           samples,
           posterKeys,
         },
