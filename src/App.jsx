@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bell,
@@ -342,6 +342,7 @@ async function openRandomMedia(pool, originShelfId, { data, prepareDetails, open
 }
 
 const TvRoom = lazy(() => import('./tv/TvRoom.jsx'));
+const TvCardDetails = memo(MediaCardDetails);
 
 function Button({ children, className, icon: Icon, type = 'button', ...props }) {
   return (
@@ -2008,7 +2009,7 @@ export default function App({ tv = false } = {}) {
           modalOpen={Boolean(selectedMedia || accountOpen || recoveryOpen || fightClubPrompt)}
           getSearchText={mediaSearchText} getTags={mediaDisplayTags} getSection={mediaSection} getTitle={cleanImportedMediaTitle}
           getPosterUrl={cardPosterUrl} Poster={ProgressivePoster}
-          CardDetails={MediaCardDetails}
+          CardDetails={TvCardDetails}
           onRandom={(pool, shelfId) => openRandomMedia(pool, shelfId, {
             data: dataRef.current,
             prepareDetails: () => ensureSectionDetails(dataRef.current?.selectedLibrary?.type || rememberedSection.current),
@@ -3411,11 +3412,26 @@ function ProgressivePoster({ src, alt, eager = false }) {
   return <img ref={imageRef} src={shouldLoad ? src : undefined} alt={alt} loading={eager ? 'eager' : 'lazy'} fetchPriority={eager ? 'high' : 'auto'} decoding="async" />;
 }
 
+// Non-interactive TV cards only need two clipped halves for a fractional star.
+function TvCardRating({ value, title }) {
+  const rating = normalizeStarRating(value);
+  return <span className="star-rating is-read-only" role="img" aria-label={`${title} rating: ${rating ? `${rating} out of 5` : 'not rated'}`}>
+    {[1, 2, 3, 4, 5].map((star) => rating === star - 0.5 ? [
+      <span className="star-half is-filled" data-side="left" key={star - 0.5} />,
+      <span className="star-half" data-side="right" key={star} />,
+    ] : <span className={cls('star-half', star <= rating && 'is-filled')} data-side="both" key={star} />)}
+  </span>;
+}
+
 function MediaCardDetails({ item, title, loggedDate, canRate = false, onRate, readOnly = false, currentUserId = item.reactionControl?.currentUserId }) {
   const tags = mediaCardDisplayTags(item);
   const Metadata = readOnly ? 'div' : 'button';
   return <>
-      <div className="media-card-rating-row"><StarRating value={item.star_rating} editable={!readOnly && canRate} pending={item.starRatingPending} onChange={onRate} label={`${title} rating`} /><ReactionControls item={item} {...item.reactionControl} readOnly={readOnly} currentUserId={currentUserId} /></div>
+      <div className="media-card-rating-row">
+        {readOnly ? <TvCardRating value={item.star_rating} title={title} />
+          : <StarRating value={item.star_rating} editable={!readOnly && canRate} pending={item.starRatingPending} onChange={onRate} label={`${title} rating`} />}
+        <ReactionControls item={item} {...item.reactionControl} readOnly={readOnly} currentUserId={currentUserId} />
+      </div>
       <Metadata className={cls('media-card-meta', !readOnly && 'media-card-open-meta')} {...(readOnly ? {} : { type: 'button', title: 'Open item' })}>
         {loggedDate && <time className="media-logged-date" dateTime={item.logged_on}>{loggedDate}</time>}
         {tags.length > 0 && (
