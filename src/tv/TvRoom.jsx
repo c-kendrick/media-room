@@ -198,6 +198,15 @@ export default function TvRoom({
   }, [key, search, panel, modalOpen, loading, shelfPages, cancelArtworkSwap]);
 
   useLayoutEffect(() => {
+    // Start a new two-row grid at the last known cover size. Still measure
+    // its actual metadata, header and viewport before displaying the result.
+    const grid = stagedPosterGrid.current;
+    if (grid?.dataset.rows === '2') {
+      const previous = activePosterGrid.current?.querySelector('.tv-cover')?.style.getPropertyValue('--tv-cover-height');
+      if (previous) {
+        for (const cover of grid.querySelectorAll('.tv-cover')) cover.style.setProperty('--tv-cover-height', previous);
+      }
+    }
     if (!stagedSet?.commit) return;
     const images = [...artworkImages(stagedPosterGrid.current), ...artworkImages(stagedLowerShelfArea.current)];
     // Commit after the current layout effects restore focus to the outgoing set.

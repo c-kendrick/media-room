@@ -6,10 +6,25 @@ const DIALOG = '.media-drawer, .account-dialog, .fight-club-dialog, .media-edit-
 const REMOTE_REPEAT_MS = 95;
 const POSTER_REPEAT_MS = 65;
 
+function visible(element) {
+  return !element.closest('[inert], [hidden]') && element.getClientRects().length > 0
+    && getComputedStyle(element).visibility !== 'hidden';
+}
+
 export function visibleControls(container) {
-  return [...(container?.querySelectorAll(CONTROL) || [])].filter((element) =>
-    !element.closest('[inert], [hidden]') && element.getClientRects().length > 0
-    && getComputedStyle(element).visibility !== 'hidden');
+  return [...(container?.querySelectorAll(CONTROL) || [])].filter(visible);
+}
+
+// The ordered panels follow DOM order, including the header and footer.
+// Inspect only the path to the next eligible control, even across containers.
+function adjacentControl(scope, active, direction) {
+  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_ELEMENT, {
+    acceptNode: (node) => node.matches(CONTROL) && visible(node)
+      ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+  });
+  if (!scope.contains(active) || !active.matches(CONTROL) || !visible(active)) return walker.nextNode();
+  walker.currentNode = active;
+  return direction === 'Down' ? walker.nextNode() : walker.previousNode();
 }
 
 export function focusControl(element) {
@@ -115,15 +130,15 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
       lastMoveAt.current = now;
       if (!modalOpen && !layer && onDirection(direction, focus.current)) return;
       const scope = modalOpen ? findDialog() : layer?.current;
+      if (orderedLayer && !modalOpen && scope && (direction === 'Up' || direction === 'Down')) {
+        focusControl(adjacentControl(scope, active, direction));
+        return;
+      }
       const searchPoints = scope?.matches('.tv-search-layer') ? searchControlPoints(scope, active) : null;
       const controls = searchPoints ? searchPoints.map(({ element }) => element) : visibleControls(scope);
       if (!controls.includes(active)) {
         if (controls.length) focusControl(controls[0]);
         else if (!modalOpen) restoreFocus();
-        return;
-      }
-      if (orderedLayer && !modalOpen && (direction === 'Up' || direction === 'Down')) {
-        focusControl(controls[controls.indexOf(active) + (direction === 'Down' ? 1 : -1)]);
         return;
       }
       const section = direction === 'Down' && scope?.matches('.media-drawer') ? drawerDownTarget(active, controls) : null;
