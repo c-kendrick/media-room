@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
 import { pairedShelfSegments, SHELF_SET_SIZE } from '../shelf-order.js';
-import { posterPrefetchMargin, REDUCED_DATA_POSTER_PREFETCH_MARGIN } from '../poster-observer.js';
+import { prefersReducedData } from '../poster-observer.js';
 import { sortLibraries } from '../library-system.js';
 import { formatLoggedDate } from '../logged-date.js';
 import { itemFocusId, moveShelfItem } from './navigation.js';
@@ -15,6 +15,31 @@ const DEFAULT_POSITION = { shelfId: null, shelves: {} };
 const EMPTY_ITEMS = [];
 const SHELF_PREVIEW_DELAY_MS = 350;
 const SHELF_KEY_RELEASE_FALLBACK_MS = 1200;
+const TAP_WARM_DELAY_MS = 35;
+const BURST_WARM_DELAY_MS = 240;
+const KNOWN_ARTWORK = new Set(['image.tmdb.org', 'covers.openlibrary.org', 'books.google.com', 'books.googleusercontent.com', 'cdn2.steamgriddb.com']);
+
+function warmShelfPage(items, savedPage, getPosterUrl) {
+  const size = SHELF_SET_SIZE * 2;
+  const last = Math.ceil(items.length / size) - 1;
+  const page = Math.max(0, Math.min(Number.isInteger(savedPage) ? savedPage : 0, last));
+  const urls = new Set();
+  for (const item of items.slice(page * size, (page + 1) * size)) {
+    if (!item.poster_url) continue;
+    const src = getPosterUrl(item.poster_url);
+    // Do not contact arbitrary custom poster hosts on a speculative navigation.
+    try {
+      const url = new URL(src, document.baseURI);
+      if (url.origin === location.origin || (url.protocol === 'https:' && KNOWN_ARTWORK.has(url.hostname))) urls.add(src);
+    } catch { /* Let the normal poster handle invalid URLs. */ }
+  }
+  return Array.from(urls, url => {
+    const image = new Image();
+    image.fetchPriority = 'low';
+    image.src = url;
+    return image;
+  });
+}
 
 function readPosition(key) {
   try { return JSON.parse(localStorage.getItem(key)) || DEFAULT_POSITION; }
@@ -35,6 +60,8 @@ export default function TvRoom({
   const activePosterGrid = useRef(null);
   const setControl = useRef(null);
   const pendingShelfPreview = useRef(null);
+  const lastShelfRelease = useRef(-Infinity);
+  const edgeTimer = useRef(null);
   const shelfScrollKeys = useRef(new Set());
   const searchOrigin = useRef('left:search');
   const lastLeft = useRef('left:search');
@@ -88,11 +115,40 @@ export default function TvRoom({
   const choices = data.mainWatchlist ? clubs : libraries;
   const selectedChoice = data.mainWatchlist ? selectedClubId : library?.id;
 
-  const cancelShelfPreview = useCallback(() => {
+  function warmDestination(shelfId) {
+    const saved = (latestPositions.current.get(key) || position).shelves?.[shelfId]?.page;
+    return warmShelfPage(shelfItems.get(shelfId) || EMPTY_ITEMS, saved, getPosterUrl);
+  }
+
+  // Only predict an adjacent shelf when the user reaches its boundary by D-pad.
+  // Wait through fast repeats and give the visible shelf first use of the network.
+  function warmAtEdge(event) {
+    const id = event.target.dataset.tvFocus;
+    const step = id === 'sets' && event.key === 'ArrowDown' ? 1
+      : id === 'pick' && event.key === 'ArrowUp' ? -1 : 0;
+    const next = shelves[shelfIndex + step];
+    if (!step || !next || prefersReducedData()) return;
+    window.clearTimeout(edgeTimer.current);
+    edgeTimer.current = window.setTimeout(() => {
+      if (document.hidden || document.activeElement !== event.target) return;
+      const visible = activePosterGrid.current?.querySelectorAll('img') || [];
+      if ([...visible].every(image => image.complete)) warmDestination(next.shelf_id);
+    }, 120);
+  }
+
+  useLayoutEffect(() => () => window.clearTimeout(edgeTimer.current),
+    [key, shelf, activePage, search, panel, modalOpen, shelfItems]);
+
+  const cancelShelfPreview = useCallback((commit = false) => {
     const pending = pendingShelfPreview.current;
     if (pending) {
       window.clearTimeout(pending.timer);
       window.clearTimeout(pending.warmTimer);
+      if (!commit) {
+        for (const image of pending.images || []) {
+          if (!image.complete) image.removeAttribute('src');
+        }
+      }
     }
     pendingShelfPreview.current = null;
     return pending?.shelfId;
@@ -106,6 +162,16 @@ export default function TvRoom({
       cancelShelfPreview();
     }
   }, [key, search, panel, modalOpen, shelves, cancelShelfPreview]);
+
+  useLayoutEffect(() => {
+    const grid = activePosterGrid.current;
+    if (!grid || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const animation = grid.animate([
+      { opacity: .6, transform: 'translateY(.16em)' },
+      { opacity: 1, transform: 'translateY(0)' },
+    ], { duration: 150, easing: 'ease-out' });
+    return () => animation.cancel();
+  }, [activePage, shelf?.shelf_id, hasPosters]);
 
   useLayoutEffect(() => {
     if (search || !hasTwoRows) return;
@@ -144,7 +210,16 @@ export default function TvRoom({
 
   function moveFocus(id, afterRender = false) {
     focus.current = id;
-    if (!afterRender) restoreFocus();
+    if (afterRender) return;
+    // The active grid is sized to the viewport. Its buttons never need to scroll a rail.
+    if (id.startsWith('item:')) {
+      const button = activePosterGrid.current?.querySelector(`[data-tv-focus="${CSS.escape(id)}"]`);
+      if (button) {
+        button.focus({ preventScroll: true });
+        if (document.activeElement === button) return;
+      }
+    }
+    restoreFocus();
   }
 
   function findFocus(id) {
@@ -214,7 +289,7 @@ export default function TvRoom({
   function changeShelf(index, target) {
     const next = shelves[index];
     if (!next) return;
-    cancelShelfPreview();
+    cancelShelfPreview(next.shelf_id === pendingShelfPreview.current?.shelfId);
     if (target === 'rail') moveFocus(shelfFocusId(next));
     updatePosition(next.shelf_id, {});
     if (target !== 'rail') moveFocus(target, next !== shelf);
@@ -253,23 +328,15 @@ export default function TvRoom({
     if (shelfScrollKeys.current.delete(arrow) && !shelfScrollKeys.current.size) {
       scheduleShelfPreview(SHELF_PREVIEW_DELAY_MS);
       const pending = pendingShelfPreview.current;
-      if (!pending || posterPrefetchMargin() === REDUCED_DATA_POSTER_PREFETCH_MARGIN) return;
-      // Only a released, settled destination gets artwork. Held repeats never start a queue.
+      if (!pending || prefersReducedData()) return;
+      const now = performance.now();
+      const rapid = now - lastShelfRelease.current < SHELF_PREVIEW_DELAY_MS;
+      lastShelfRelease.current = now;
+      // Allow a full request window on isolated releases, debounce repeated taps.
       pending.warmTimer = window.setTimeout(() => {
         if (document.hidden || pending !== pendingShelfPreview.current) return;
-        const ordered = shelfItems.get(pending.shelfId) || EMPTY_ITEMS;
-        const saved = (latestPositions.current.get(key) || position).shelves?.[pending.shelfId]?.page;
-        const size = SHELF_SET_SIZE * 2;
-        const page = Math.max(0, Math.min(Number.isInteger(saved) ? saved : 0, Math.ceil(ordered.length / size) - 1));
-        const urls = new Set(ordered.slice(page * size, (page + 1) * size)
-          .filter(item => item.poster_url).map(item => getPosterUrl(item.poster_url)));
-        pending.images = Array.from(urls, url => {
-          const image = new Image();
-          image.fetchPriority = 'low';
-          image.src = url;
-          return image;
-        });
-      }, 90);
+        pending.images = warmDestination(pending.shelfId);
+      }, rapid ? BURST_WARM_DELAY_MS : TAP_WARM_DELAY_MS);
     }
   }
 
@@ -350,7 +417,7 @@ export default function TvRoom({
       moveFocus('search:advanced');
     } else if (search) closeSearch();
     else {
-      const pending = cancelShelfPreview();
+      const pending = cancelShelfPreview(true);
       if (pending) updatePosition(pending, {});
       moveFocus(lastLeft.current);
     }
@@ -413,11 +480,11 @@ export default function TvRoom({
     const title = getTitle(item.title);
     const face = <>
       <span className="tv-cover">
-        {item.poster_url ? <Poster src={getPosterUrl(item.poster_url)} alt="" eager={Boolean(onOpen) && !id.startsWith('result:')} /> : <span className="tv-cover-fallback"><Clapperboard aria-hidden="true" /><span>{title}</span></span>}
+        {item.poster_url ? <Poster key={item.poster_url} src={getPosterUrl(item.poster_url)} alt="" eager={Boolean(onOpen) && !id.startsWith('result:')} /> : <span className="tv-cover-fallback"><Clapperboard aria-hidden="true" /><span>{title}</span></span>}
       </span>
       <span className="tv-poster-label">{title}</span>
     </>;
-    return <article key={id} className="tv-poster-card">
+    return <article key={meta.slot ?? id} className="tv-poster-card">
       {onOpen ? <button className="tv-poster-open" type="button" data-tv-focus={id} onClick={onOpen}>{face}</button>
         : <div className="tv-poster-open">{face}</div>}
       <CardDetails item={item} title={title} loggedDate={meta.date} currentUserId={account?.profile?.id} readOnly />
@@ -428,6 +495,7 @@ export default function TvRoom({
   function renderShelfRows(entry, segment, page, active) {
     return segment.map((row, rowIndex) => row.length > 0 && <div className="tv-poster-row" key={rowIndex}>
       {row.map((item, column) => renderPoster(item, itemFocusId(item), active ? () => onOpenItem(item.item_id, entry.shelf_id) : null, {
+        slot: active ? column : undefined,
         rank: entry.numbered ? page * 14 + rowIndex * 7 + column + 1 : null,
         date: entry.datedItems ? formatLoggedDate(item.logged_on) : '',
       }))}
@@ -436,7 +504,8 @@ export default function TvRoom({
 
   const showCollections = data.storage === 'supabase' && !data.shared;
   return <div ref={root} className="tv-room" onFocusCapture={rememberFocus}>
-    <div className="tv-browse" inert={search || Boolean(panel) || modalOpen} hidden={search}>
+    <div className="tv-browse" inert={search || Boolean(panel) || modalOpen} hidden={search}
+      onKeyUp={warmAtEdge} onKeyDown={() => window.clearTimeout(edgeTimer.current)}>
       <aside className="tv-left" aria-label="Collection navigation">
         <div className="brand tv-brand"><span className="brand-mark">KM</span><span><strong>Kit’s Media<br />Room</strong></span></div>
         <nav ref={left} aria-label="Collections and library" className="tv-left-nav">
@@ -471,7 +540,7 @@ export default function TvRoom({
             </div>}
           </header>
           <div className="tv-shelf-body" data-empty={!hasPosters || undefined} data-has-lower={hasLowerShelves || undefined} data-two-rows={hasTwoRows || undefined}>
-            {hasPosters ? <div className="tv-poster-grid" ref={activePosterGrid} data-rows={hasTwoRows ? 2 : 1} key={`${shelf.shelf_id}:${activePage}`}>
+            {hasPosters ? <div className="tv-poster-grid" ref={activePosterGrid} data-rows={hasTwoRows ? 2 : 1}>
               {renderShelfRows(shelf, rows, activePage, true)}
             </div> : <div className="tv-empty" role="status">
               <Clapperboard aria-hidden="true" />
