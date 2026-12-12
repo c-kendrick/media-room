@@ -1,4 +1,5 @@
-// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|turns|boundary|typing|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|lists|paint|turns|boundary|typing|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
+// TV_SHELVES sets the list length for lists (default 240, minimum 24).
 // Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
 // Only the temporary loopback server supplies data and artwork.
 import assert from 'node:assert/strict';
@@ -12,10 +13,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
 if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
-assert(['shelves', 'paint', 'turns', 'boundary', 'typing', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
+assert(['shelves', 'lists', 'paint', 'turns', 'boundary', 'typing', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
 assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
 const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
-const shelves = Array.from({ length: 24 }, (_, s) => ({
+const shelfCount = mode === 'lists' ? Number(process.env.TV_SHELVES || 240) : 24;
+assert(Number.isInteger(shelfCount) && shelfCount >= 24);
+const shelves = Array.from({ length: shelfCount }, (_, s) => ({
   shelf_id: 's' + s,
   name: 'Shelf ' + s,
   section: 'screen',
@@ -25,7 +28,7 @@ const previewSizes = [7, 21, 7, 7, 7, 0, 0, 7];
 const shortShelves = mode === 'short' || mode === 'pacing-short';
 const firstSetSize = shortShelves ? 7 : 14;
 const media = shelves.flatMap(({ shelf_id }, s) =>
-  Array.from({ length: mode === 'preview' ? previewSizes[s] || 0 : shortShelves ? 7 : 42 }, (_, i) => ({
+  Array.from({ length: mode === 'lists' && s >= 24 ? 1 : mode === 'preview' ? previewSizes[s] || 0 : shortShelves ? 7 : 42 }, (_, i) => ({
     item_id: s + '-' + i,
     title: 'Film ' + s + ' / ' + i,
     type: 'film',
@@ -166,7 +169,7 @@ try {
   await call('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
   await call('Emulation.setCPUThrottlingRate', { rate: Number(cpu) });
   await call('Page.enable');
-  if (['reduced', 'focus', 'boundary'].includes(mode)) {
+  if (['reduced', 'focus', 'boundary', 'lists'].includes(mode)) {
     await call('Page.addScriptToEvaluateOnNewDocument', {
       source: "Object.defineProperty(navigator, 'connection', {value:{saveData:true}})",
     });
@@ -545,6 +548,100 @@ try {
       assert.deepEqual(scroll.shown, []);
       assert.equal(imageRequests, before);
       console.log(JSON.stringify({ cpu:Number(cpu), fresh:steps.slice(0, 8), retained:steps.slice(8), keys, bursts, scroll }, null, 2));
+      return;
+    }
+    if (mode === 'lists') {
+      // Exercise the same number of real key events near the end of each
+      // list. Keep background networking out of the focus measurements.
+      async function sweep(selector, index, id) {
+        await evaluate(`document.querySelectorAll('${selector}')[${index}].focus()`);
+        assert.equal(await evaluate(active), id + index);
+        await delay(250);
+        await evaluate('keyRuns.length = 0');
+        const before = await metrics();
+        for (const step of [1, -1]) {
+          const key = step > 0 ? 'ArrowDown' : 'ArrowUp';
+          for (let i = 0; i < 15; i++) {
+            await keyEvent(key, 'rawKeyDown');
+            index += step;
+            assert.equal(await evaluate(active), id + index);
+            assert(await evaluate(`(() => {
+              const button = document.activeElement;
+              const b = button.getBoundingClientRect(), list = button.parentElement.getBoundingClientRect();
+              return b.top >= list.top - 1 && b.bottom <= list.bottom + 1 && getComputedStyle(button).outlineStyle !== 'none';
+            })()`), 'Visible outlined list focus');
+            await delay(50);
+          }
+        }
+        await keyEvent('ArrowDown', 'keyUp');
+        await keyEvent('ArrowUp', 'keyUp');
+        await until(() => evaluate('keyRuns.length === 30 && keyRuns.every(k => k.secondFrame != null)'), 'list frames');
+        const after = await metrics();
+        return { keys:await evaluate('keyRuns.slice()'), work:Object.fromEntries(
+          Object.keys(after).map(k => [k, after[k] - before[k]])) };
+      }
+      const rail = await sweep('.tv-shelf-link', shelfCount - 16, 'shelf:s');
+      await press('Escape');
+      await until(() => evaluate(`${active} === 'left:search'`), 'search trigger');
+      await press('Enter');
+      await until(() => evaluate(`${active} === 'search:input'`), 'search');
+      await evaluate(`document.querySelector('[data-tv-focus="search:advanced"]').click()`);
+      await until(() => evaluate(`${active} === 'panel:back'`), 'advanced options');
+      await press('ArrowDown');
+      assert.equal(await evaluate(active), 'panel:group:shelf');
+      await press('Enter');
+      await until(() => evaluate(`${active} === 'panel:option:0'`), 'shelf filters');
+      await press('ArrowUp');
+      assert.equal(await evaluate(active), 'panel:back');
+      await press('ArrowDown');
+      assert.equal(await evaluate(active), 'panel:option:0');
+      // A hidden or disabled control is never a stop in either direction.
+      await evaluate(`(() => {
+        const buttons = document.querySelectorAll('.tv-option');
+        buttons[1].hidden = true;
+        buttons[2].disabled = true;
+        buttons[3].setAttribute('inert', '');
+        buttons[4].style.visibility = 'hidden';
+      })()`);
+      await press('ArrowDown');
+      assert.equal(await evaluate(active), 'panel:option:5');
+      await press('ArrowUp');
+      assert.equal(await evaluate(active), 'panel:option:0');
+      await evaluate(`(() => {
+        const buttons = document.querySelectorAll('.tv-option');
+        buttons[1].hidden = false;
+        buttons[2].disabled = false;
+        buttons[3].removeAttribute('inert');
+        buttons[4].style.visibility = '';
+      })()`);
+      const filters = await sweep('.tv-option', shelfCount - 16, 'panel:option:');
+      // Take a separate untimed sample of actual layout queries.
+      filters.rectReads = await evaluate(`(() => {
+        const original = Element.prototype.getClientRects;
+        let calls = 0;
+        try {
+          Element.prototype.getClientRects = function () {
+            calls++;
+            return original.call(this);
+          };
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
+          return calls;
+        } finally {
+          Element.prototype.getClientRects = original;
+        }
+      })()`);
+      assert.equal(await evaluate(active), 'panel:option:' + (shelfCount - 15));
+      await evaluate(`document.querySelector('.tv-option-list').lastElementChild.focus()`);
+      await press('ArrowDown');
+      assert.equal(await evaluate(active), 'panel:option:' + (shelfCount - 1));
+      await press('Escape');
+      await until(() => evaluate(`${active} === 'panel:group:shelf'`), 'back to groups');
+      await evaluate(`document.querySelector('.tv-option-list').lastElementChild.focus()`);
+      await press('ArrowDown');
+      assert.equal(await evaluate(active), 'panel:clear');
+      await press('ArrowUp');
+      assert(await evaluate(`document.activeElement === document.querySelector('.tv-option-list').lastElementChild`));
+      console.log(JSON.stringify({shelfCount, cpu:Number(cpu), rail, filters}));
       return;
     }
     if (mode === 'turns') {
