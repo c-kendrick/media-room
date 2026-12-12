@@ -11,6 +11,7 @@ import { supabaseRequest } from '../src/supabase.js';
 import { loadMediaSocial } from '../src/social.js';
 import { matchesMediaFacets } from '../src/media-search.js';
 import { directionalTarget, moveShelfItem } from '../src/tv/navigation.js';
+import { libraryPosterPages, railPosterPages } from '../src/tv/poster-order.js';
 import { preloadShelfPosters } from '../src/tv/preload-posters.js';
 import { collectionSummaryStats } from '../src/collection-stats.js';
 import { appSiteUrl, authenticatedProfilePath, selectAuthenticatedProfile, signupRateLimitDetails } from '../src/auth.js';
@@ -2329,6 +2330,57 @@ function mockTvPreloader(t) {
   }
   return { images, connection, baseURI };
 }
+
+test('TV library preload walks outward lazily, then finishes deep pages in the original order', () => {
+  const shelves = ['a', 'b', 'c', 'd', 'e'].map((shelf_id) => ({ shelf_id }));
+  const sets = new Map([
+    ['a', ['a0', 'a1']], ['b', ['b0']], ['c', ['c0', 'c1', 'c2', 'c3']], ['d', []], ['e', ['e0', 'e1']],
+  ]);
+  const remembered = { a: { page: 9 }, c: { page: 1 }, e: { page: -1 } };
+  const pages = libraryPosterPages(shelves, sets, 2, 1, remembered);
+  // Like the downloader, compare each non-empty set only on first visit.
+  assert.deepEqual([...new Set([...pages].filter(Boolean))],
+    ['c1', 'c2', 'c0', 'b0', 'a1', 'e0', 'c3', 'a0', 'e1']);
+  assert.deepEqual([...libraryPosterPages([], new Map(), 0, 0)], []);
+  assert.deepEqual([...new Set([...libraryPosterPages(shelves, sets, 4, 0)].filter(Boolean))],
+    ['e0', 'e1', 'c0', 'b0', 'a0', 'c1', 'c2', 'c3', 'a1']);
+});
+
+test('TV shelf travel prioritises the remembered destination, direction, then reversal without wrapping', () => {
+  const shelves = ['a', 'b', 'c', 'd', 'e'].map((shelf_id) => ({ shelf_id }));
+  const sets = new Map(shelves.map(({ shelf_id: id }) => [id, [id + '0', id + '1']]));
+  const saved = { c: { page: 1 }, d: { page: 8 } };
+  assert.deepEqual(railPosterPages(shelves, sets, 2, 1, saved), ['c1', 'd1', 'e0', 'b0']);
+  assert.deepEqual(railPosterPages(shelves, sets, 2, -1, saved), ['c1', 'b0', 'a0', 'd1']);
+  assert.deepEqual(railPosterPages(shelves, sets, 0, -1), ['a0', undefined, undefined, 'b0']);
+  sets.set('e', []);
+  assert.deepEqual(railPosterPages(shelves, sets, 4, 1, saved), [undefined, undefined, undefined, 'd1']);
+});
+
+test('TV rail changes share the lazy preload queue and never skip a partially prioritised set', (t) => {
+  const { images, connection, baseURI } = mockTvPreloader(t);
+  const shelves = Array.from({ length: 12 }, (_, shelf_id) => ({ shelf_id }));
+  const sets = new Map(shelves.map(({ shelf_id: id }) => [id, [
+    [Array.from({ length: 10 }, (_, i) => ({ poster_url: id + '-' + i }))],
+  ]]));
+  const reads = [];
+  const source = { get(id) { reads.push(id); return sets.get(id); } };
+  let preferred;
+  connection.saveData = false;
+  const cancel = preloadShelfPosters(libraryPosterPages(shelves, source, 0, 0), (url) => url, () => preferred);
+  assert.deepEqual(reads, [0]);
+  assert.equal(images.length, 8);
+  preferred = railPosterPages(shelves, sets, 8, 1);
+  images[0].onload();
+  assert.equal(images[8].src, baseURI + '8-0');
+  preferred = railPosterPages(shelves, sets, 7, -1);
+  images[1].onload();
+  assert.equal(images[9].src, baseURI + '7-0');
+  for (let i = 2; i < images.length; i++) images[i].onload();
+  assert.equal(images.length, 120);
+  assert.equal(new Set(images.map((image) => image.src)).size, 120);
+  cancel();
+});
 
 test('TV poster preload resolves URLs as slots open, respects visibility and cancels pending work', (t) => {
   const { images, connection, baseURI } = mockTvPreloader(t);

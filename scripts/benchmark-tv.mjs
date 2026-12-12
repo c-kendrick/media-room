@@ -56,6 +56,13 @@ const onDemandMedia = onDemandShelves.flatMap(({ shelf_id, section }) =>
     poster_url: '/art/' + shelf_id + '-' + index + '.jpg',
   })),
 );
+// Optional constrained-link runs. Set TV_MBIT for mixed-size JPEGs and
+// TV_ROUTE=down, up or holds with shelves to follow a remote-control route.
+const route = process.env.TV_ROUTE;
+const mbps = Number(process.env.TV_MBIT || 0);
+if (route) assert(mode === 'shelves' && ['up', 'down', 'holds'].includes(route));
+if (process.env.TV_MBIT) assert(Number.isFinite(mbps) && mbps > 0);
+const variants = [];
 let artwork,
   imageRequests = 0;
 const requested = [];
@@ -75,7 +82,8 @@ const server = http.createServer(async (req, res) => {
         || (mode === 'boundary' && /^\/art\/0-(1[4-9]|[23]\d|4[01])\.jpg$/.test(url.pathname));
       await delay(slow ? 600 : 100);
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600' });
-      res.end(artwork);
+      const [shelf, item] = mbps ? url.pathname.match(/\d+/g).map(Number) : [0, 0];
+      res.end(variants[(3 * shelf + item) % variants.length]);
       served.add(url.pathname);
     } else {
       const file = path.resolve(
@@ -151,20 +159,30 @@ try {
     return r.result.value;
   };
   // A reproducible textured 342 x 513 JPEG, a distinct cache key per title.
-  artwork = Buffer.from(
-    await evaluate(`(() => {
-    const c = document.createElement('canvas'); c.width = 342; c.height = 513;
-    const ctx = c.getContext('2d'), im = ctx.createImageData(342,513);
-    let seed = 19;
-    for (let i=0;i<im.data.length;i+=4) {
-      seed = (Math.imul(seed,1664525)+1013904223)>>>0;
-      im.data.set([seed>>>24,seed>>>16&255,seed>>>8&255,255],i);
-    }
-    ctx.putImageData(im,0,0); return c.toDataURL('image/jpeg',.8).split(',')[1];
-  })()`),
-    'base64',
-  );
+  for (const noise of mbps ? [0, 24, 70, 125] : [0]) {
+    variants.push(Buffer.from(await evaluate(`(() => {
+      const c = document.createElement('canvas'); c.width = 342; c.height = 513;
+      const ctx = c.getContext('2d'), im = ctx.createImageData(342,513);
+      let seed = 19;
+      const noise = ${noise};
+      for (let i = 0; i < im.data.length; i += 4) {
+        seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
+        const rgb = [seed >>> 24, seed >>> 16 & 255, seed >>> 8 & 255];
+        const base = 65 + ((i / 4) % 342) / 3;
+        im.data.set(rgb.map(v => noise ? base + v * noise / 256 : v), i);
+        im.data[i + 3] = 255;
+      }
+      ctx.putImageData(im, 0, 0);
+      return c.toDataURL('image/jpeg', .8).split(',')[1];
+    })()`), 'base64'));
+  }
+  artwork = variants[0];
   await call('Network.enable');
+  if (mbps) {
+    await call('Network.emulateNetworkConditions', {
+      offline: false, latency: 60, downloadThroughput: mbps * 125000, uploadThroughput: 250000, connectionType: 'wifi',
+    });
+  }
   await call('Network.setBlockedURLs', { urls: ['https://*'] });
   await call('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
   await call('Emulation.setCPUThrottlingRate', { rate: Number(cpu) });
@@ -206,6 +224,7 @@ try {
     window.addEventListener('keydown', e => {
       if (!e.key.startsWith('Arrow')) return;
       const start = keyStart, handler = performance.now()-start, changed = previous !== document.activeElement;
+      previous = null; // A key sample must not retain a detached search grid.
       requestAnimationFrame(() => {
         const sample = {handler, frame:performance.now()-start,changed};
         keyRuns.push(sample);
@@ -217,12 +236,15 @@ try {
       if (!e.isTrusted || !['ArrowUp','ArrowDown'].includes(e.key) || !document.activeElement.matches('.tv-shelf-link')) return;
       const start = performance.now(), name = document.activeElement.textContent;
       window.lastRelease = start;
-      let commit;
+      let commit, available;
       function sample(){
         if (${title} === name){
-          commit ??= performance.now()-start;
+          if (commit === undefined) {
+            commit = performance.now() - start;
+            if (${Boolean(route)}) available = ${images}.filter(i => i.dataset.tvArtwork === 'ready').length;
+          }
           if (${ready}){
-            tvRuns.push({name,start,commit,ready:performance.now()-start}); return;
+            tvRuns.push({name,start,commit,available,ready:performance.now()-start}); return;
           }
         }
         if(performance.now()-start < 10000) requestAnimationFrame(sample);
@@ -453,6 +475,54 @@ try {
     await press('ArrowRight');
     await press('ArrowRight');
     assert.equal(await evaluate(active), 'shelf:s0');
+    if (route) {
+      const steps = [];
+      const sign = route === 'up' ? -1 : 1;
+      let cursor = 0;
+      const step = async (delta, dwell, phase) => {
+        await delay(dwell);
+        const key = delta > 0 ? 'ArrowDown' : 'ArrowUp';
+        const index = cursor + delta;
+        const name = 'Shelf ' + index;
+        const count = () => requested.filter(p => p.startsWith('/art/' + index + '-')).length;
+        const prior = count();
+        await keyEvent(key, 'rawKeyDown');
+        for (let i = 1; i < Math.abs(delta); i++) {
+          await delay(125);
+          await keyEvent(key, 'rawKeyDown', true);
+        }
+        assert.equal(await evaluate(active), 'shelf:s' + index);
+        const onRelease = count();
+        await keyEvent(key, 'keyUp');
+        await until(() => evaluate(`tvRuns.length > ${steps.length}`), 'ready ' + name);
+        assert.equal(await evaluate(active), 'shelf:s' + index);
+        assert.equal(await evaluate(title), name);
+        assert(await evaluate(`${images}.every(i => i.src.includes('/art/${index}-'))`));
+        steps.push({ index, phase, dwell, prior, onRelease, ...(await evaluate('tvRuns.at(-1)')) });
+        cursor = index;
+      };
+      if (route === 'holds') {
+        for (const n of [3, 4, 3, 5, 4, 4, -4, -4, -5, -3, -4, -3]) await step(n, 100, 'held');
+      } else {
+        if (route === 'up') {
+          await evaluate("document.querySelectorAll('.tv-shelf-link')[23].click()");
+          await until(() => evaluate(`${title} === 'Shelf 23' && ${ready}`), 'end of rail');
+          cursor = 23;
+        }
+        for (const ms of [0, 300, 800]) await step(sign, ms, 'near');
+        await step(sign * 9, 100, 'held');
+        for (const ms of [0, 300, 800, 0, 300, 800]) await step(sign, ms, 'far');
+        for (let i = 0; i < 4; i++) await step(-sign, 70, 'return');
+        await step(-sign * 6, 100, 'held');
+        for (const ms of [0, 300, 800]) await step(-sign, ms, 'reversed');
+      }
+      const keys = await evaluate('keyRuns.slice()');
+      console.log(JSON.stringify({
+        route, cpu: Number(cpu), mbps, coldReady, initialRequests, steps, keys, imageRequests,
+        unique: new Set(requested).size, sizes: variants.map(b => b.length), elapsed: await evaluate('performance.now()'),
+      }));
+      return;
+    }
     if (mode === 'pacing' || mode === 'pacing-short') {
       // Isolate switching cost from downloads. A retained grid and a new grid
       // should respond at similar times, without revealing passed shelves.
