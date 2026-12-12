@@ -7,6 +7,7 @@ import { formatLoggedDate } from '../logged-date.js';
 import { preloadShelfPosters } from './preload-posters.js';
 import { itemFocusId, moveShelfItem } from './navigation.js';
 import { focusControl, useRemote, visibleControls } from './use-remote.js';
+import { prepareShelfPoster, TvShelfPoster } from './TvShelfPoster.jsx';
 import { TvFilterPicker, TvSearch } from './TvSearch.jsx';
 import './tv.css';
 
@@ -16,6 +17,16 @@ const EMPTY_ITEMS = [];
 const SHELF_PREVIEW_DELAY_MS = 120;
 const SHELF_KEY_RELEASE_FALLBACK_MS = 1200;
 const EMPTY_PAGES = [];
+const RECENT_SETS = 2;
+const ARTWORK_SWAP_TIMEOUT_MS = 200;
+
+function setKey(scope, shelfId, page) {
+  return JSON.stringify([scope, shelfId, page]);
+}
+
+function artworkImages(grid) {
+  return [...(grid?.querySelectorAll('.tv-shelf-artwork') || [])];
+}
 
 function shelfPage(pages, savedPage) {
   return Math.max(0, Math.min(Number.isInteger(savedPage) ? savedPage : 0, pages.length - 1));
@@ -40,6 +51,8 @@ export default function TvRoom({
   const activePosterGrid = useRef(null);
   const setControl = useRef(null);
   const pendingShelfPreview = useRef(null);
+  const artworkRequest = useRef(null);
+  const stagedPosterGrid = useRef(null);
   const shelfScrollKeys = useRef(new Set());
   const searchOrigin = useRef('left:search');
   const lastLeft = useRef('left:search');
@@ -60,6 +73,8 @@ export default function TvRoom({
   const [picking, setPicking] = useState(false);
   const [positions, setPositions] = useState({});
   const [lowerShelfCapacity, setLowerShelfCapacity] = useState(0);
+  const [stagedSet, setStagedSet] = useState(null);
+  const [recentSets, setRecentSets] = useState([]);
   refreshOnResume.current = data.storage === 'supabase' && !loading && !modalOpen && !picking && !search ? onRetry : null;
 
   const library = data.selectedLibrary;
@@ -89,6 +104,7 @@ export default function TvRoom({
   const activePage = shelfPage(segments, position.shelves?.[shelf?.shelf_id]?.page);
   const rows = segments[activePage] || [];
   const hasPosters = rows.some((row) => row.length);
+  const currentSetKey = setKey(key, shelf?.shelf_id, activePage);
   const hasTwoRows = Boolean(rows[1]?.length);
   const hasLowerShelves = !loading && shelfIndex + 1 < shelves.length;
   const libraries = useMemo(() => sortLibraries((data.libraries || []).filter((entry) => !entry.deleted_at)), [data.libraries]);
@@ -128,15 +144,64 @@ export default function TvRoom({
     }
   }, [key, search, panel, modalOpen, shelves, cancelShelfPreview]);
 
+  const cancelArtworkSwap = useCallback(() => {
+    if (!artworkRequest.current) return;
+    artworkRequest.current = null;
+    setStagedSet(null);
+  }, []);
+
   useLayoutEffect(() => {
-    const grid = activePosterGrid.current;
-    if (!grid || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const animation = grid.animate([
-      { opacity: .6, transform: 'translateY(.16em)' },
-      { opacity: 1, transform: 'translateY(0)' },
-    ], { duration: 150, easing: 'ease-out' });
-    return () => animation.cancel();
-  }, [activePage, shelf?.shelf_id, hasPosters]);
+    return cancelArtworkSwap;
+  }, [key, search, panel, modalOpen, loading, shelfPages, cancelArtworkSwap]);
+
+  useLayoutEffect(() => {
+    const grid = stagedPosterGrid.current;
+    if (!stagedSet || !grid) return;
+    const images = artworkImages(grid);
+    // Commit after the current layout effects restore focus to the outgoing set.
+    const timer = window.setTimeout(stagedSet.commit, ARTWORK_SWAP_TIMEOUT_MS);
+    void Promise.all(images.map(prepareShelfPoster)).then(stagedSet.commit);
+    return () => window.clearTimeout(timer);
+  }, [stagedSet]);
+
+  function showShelfSet(shelfId, page, apply) {
+    const id = setKey(key, shelfId, page);
+    if (artworkRequest.current?.id === id) return;
+    cancelArtworkSwap();
+
+    function commitPosition() {
+      if (preloadArtwork && hasPosters && id !== currentSetKey) {
+        const previous = { scope: key, id: currentSetKey, shelfId: shelf.shelf_id, page: activePage };
+        setRecentSets((recent) => [
+          previous, ...recent.filter((entry) => entry.scope === key && entry.id !== id && entry.id !== previous.id),
+        ].slice(0, RECENT_SETS));
+      }
+      apply();
+    }
+
+    const nextRows = shelfPages.get(shelfId)?.[page];
+    if (!preloadArtwork || loading || id === currentSetKey || !nextRows?.some((row) => row.some((item) => item.poster_url))) {
+      commitPosition();
+      return;
+    }
+
+    const retainedGrid = root.current?.querySelector(`[data-tv-set="${CSS.escape(id)}"]`);
+    if (retainedGrid && artworkImages(retainedGrid).every((image) => image.dataset.tvArtwork)) {
+      commitPosition();
+      return;
+    }
+
+    const request = {
+      scope: key, id, shelfId, page,
+      commit() {
+        if (artworkRequest.current !== request) return;
+        cancelArtworkSwap();
+        commitPosition();
+      },
+    };
+    artworkRequest.current = request;
+    setStagedSet(request);
+  }
 
   useLayoutEffect(() => {
     if (search || !hasTwoRows) return;
@@ -174,6 +239,7 @@ export default function TvRoom({
   }, [hasLowerShelves, search]);
 
   function moveFocus(id, afterRender = false) {
+    cancelArtworkSwap();
     focus.current = id;
     if (afterRender) return;
     // The active grid is sized to the viewport. Its buttons never need to scroll a rail.
@@ -256,8 +322,11 @@ export default function TvRoom({
     if (!next) return;
     cancelShelfPreview();
     if (target === 'rail') moveFocus(shelfFocusId(next));
-    updatePosition(next.shelf_id, {});
-    if (target !== 'rail') moveFocus(target, next !== shelf);
+    const page = shelfPage(shelfPages.get(next.shelf_id), position.shelves?.[next.shelf_id]?.page);
+    showShelfSet(next.shelf_id, page, () => {
+      updatePosition(next.shelf_id, {});
+      if (target !== 'rail') moveFocus(target, next !== shelf);
+    });
   }
 
   function previewShelf(index) {
@@ -277,7 +346,8 @@ export default function TvRoom({
     pending.timer = window.setTimeout(() => {
       pendingShelfPreview.current = null;
       shelfScrollKeys.current.clear();
-      updatePosition(pending.shelfId, {});
+      const page = shelfPage(shelfPages.get(pending.shelfId) || EMPTY_PAGES, position.shelves?.[pending.shelfId]?.page);
+      showShelfSet(pending.shelfId, page, () => updatePosition(pending.shelfId, {}));
     }, delay);
   }
 
@@ -295,9 +365,14 @@ export default function TvRoom({
   }
 
   function updatePage(page, target) {
-    const changingPage = page !== activePage;
-    if (changingPage) updatePosition(shelf?.shelf_id, { page, focus: target });
-    moveFocus(target, changingPage);
+    if (page === activePage) {
+      moveFocus(target);
+      return;
+    }
+    showShelfSet(shelf.shelf_id, page, () => {
+      updatePosition(shelf.shelf_id, { page, focus: target });
+      moveFocus(target, true);
+    });
   }
 
   function focusShelf() {
@@ -432,28 +507,42 @@ export default function TvRoom({
 
   function renderPoster(item, id, onOpen, meta = {}) {
     const title = getTitle(item.title);
+    const src = item.poster_url && getPosterUrl(item.poster_url);
+    const artwork = src && (meta.prepareArtwork ? <TvShelfPoster key={src} src={src} />
+      : <Poster key={src} src={src} alt="" eager={Boolean(onOpen) && !id.startsWith('result:')} />);
     const face = <>
       <span className="tv-cover">
-        {item.poster_url ? <Poster key={item.poster_url} src={getPosterUrl(item.poster_url)} alt="" eager={Boolean(onOpen) && !id.startsWith('result:')} /> : <span className="tv-cover-fallback"><Clapperboard aria-hidden="true" /><span>{title}</span></span>}
+        {artwork}
+        {(!src || meta.prepareArtwork) && <span className="tv-cover-fallback" aria-hidden="true">
+          <Clapperboard aria-hidden="true" /><span>{title}</span>
+        </span>}
       </span>
       <span className="tv-poster-label">{title}</span>
     </>;
     return <article key={meta.slot ?? id} className="tv-poster-card">
-      {onOpen ? <button className="tv-poster-open" type="button" data-tv-focus={id} onClick={onOpen}>{face}</button>
+      {onOpen ? <button className="tv-poster-open" type="button" data-tv-focus={meta.hidden ? undefined : id} onClick={onOpen}>{face}</button>
         : <div className="tv-poster-open">{face}</div>}
       <CardDetails item={item} title={title} loggedDate={meta.date} currentUserId={account?.profile?.id} readOnly />
       {meta.rank && <small className="tv-rank" aria-label={`Shelf position ${meta.rank}`}>#{meta.rank}</small>}
     </article>;
   }
 
-  function renderShelfRows(entry, segment, page, active) {
+  function renderShelfRows(entry, segment, page, active, hidden = false) {
     return segment.map((row, rowIndex) => row.length > 0 && <div className="tv-poster-row" key={rowIndex}>
       {row.map((item, column) => renderPoster(item, itemFocusId(item), active ? () => onOpenItem(item.item_id, entry.shelf_id) : null, {
         slot: active ? column : undefined,
+        prepareArtwork: active && preloadArtwork,
+        hidden,
         rank: entry.numbered ? page * 14 + rowIndex * 7 + column + 1 : null,
         date: entry.datedItems ? formatLoggedDate(item.logged_on) : '',
       }))}
     </div>);
+  }
+
+  const mountedSets = new Map();
+  if (hasPosters) mountedSets.set(currentSetKey, { id: currentSetKey, shelfId: shelf.shelf_id, page: activePage });
+  for (const entry of [stagedSet, ...recentSets]) {
+    if (entry?.scope === key && !mountedSets.has(entry.id)) mountedSets.set(entry.id, entry);
   }
 
   const showCollections = data.storage === 'supabase' && !data.shared;
@@ -493,9 +582,18 @@ export default function TvRoom({
             </div>}
           </header>
           <div className="tv-shelf-body" data-empty={!hasPosters || undefined} data-has-lower={hasLowerShelves || undefined} data-two-rows={hasTwoRows || undefined}>
-            {hasPosters ? <div className="tv-poster-grid" ref={activePosterGrid} data-rows={hasTwoRows ? 2 : 1}>
-              {renderShelfRows(shelf, rows, activePage, true)}
-            </div> : <div className="tv-empty" role="status">
+            {[...mountedSets.values()].map((entry) => {
+              const visible = entry.id === currentSetKey;
+              const setShelf = visible ? shelf : shelves.find(({ shelf_id }) => shelf_id === entry.shelfId);
+              const setRows = visible ? rows : shelfPages.get(entry.shelfId)?.[entry.page];
+              if (!setShelf || !setRows?.some((row) => row.length)) return null;
+              return <div key={entry.id} className="tv-poster-grid" hidden={!visible}
+                ref={visible ? activePosterGrid : entry.id === stagedSet?.id ? stagedPosterGrid : null}
+                data-tv-set={entry.id} data-rows={setRows[1]?.length ? 2 : 1}>
+                {visible ? renderShelfRows(shelf, rows, activePage, true) : renderShelfRows(setShelf, setRows, entry.page, true, true)}
+              </div>;
+            })}
+            {!hasPosters && <div className="tv-empty" role="status">
               <Clapperboard aria-hidden="true" />
               <p>{loading ? 'Opening the library…' : error ? 'This library could not be opened.' : shelf ? 'No items on this shelf yet.' : 'No shelves in this library yet.'}</p>
               {!loading && error && <button className="tv-quiet" data-tv-focus="retry" onClick={() => void onRetry().catch(() => notify('The library could not be refreshed.'))}>Try again</button>}

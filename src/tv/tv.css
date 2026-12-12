@@ -301,6 +301,9 @@ button.tv-poster-open::before {
   overflow-wrap: anywhere;
   overflow: hidden;
 }
+.tv-cover .tv-shelf-artwork:not([data-tv-artwork="ready"]) { visibility: hidden; }
+.tv-shelf-artwork + .tv-cover-fallback { position: absolute; inset: 0; }
+.tv-shelf-artwork[data-tv-artwork="ready"] + .tv-cover-fallback { display: none; }
 .tv-cover-fallback > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .tv-poster-label {
   display: -webkit-box;
@@ -470,8 +473,6 @@ button.tv-poster-open:focus-visible::before { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .tv-lower-shelf .tv-poster-grid { animation: tv-shelf-enter 150ms ease-out; }
-  @keyframes tv-shelf-enter { from { opacity: .6; transform: translateY(.16em); } to { opacity: 1; transform: translateY(0); } }
   button.tv-poster-open::before { transition: opacity 130ms; }
   .tv-room :is(.tv-quiet, .tv-set-control) { transition: background-color 130ms, box-shadow 130ms; }
 }

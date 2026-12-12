@@ -185,8 +185,8 @@ try {
     );
   const active = 'document.activeElement.dataset.tvFocus';
   const title = 'document.querySelector("#tv-shelf-title")?.textContent';
-  const images = '[...document.querySelectorAll(".tv-shelf-body > .tv-poster-grid img")]';
-  const ready = images + '.length === 14 && ' + images + '.every(i => i.complete && i.naturalWidth)';
+  const images = '[...document.querySelectorAll(".tv-shelf-body > .tv-poster-grid:not([hidden]) img")]';
+  const ready = images + '.length === 14 && ' + images + '.every(i => i.complete && i.naturalWidth && (!i.matches(".tv-shelf-artwork") || i.dataset.tvArtwork === "ready"))';
   // Each sample starts at the actual DOM event. rAF samples are pre-paint opportunities.
   await call('Page.addScriptToEvaluateOnNewDocument', {
     source: `window.tvRuns = []; window.keyRuns = [];
@@ -259,6 +259,42 @@ try {
         await until(() => evaluate(`${images}[0].src.endsWith('/23-${index}.jpg') && ${ready}`), 'cached row set');
       }
       assert.equal(imageRequests, before, 'Navigating preloaded shelves and sets should reuse artwork');
+      // Revisit a recently viewed set and inspect the first animation frame that displays it.
+      const returned = await evaluate(`(async () => {
+        const shelves = document.querySelectorAll('.tv-shelf-link');
+        const previousPosters = ${images};
+        shelves[22].click();
+        async function firstVisibleFrame(name) {
+          for (let i = 0; i < 180; i++) {
+            await new Promise(requestAnimationFrame);
+            if (${title} !== name) continue;
+            const current = ${images};
+            return {
+              posters: current.length,
+              ready: current.filter(image => image.dataset.tvArtwork === 'ready'
+                && getComputedStyle(image).visibility === 'visible').length,
+              opacity: Number(getComputedStyle(current[0].closest('.tv-poster-grid')).opacity),
+            };
+          }
+          throw new Error('Shelf did not become visible: ' + name);
+        }
+        await firstVisibleFrame('Shelf 22');
+        shelves[23].click();
+        const frame = await firstVisibleFrame('Shelf 23');
+        const current = ${images};
+        const reused = current.every((image, index) => image === previousPosters[index]);
+        shelves[0].click();
+        const evicted = await firstVisibleFrame('Shelf 0');
+        const grid = ${images}[0].closest('.tv-poster-grid');
+        return { ...frame, reused, evictedReady: evicted.ready, mountedSets: grid.parentElement.querySelectorAll(':scope > .tv-poster-grid').length };
+      })()`);
+      assert.equal(returned.ready, 14);
+      assert.equal(returned.opacity, 1);
+      assert(returned.reused);
+      assert.equal(returned.evictedReady, 14);
+      assert(returned.mountedSets <= 3);
+      assert.equal(imageRequests, before, 'Revisiting a set should reuse artwork');
+
       const postersPreloaded = served.size;
       const navigationRequests = imageRequests - before;
       for (const section of ['book', 'game']) {
@@ -274,7 +310,7 @@ try {
         await until(() => evaluate(`${images}[0].src.endsWith('/${section}1-14.jpg') && ${ready}`), 'on-demand row set');
         assert(served.has('/art/' + section + '1-14.jpg'));
       }
-      console.log(JSON.stringify({ width, height, postersPreloaded, navigationRequests, onDemand: ['book', 'game'] }));
+      console.log(JSON.stringify({ width, height, postersPreloaded, navigationRequests, returned, onDemand: ['book', 'game'] }));
     }
   } else await benchmarkTv();
   async function benchmarkTv() {
