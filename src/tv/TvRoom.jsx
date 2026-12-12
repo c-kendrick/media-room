@@ -63,6 +63,8 @@ export default function TvRoom({
   refreshOnResume.current = data.storage === 'supabase' && !loading && !modalOpen && !picking && !search ? onRetry : null;
 
   const library = data.selectedLibrary;
+  const libraryType = library?.type || 'screen';
+  const preloadArtwork = data.mainWatchlist || libraryType === 'screen';
   const key = `media-room:tv:${JSON.stringify([accountScope, data.collectionId, data.mainWatchlist ? selectedClubId : library?.id || 'screen'])}`;
   const stored = useMemo(() => readPosition(key), [key]);
   const position = positions[key] || stored;
@@ -73,10 +75,10 @@ export default function TvRoom({
   const libraryItems = useMemo(() => {
     const visibleShelves = new Set(shelves.map((shelf) => shelf.shelf_id));
     return data.mainWatchlist ? allItems : allItems.filter((item) => (
-      getSection(item) === (library?.type || 'screen')
+      getSection(item) === libraryType
       && (!library || item.library_id === library.id || item.lists?.some((id) => visibleShelves.has(id)))
     ));
-  }, [allItems, data.mainWatchlist, getSection, library?.id, library?.type, shelves]);
+  }, [allItems, data.mainWatchlist, getSection, library?.id, libraryType, shelves]);
   const shelfItems = useMemo(() => indexShelfItems(libraryItems, data.media, shelves), [libraryItems, data.media, shelves]);
   const shelfPages = useMemo(() => new Map(shelves.map(({ shelf_id: id }) =>
     [id, pairedShelfSegments(shelfItems.get(id) || EMPTY_ITEMS)])), [shelves, shelfItems]);
@@ -109,8 +111,8 @@ export default function TvRoom({
   });
 
   useEffect(() => {
-    if (!loading) return preloadLibrary();
-  }, [key, loading, shelves, shelfPages, getPosterUrl]);
+    if (preloadArtwork && !loading) return preloadLibrary();
+  }, [key, loading, preloadArtwork, shelves, shelfPages, getPosterUrl]);
 
   const cancelShelfPreview = useCallback(() => {
     window.clearTimeout(pendingShelfPreview.current?.timer);

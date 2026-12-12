@@ -34,6 +34,22 @@ const media = shelves.flatMap(({ shelf_id }, s) =>
     poster_url: '/art/' + s + '-' + i + '.jpg',
   })),
 );
+const onDemandShelves = ['book', 'game'].flatMap((section) => [0, 1].map((index) => ({
+  shelf_id: section + index,
+  name: section + ' shelf ' + index,
+  section,
+  position: index,
+})));
+const onDemandMedia = onDemandShelves.flatMap(({ shelf_id, section }) =>
+  Array.from({ length: 28 }, (_, index) => ({
+    item_id: shelf_id + '-' + index,
+    title: shelf_id + ' / ' + index,
+    type: section,
+    lists: [shelf_id],
+    list_positions: { [shelf_id]: index },
+    poster_url: '/art/' + shelf_id + '-' + index + '.jpg',
+  })),
+);
 let artwork,
   imageRequests = 0;
 const requested = [];
@@ -43,7 +59,9 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname === '/media-data.json') {
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ media, mediaShelves: shelves }));
+      res.end(JSON.stringify(mode === 'preload'
+        ? { media: [...media, ...onDemandMedia], mediaShelves: [...shelves, ...onDemandShelves] }
+        : { media, mediaShelves: shelves }));
     } else if (url.pathname.startsWith('/art/')) {
       imageRequests++;
       requested.push(url.pathname);
@@ -241,7 +259,22 @@ try {
         await until(() => evaluate(`${images}[0].src.endsWith('/23-${index}.jpg') && ${ready}`), 'cached row set');
       }
       assert.equal(imageRequests, before, 'Navigating preloaded shelves and sets should reuse artwork');
-      console.log(JSON.stringify({ width, height, postersPreloaded: served.size, navigationRequests: imageRequests - before }));
+      const postersPreloaded = served.size;
+      const navigationRequests = imageRequests - before;
+      for (const section of ['book', 'game']) {
+        await evaluate('document.querySelector(".tv-library").click()');
+        await evaluate(`document.querySelector('[data-tv-focus="panel:library:static-${section}"]').click()`);
+        await until(() => evaluate(`${title} === '${section} shelf 0' && ${ready}`), 'first ' + section + ' shelf');
+        // Distant sets would have been requested by the background queue by now.
+        await delay(1500);
+        assert(!served.has('/art/' + section + '1-14.jpg'), section + ' artwork should wait for navigation');
+        await evaluate(`document.querySelector('[data-tv-focus="shelf:${section}1"]').click()`);
+        await until(() => evaluate(`${title} === '${section} shelf 1' && ${ready}`), 'second ' + section + ' shelf');
+        await evaluate(nextPage);
+        await until(() => evaluate(`${images}[0].src.endsWith('/${section}1-14.jpg') && ${ready}`), 'on-demand row set');
+        assert(served.has('/art/' + section + '1-14.jpg'));
+      }
+      console.log(JSON.stringify({ width, height, postersPreloaded, navigationRequests, onDemand: ['book', 'game'] }));
     }
   } else await benchmarkTv();
   async function benchmarkTv() {
