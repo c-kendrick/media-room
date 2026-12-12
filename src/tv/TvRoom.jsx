@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
-import { pairedShelfSegments } from '../shelf-order.js';
+import { pairedShelfSegments, SHELF_SET_SIZE } from '../shelf-order.js';
+import { posterPrefetchMargin, REDUCED_DATA_POSTER_PREFETCH_MARGIN } from '../poster-observer.js';
 import { sortLibraries } from '../library-system.js';
 import { formatLoggedDate } from '../logged-date.js';
 import { itemFocusId, moveShelfItem } from './navigation.js';
@@ -89,7 +90,10 @@ export default function TvRoom({
 
   const cancelShelfPreview = useCallback(() => {
     const pending = pendingShelfPreview.current;
-    if (pending) window.clearTimeout(pending.timer);
+    if (pending) {
+      window.clearTimeout(pending.timer);
+      window.clearTimeout(pending.warmTimer);
+    }
     pendingShelfPreview.current = null;
     return pending?.shelfId;
   }, []);
@@ -240,6 +244,7 @@ export default function TvRoom({
   function handleShelfScrollKeyDown({ key: arrow }) {
     if (arrow !== 'ArrowUp' && arrow !== 'ArrowDown') return;
     shelfScrollKeys.current.add(arrow);
+    window.clearTimeout(pendingShelfPreview.current?.warmTimer);
     // Even throttled repeats keep the preview pending. Recover if a remote drops keyup.
     scheduleShelfPreview(SHELF_KEY_RELEASE_FALLBACK_MS);
   }
@@ -247,6 +252,24 @@ export default function TvRoom({
   function handleShelfScrollKeyUp({ key: arrow }) {
     if (shelfScrollKeys.current.delete(arrow) && !shelfScrollKeys.current.size) {
       scheduleShelfPreview(SHELF_PREVIEW_DELAY_MS);
+      const pending = pendingShelfPreview.current;
+      if (!pending || posterPrefetchMargin() === REDUCED_DATA_POSTER_PREFETCH_MARGIN) return;
+      // Only a released, settled destination gets artwork. Held repeats never start a queue.
+      pending.warmTimer = window.setTimeout(() => {
+        if (document.hidden || pending !== pendingShelfPreview.current) return;
+        const ordered = shelfItems.get(pending.shelfId) || EMPTY_ITEMS;
+        const saved = (latestPositions.current.get(key) || position).shelves?.[pending.shelfId]?.page;
+        const size = SHELF_SET_SIZE * 2;
+        const page = Math.max(0, Math.min(Number.isInteger(saved) ? saved : 0, Math.ceil(ordered.length / size) - 1));
+        const urls = new Set(ordered.slice(page * size, (page + 1) * size)
+          .filter(item => item.poster_url).map(item => getPosterUrl(item.poster_url)));
+        pending.images = Array.from(urls, url => {
+          const image = new Image();
+          image.fetchPriority = 'low';
+          image.src = url;
+          return image;
+        });
+      }, 90);
     }
   }
 
