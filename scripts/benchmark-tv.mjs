@@ -1,4 +1,4 @@
-// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|turns|boundary|typing|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
 // Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
 // Only the temporary loopback server supplies data and artwork.
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
 if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
-assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
+assert(['shelves', 'paint', 'turns', 'boundary', 'typing', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
 assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
 const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
 const shelves = Array.from({ length: 24 }, (_, s) => ({
@@ -68,7 +68,9 @@ const server = http.createServer(async (req, res) => {
     } else if (url.pathname.startsWith('/art/')) {
       imageRequests++;
       requested.push(url.pathname);
-      await delay(mode === 'focus' && url.pathname.startsWith('/art/1-') ? 600 : 100);
+      const slow = (mode === 'focus' && url.pathname.startsWith('/art/1-'))
+        || (mode === 'boundary' && /^\/art\/0-(1[4-9]|[23]\d|4[01])\.jpg$/.test(url.pathname));
+      await delay(slow ? 600 : 100);
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600' });
       res.end(artwork);
       served.add(url.pathname);
@@ -164,7 +166,7 @@ try {
   await call('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
   await call('Emulation.setCPUThrottlingRate', { rate: Number(cpu) });
   await call('Page.enable');
-  if (mode === 'reduced' || mode === 'focus') {
+  if (['reduced', 'focus', 'boundary'].includes(mode)) {
     await call('Page.addScriptToEvaluateOnNewDocument', {
       source: "Object.defineProperty(navigator, 'connection', {value:{saveData:true}})",
     });
@@ -543,6 +545,144 @@ try {
       assert.deepEqual(scroll.shown, []);
       assert.equal(imageRequests, before);
       console.log(JSON.stringify({ cpu:Number(cpu), fresh:steps.slice(0, 8), retained:steps.slice(8), keys, bursts, scroll }, null, 2));
+      return;
+    }
+    if (mode === 'turns') {
+      const samples = [];
+      // Each trial starts at a new shelf with no mounted adjacent set.
+      for (let index = 0; index < 12; index++) {
+        await evaluate(`document.querySelectorAll('.tv-shelf-link')[${index}].click()`);
+        await until(() => evaluate(`${title} === 'Shelf ${index}' && ${ready}`), 'opening set');
+        await press('ArrowLeft');
+        await press('ArrowDown');
+        const edge = index % 2 === 1;
+        const dwell = [0, 100, 250][Math.floor(index / 2) % 3];
+        const start = await evaluate('performance.now()');
+        for (const key of edge ? ['ArrowRight', 'ArrowRight', 'ArrowRight'] : ['ArrowDown', 'ArrowDown']) {
+          await press(key);
+          if (dwell) await delay(dwell);
+        }
+        assert.equal(await evaluate(active), edge ? 'item:' + index + '-6' : 'sets');
+        await evaluate(`window.turn = null;
+          window.addEventListener('keydown', () => {
+            const key = performance.now();
+            let visible;
+            function observe() {
+              if (${images}[0]?.src.endsWith('/${index}-14.jpg')) {
+                const first = visible === undefined;
+                visible ??= performance.now() - key;
+                if (${ready}) {
+                  window.turn = {first, visible, ready:performance.now()-key, total:performance.now()-${start}};
+                  return;
+                }
+              }
+              requestAnimationFrame(observe);
+            }
+            requestAnimationFrame(observe);
+          }, {once:true,capture:true})`);
+        await press('ArrowRight');
+        await until(() => evaluate('!!turn'), 'next set');
+        assert.equal(await evaluate(active), edge ? 'item:' + index + '-14' : 'sets');
+        samples.push({edge,dwell,...await evaluate('turn')});
+        await press('Escape');
+      }
+      console.log(JSON.stringify({samples}));
+      return;
+    }
+    if (mode === 'boundary') {
+      const burst = async (...directions) => {
+        for (const direction of directions) await press('Arrow' + direction);
+      };
+      const onPage = (start) => `${images}[0].src.endsWith('/0-${start}.jpg') && ${ready}`;
+      await burst('Left', 'Down', 'Right', 'Right', 'Right');
+      assert.equal(await evaluate(active), 'item:0-6');
+      await burst('Right', 'Right', 'Right');
+      await until(() => evaluate(onPage(14)), 'second set');
+      assert.equal(await evaluate(active), 'item:0-16');
+      await burst('Left', 'Left', 'Left');
+      await until(() => evaluate(onPage(0)), 'first set');
+      assert.equal(await evaluate(active), 'item:0-6');
+      await burst('Right', 'Left');
+      await delay(350);
+      assert.equal(await evaluate(active), 'item:0-6');
+      await burst('Down', 'Right', 'Up', 'Right');
+      await until(() => evaluate(onPage(14)), 'row change during set switch');
+      assert.equal(await evaluate(active), 'item:0-15');
+      await burst('Down', 'Down', 'Left');
+      await until(() => evaluate(onPage(0)), 'first set via controls');
+      assert.equal(await evaluate(active), 'sets');
+      await burst('Right', 'Right');
+      await until(() => evaluate(onPage(28)), 'third set via controls');
+      assert.equal(await evaluate(active), 'sets');
+      await burst('Up');
+      assert.equal(await evaluate(active), 'item:0-38');
+      await burst('Down', 'Down', 'Down', 'Up');
+      await until(() => evaluate(`${title} === 'Shelf 2' && ${ready}`), 'two shelves via controls');
+      assert.equal(await evaluate(active), 'item:2-10');
+      await burst('Up', 'Up', 'Up', 'Up', 'Down');
+      await until(() => evaluate(onPage(28)), 'return to saved page');
+      assert.equal(await evaluate(active), 'item:0-31');
+      await evaluate("document.querySelectorAll('.tv-shelf-link')[3].click()");
+      await until(() => evaluate(`${title} === 'Shelf 3' && ${ready}`), 'fresh shelf');
+      await burst('Left', 'Down', 'Right', 'Right', 'Right', 'Right', 'Up', 'Right');
+      assert.equal(await evaluate(active), 'shelf:s3');
+      await until(() => evaluate(`${images}[0].src.endsWith('/3-14.jpg') && ${ready}`), 'rail after page turn');
+      await burst('Left', 'Down');
+      assert.equal(await evaluate(active), 'item:3-14');
+      console.log(JSON.stringify({burst:true, reversal:true, rowChange:true, sets:true, shelves:true, rail:true}));
+      return;
+    }
+    if (mode === 'typing') {
+      await press('Escape');
+      await press('Enter');
+      await until(() => evaluate(`${active} === 'search:input'`), 'search input');
+      await press('Enter');
+      const samples = [];
+      async function type(text, query) {
+        const expected = media.filter((item) => item.title.includes(query));
+        const before = await metrics();
+        const start = performance.now();
+        await call('Input.insertText', { text });
+        const ids = await evaluate(`[...document.querySelectorAll('.tv-results-grid button')].map(b => b.dataset.tvFocus)`);
+        const elapsed = performance.now() - start;
+        assert.deepEqual(ids, expected.map((item) => 'result:' + item.item_id));
+        assert.equal(await evaluate(active), 'search:input');
+        const after = await metrics();
+        samples.push({query, count:ids.length, elapsed, scriptMs:1000*(after.ScriptDuration-before.ScriptDuration)});
+      }
+      let query = '';
+      for (const text of ['F', 'i', 'l', 'm', ' ', '1', '0']) {
+        query += text;
+        await type(text, query);
+      }
+      await press('Enter');
+      await until(() => evaluate(`${active} === 'result:10-0'`), 'submitted result');
+      await press('Enter');
+      await until(() => evaluate('!!document.querySelector(".media-drawer")'), 'result drawer');
+      await press('Escape');
+      await until(() => evaluate(`${active} === 'result:10-0'`), 'result restoration');
+      await evaluate(`document.querySelector('[data-tv-focus="search:advanced"]').click()`);
+      await until(() => evaluate(`${active} === 'panel:back'`), 'advanced search');
+      await evaluate(`document.querySelector('[data-tv-focus="panel:group:shelf"]').click()`);
+      await until(() => evaluate(`${active} === 'panel:option:0'`), 'shelf options');
+      await press('Enter');
+      await until(() => evaluate('!!document.querySelector(".tv-search-results .tv-empty")'), 'no matches on shelf zero');
+      await press('Enter');
+      await until(() => evaluate('document.querySelectorAll(".tv-results-grid button").length === 42'), 'restored results');
+      await press('Escape');
+      await press('Escape');
+      await until(() => evaluate(`${active} === 'search:advanced'`), 'filter focus restoration');
+      // Regroup titles across row boundaries too. Whole-row reuse cannot
+      // help when each shelf contributes eleven of its original 42 titles.
+      await evaluate(`(() => {
+        const input = document.querySelector('.tv-search-entry input');
+        input.focus();
+        input.click();
+        input.select();
+      })()`);
+      await type('/', '/');
+      await type(' 1', '/ 1');
+      console.log(JSON.stringify({samples}));
       return;
     }
     if (mode === 'focus') {

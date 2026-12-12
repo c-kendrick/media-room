@@ -1,4 +1,5 @@
 import { memo, startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
 import { pairedShelfSegments } from '../shelf-order.js';
@@ -141,6 +142,14 @@ export default function TvRoom({
     return shelves.slice(index + 1, index + 1 + count);
   }
 
+  const adjacentPages = useMemo(() => [segments[activePage + 1], segments[activePage - 1]], [segments, activePage]);
+  const preferredPosters = useEffectEvent((source) => {
+    // Browsing the rail still needs the landing pages of other shelves first.
+    const id = focus.current;
+    if (source !== shelfPages || search) return;
+    if (id === 'pick' || id === 'sets' || id.startsWith('item:')) return adjacentPages;
+  });
+
   const preloadLibrary = useEffectEvent(() => {
     const byDistance = shelves.map((_, index) => index)
       .sort((a, b) => Math.abs(a - shelfIndex) - Math.abs(b - shelfIndex));
@@ -153,7 +162,7 @@ export default function TvRoom({
     return preloadShelfPosters([
       segments[activePage], segments[activePage + 1], segments[activePage - 1],
       ...rememberedPages, ...orderedShelves.flatMap((id) => shelfPages.get(id)),
-    ], getPosterUrl);
+    ], getPosterUrl, () => preferredPosters(shelfPages));
   });
 
   useEffect(() => {
@@ -197,7 +206,7 @@ export default function TvRoom({
     return () => window.clearTimeout(timer);
   }, [stagedSet]);
 
-  function showShelfSet(shelfId, page, apply) {
+  function showShelfSet(shelfId, page, apply, cursor) {
     const id = setKey(key, shelfId, page);
     function commitPosition() {
       if (preloadArtwork && (hasPosters || hasLowerShelves) && id !== currentSetKey) {
@@ -213,6 +222,7 @@ export default function TvRoom({
     // deadline and images, but honor the latest focus destination.
     if (artworkRequest.current?.id === id) {
       artworkRequest.current.commitPosition = commitPosition;
+      artworkRequest.current.cursor = cursor;
       return;
     }
     cancelArtworkSwap();
@@ -234,14 +244,20 @@ export default function TvRoom({
       return;
     }
 
-    const request = { id, commitPosition };
+    const request = { id, commitPosition, cursor };
     artworkRequest.current = request;
     setStagedSet({
       scope: key, id, shelfId, page,
       commit() {
         if (artworkRequest.current !== request) return;
-        cancelArtworkSwap();
-        request.commitPosition();
+        // Close the gap between clearing a directional request and publishing
+        // its new grid. A key arriving in that gap would see the outgoing page.
+        const finish = () => {
+          cancelArtworkSwap();
+          request.commitPosition();
+        };
+        if (request.cursor) flushSync(finish);
+        else finish();
       },
     });
   }
@@ -329,8 +345,8 @@ export default function TvRoom({
     dirtyPositionKeys.current.clear();
   }, []);
 
-  function rememberedShelf() {
-    return (latestPositions.current.get(key) || position).shelves?.[shelf?.shelf_id];
+  function rememberedShelf(entry = shelf) {
+    return (latestPositions.current.get(key) || position).shelves?.[entry?.shelf_id];
   }
 
   function updatePosition(shelfId, update) {
@@ -374,12 +390,10 @@ export default function TvRoom({
     const next = shelves[index];
     if (!next) return;
     cancelShelfPreview();
-    if (target === 'rail') moveFocus(shelfFocusId(next));
     const page = shelfPage(shelfPages.get(next.shelf_id), position.shelves?.[next.shelf_id]?.page);
-    showShelfSet(next.shelf_id, page, () => {
-      updatePosition(next.shelf_id, {});
-      if (target !== 'rail') moveFocus(target, next !== shelf);
-    });
+    if (target !== 'rail') return updatePage(page, target, index);
+    moveFocus(shelfFocusId(next));
+    showShelfSet(next.shelf_id, page, () => updatePosition(next.shelf_id, {}));
   }
 
   function previewShelf(index) {
@@ -447,15 +461,30 @@ export default function TvRoom({
     }
   }
 
-  function updatePage(page, target) {
-    if (page === activePage) {
+  // Keep the destination of accepted presses while the outgoing grid still
+  // owns DOM focus. A reversal can cancel the swap without replaying events.
+  function pendingCursor(id) {
+    const cursor = artworkRequest.current?.cursor;
+    return cursor?.origin === id ? cursor : null;
+  }
+
+  function updatePage(page, target, index = shelfIndex) {
+    if (index === shelfIndex && page === activePage) {
       moveFocus(target);
       return;
     }
-    showShelfSet(shelf.shelf_id, page, () => {
-      updatePosition(shelf.shelf_id, { page, focus: target });
-      moveFocus(target, true);
-    });
+    const origin = focus.current;
+    const shelfId = shelves[index].shelf_id;
+    const cursor = pendingCursor(origin);
+    const lastItem = cursor?.index === index ? cursor.item : undefined;
+    const item = target.startsWith('item:') ? target : lastItem;
+    const rail = target.startsWith('shelf:');
+    // Leaving the grid for its rail must not undo a page turn still decoding.
+    if (rail) focusControl(findFocus(target));
+    showShelfSet(shelfId, page, () => {
+      updatePosition(shelfId, { page, focus: rail ? cursor?.target || 'pick' : target, ...(item && { item }) });
+      if (!rail) moveFocus(target, true);
+    }, { origin: rail ? target : origin, index, page, target, item });
   }
 
   function focusShelf() {
@@ -463,6 +492,8 @@ export default function TvRoom({
   }
 
   function onDirection(direction, id) {
+    const cursor = pendingCursor(id);
+    if (cursor) id = cursor.target;
     if (id.startsWith('left:')) {
       if (direction === 'Right') focusShelf();
       if (direction === 'Up' || direction === 'Down') {
@@ -476,36 +507,44 @@ export default function TvRoom({
     if (id.startsWith('shelf:')) {
       const index = shelves.findIndex((entry) => shelfFocusId(entry) === id);
       if (index < 0) moveFocus('pick');
+      else if (direction === 'Left' && cursor) updatePage(cursor.page, 'pick', index);
       else if (direction === 'Left') changeShelf(index, 'pick');
       else if (direction === 'Up' || direction === 'Down') previewShelf(index + (direction === 'Down' ? 1 : -1));
       return true;
     }
+    const index = cursor?.index ?? shelfIndex;
+    const page = cursor?.page ?? activePage;
+    const pages = index === shelfIndex ? segments : shelfPages.get(shelves[index].shelf_id);
+    const enterRail = () => {
+      if (shelves[index]) updatePage(page, shelfFocusId(shelves[index]), index);
+    };
     if (id === 'pick' || id === 'sets' || id === 'retry') {
       const top = id === 'pick' || id === 'retry';
       if (direction === 'Left' || direction === 'Right') {
         if (id === 'sets') {
-          const page = activePage + (direction === 'Left' ? -1 : 1);
-          if (segments[page]) updatePage(page, 'sets');
+          const next = page + (direction === 'Left' ? -1 : 1);
+          if (pages[next]) updatePage(next, 'sets', index);
         } else if (direction === 'Left') moveFocus(lastLeft.current);
-        else if (shelf) moveFocus(shelfFocusId(shelf));
+        else enterRail();
       } else if (id === 'retry') {
         moveFocus(direction === 'Up' ? 'pick' : 'sets');
       } else if (direction === (top ? 'Up' : 'Down')) {
-        changeShelf(shelfIndex + (top ? -1 : 1), top ? 'pick' : 'sets');
+        changeShelf(index + (top ? -1 : 1), top ? 'pick' : 'sets');
       } else {
-        const row = top ? rows[0] : rows.filter((entry) => entry.length).at(-1);
-        const lastItem = rememberedShelf()?.item;
+        const pageRows = pages[page] || [];
+        const row = top ? pageRows[0] : pageRows.filter((entry) => entry.length).at(-1);
+        const lastItem = cursor?.item || rememberedShelf(shelves[index])?.item;
         const last = row?.find((item) => itemFocusId(item) === lastItem);
         const target = last || row?.[Math.floor((row.length - 1) / 2)];
-        moveFocus(target ? itemFocusId(target) : findFocus('retry') ? 'retry' : top ? 'sets' : 'pick');
+        updatePage(page, target ? itemFocusId(target) : findFocus('retry') ? 'retry' : top ? 'sets' : 'pick', index);
       }
       return true;
     }
-    const move = moveShelfItem(segments, activePage, id, direction);
+    const move = moveShelfItem(pages, page, id, direction);
     if (!move) return false;
-    if (move.focus) updatePage(move.page, move.focus);
+    if (move.focus) updatePage(move.page, move.focus, index);
     else if (move.edge === 'Left') moveFocus(lastLeft.current);
-    else if (shelf) moveFocus(shelfFocusId(shelf));
+    else enterRail();
     return true;
   }
 
@@ -536,9 +575,13 @@ export default function TvRoom({
   }
 
   function canRepeatWithinSet(direction, id) {
-    if (!id.startsWith('item:')) return false;
-    const move = moveShelfItem(segments, activePage, id, direction);
-    return move?.page === activePage && Boolean(move.focus?.startsWith('item:'));
+    const cursor = pendingCursor(id);
+    const target = cursor?.target ?? id;
+    const page = cursor?.page ?? activePage;
+    if (!target.startsWith('item:')) return false;
+    const pages = cursor ? shelfPages.get(shelves[cursor.index].shelf_id) : segments;
+    const move = moveShelfItem(pages, page, target, direction);
+    return move?.page === page && Boolean(move.focus?.startsWith('item:'));
   }
 
   useRemote({ root, modalOpen, layer: panel ? options : search ? content : null, orderedLayer: Boolean(panel), onBack, onDirection, focus, restoreFocus, canRepeatWithinSet });
@@ -588,7 +631,7 @@ export default function TvRoom({
     finally { pickRequest.current = false; setPicking(false); }
   }
 
-  function renderPoster(item, id, onOpen, meta = {}) {
+  const renderPoster = useCallback(function renderPoster(item, id, onOpen, meta = {}) {
     const title = getTitle(item.title);
     const src = item.poster_url && getPosterUrl(item.poster_url);
     const face = <PosterFace src={src} title={title} prepareArtwork={meta.prepareArtwork}
@@ -599,7 +642,7 @@ export default function TvRoom({
       <CardDetails item={item} title={title} loggedDate={meta.date} currentUserId={account?.profile?.id} readOnly />
       {meta.rank && <small className="tv-rank" aria-label={`Shelf position ${meta.rank}`}>#{meta.rank}</small>}
     </article>;
-  }
+  }, [getTitle, getPosterUrl, Poster, CardDetails, account?.profile?.id]);
 
   function renderShelfRows(entry, segment, page, active, hidden = false) {
     return segment.map((row, rowIndex) => row.length > 0 && <div className="tv-poster-row" key={rowIndex}>
