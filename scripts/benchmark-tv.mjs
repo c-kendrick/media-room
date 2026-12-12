@@ -1,4 +1,4 @@
-// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|web]
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|preload|web]
 // Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
 // Only the temporary loopback server supplies data and artwork.
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
 if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
-assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'web'].includes(mode), 'Unknown scenario');
+assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'preload', 'web'].includes(mode), 'Unknown scenario');
 assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
 const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
 const shelves = Array.from({ length: 24 }, (_, s) => ({
@@ -37,6 +37,7 @@ const media = shelves.flatMap(({ shelf_id }, s) =>
 let artwork,
   imageRequests = 0;
 const requested = [];
+const served = new Set();
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
@@ -49,6 +50,7 @@ const server = http.createServer(async (req, res) => {
       await delay(100);
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600' });
       res.end(artwork);
+      served.add(url.pathname);
     } else {
       const file = path.resolve(
         dist,
@@ -217,12 +219,37 @@ try {
       await until(() => evaluate('!!document.querySelector(".media-drawer")'), 'web drawer');
       console.log(JSON.stringify(state));
     }
+  } else if (mode === 'preload') {
+    for (const [width, height] of [[1920, 1080], [390, 844]]) {
+      await call('Page.navigate', { url: 'about:blank' });
+      await call('Network.clearBrowserCache');
+      await call('Storage.clearDataForOrigin', { origin: base, storageTypes: 'local_storage' });
+      await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+      served.clear();
+      await call('Page.navigate', { url: base + '/tv/' });
+      await until(() => evaluate(ready), 'first complete shelf');
+      assert.equal(await evaluate(title), 'Shelf 0');
+      assert(served.size < media.length, 'The first shelf should be usable during preload');
+      await until(() => served.size === media.length, 'all library posters before any navigation', 60000);
+
+      const before = imageRequests;
+      await evaluate('document.querySelectorAll(".tv-shelf-link")[23].click()');
+      await until(() => evaluate(`${title} === 'Shelf 23' && ${ready}`), 'last shelf with artwork');
+      const nextPage = 'document.querySelector(".tv-set-control").click()';
+      for (const index of [14, 28]) {
+        await evaluate(nextPage);
+        await until(() => evaluate(`${images}[0].src.endsWith('/23-${index}.jpg') && ${ready}`), 'cached row set');
+      }
+      assert.equal(imageRequests, before, 'Navigating preloaded shelves and sets should reuse artwork');
+      console.log(JSON.stringify({ width, height, postersPreloaded: served.size, navigationRequests: imageRequests - before }));
+    }
   } else await benchmarkTv();
   async function benchmarkTv() {
     await call('Page.navigate', { url: base + '/tv/' });
     await until(() => evaluate(ready), 'first complete shelf');
     const coldReady = await evaluate('performance.now()');
     const initialRequests = imageRequests;
+    if (mode === 'reduced') assert(!requested.some((url) => url.startsWith('/art/23-')));
     const keys = { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27 };
     const keyEvent = (key, type, autoRepeat = false) =>
       call('Input.dispatchKeyEvent', {
@@ -342,7 +369,7 @@ try {
       assert.equal(await evaluate(title), 'Shelf 6');
       assert.equal(await evaluate(active), 'shelf:s12');
       stress.heldRequests = requested.slice(heldAt);
-      assert.deepEqual(stress.heldRequests, []);
+      if (mode === 'reduced') assert.deepEqual(stress.heldRequests, []);
       await keyEvent('ArrowDown', 'keyUp');
       await until(() => evaluate(`${title} === 'Shelf 12' && ${ready}`), 'held destination');
       const tapsAt = requested.length;
