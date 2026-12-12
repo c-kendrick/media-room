@@ -2306,7 +2306,7 @@ test('static fallback snapshots cannot trigger live-only search or background re
   assert.match(cache, /SECTION_CACHE_VERSION = 9/);
 });
 
-test('TV poster preload resolves URLs as slots open, respects visibility and cancels pending work', (t) => {
+function mockTvPreloader(t) {
   const images = [];
   const connection = { saveData: true };
   const baseURI = 'https://example.test/tv/';
@@ -2327,7 +2327,11 @@ test('TV poster preload resolves URLs as slots open, respects visibility and can
     });
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
+  return { images, connection, baseURI };
+}
 
+test('TV poster preload resolves URLs as slots open, respects visibility and cancels pending work', (t) => {
+  const { images, connection, baseURI } = mockTvPreloader(t);
   const first = [Array.from({ length: 8 }, (_, i) => ({ poster_url: i + '.jpg' }))];
   const second = [[
     { poster_url: '0.jpg' }, { poster_url: 'https://other.test/private.jpg' },
@@ -2359,6 +2363,31 @@ test('TV poster preload resolves URLs as slots open, respects visibility and can
   document.dispatchEvent(new Event('visibilitychange'));
   assert.equal(images.length, 10);
   assert(images.slice(2).every((image) => !image.src && !image.onload && !image.onerror));
+});
+
+test('TV poster priority can change mid-page without skipping or duplicating downloads', (t) => {
+  const { images, connection, baseURI } = mockTvPreloader(t);
+  connection.saveData = false;
+  const pages = ['a', 'b', 'c', 'd'].map((name) =>
+    [Array.from({ length: 10 }, (_, i) => ({ poster_url: name + i }))]);
+  pages[2][0].unshift({ poster_url: 'https://other.test/private.jpg' }, { poster_url: 'a0' });
+  let preferred;
+  const cancel = preloadShelfPosters(pages, (url) => url, () => preferred);
+  assert.equal(images.length, 8);
+  preferred = [pages[2]];
+  images[0].onload();
+  assert.equal(images[8].src, baseURI + 'c0');
+  preferred = [pages[3]];
+  images[1].onload();
+  assert.equal(images[9].src, baseURI + 'd0');
+  preferred = undefined;
+  images[2].onload();
+  assert.equal(images[10].src, baseURI + 'a8');
+  for (let i = 3; i < 40; i++) images[i].onload();
+  assert.equal(images.length, 40);
+  assert.equal(new Set(images.map((image) => image.src)).size, 40);
+  assert(images.every((image) => image.src.startsWith(baseURI) && image.fetchPriority === 'low'));
+  cancel();
 });
 
 test('TV shelf focus turns pages in the same row and works with incomplete sets', () => {
