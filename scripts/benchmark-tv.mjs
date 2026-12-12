@@ -1,0 +1,481 @@
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|paint|search|stress|dwell|reduced|web]
+// Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
+// Only the temporary loopback server supplies data and artwork.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
+if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
+assert(['shelves', 'paint', 'search', 'stress', 'dwell', 'reduced', 'web'].includes(mode), 'Unknown scenario');
+assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
+const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
+const shelves = Array.from({ length: 24 }, (_, s) => ({
+  shelf_id: 's' + s,
+  name: 'Shelf ' + s,
+  section: 'screen',
+  position: s,
+}));
+const media = shelves.flatMap(({ shelf_id }, s) =>
+  Array.from({ length: 42 }, (_, i) => ({
+    item_id: s + '-' + i,
+    title: 'Film ' + s + ' / ' + i,
+    type: 'film',
+    year: 2000 + (i % 25),
+    format: 'DVD',
+    star_rating: i % 6,
+    lists: [shelf_id],
+    list_positions: { [shelf_id]: i },
+    poster_url: '/art/' + s + '-' + i + '.jpg',
+  })),
+);
+let artwork,
+  imageRequests = 0;
+const requested = [];
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  try {
+    if (url.pathname === '/media-data.json') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ media, mediaShelves: shelves }));
+    } else if (url.pathname.startsWith('/art/')) {
+      imageRequests++;
+      requested.push(url.pathname);
+      await delay(100);
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600' });
+      res.end(artwork);
+    } else {
+      const file = path.resolve(
+        dist,
+        '.' + decodeURIComponent(url.pathname) + (url.pathname.endsWith('/') ? 'index.html' : ''),
+      );
+      if (!file.startsWith(path.resolve(dist) + path.sep)) throw new Error('Invalid path');
+      const bytes = await readFile(file);
+      const types = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2' };
+      res.setHeader('Content-Type', types[path.extname(file)] || 'application/octet-stream');
+      res.end(bytes);
+    }
+  } catch {
+    res.writeHead(404);
+    res.end();
+  }
+});
+server.listen(0, '127.0.0.1');
+await once(server, 'listening');
+const base = 'http://127.0.0.1:' + server.address().port;
+const browser = spawn(
+  chrome,
+  [
+    '--headless=new',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
+    '--disable-extensions',
+    '--remote-debugging-port=0',
+    '--user-data-dir=' + profile,
+    'about:blank',
+  ],
+  { windowsHide: true, stdio: 'ignore' },
+);
+let socket;
+async function until(check, description, timeout = 20000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = await check();
+    if (value) return value;
+    await delay(30);
+  }
+  throw new Error('Timed out waiting for ' + description);
+}
+try {
+  const port = await until(async () => {
+    if (browser.exitCode !== null) throw new Error('Chrome exited with ' + browser.exitCode);
+    return (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split(/\r?\n/)[0];
+  }, 'isolated browser');
+  const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+  socket = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  await once(socket, 'open');
+  let id = 0;
+  const waiting = new Map();
+  socket.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (!waiting.has(msg.id)) return;
+    const { resolve, reject } = waiting.get(msg.id);
+    waiting.delete(msg.id);
+    if (msg.error) reject(Error(msg.error.message));
+    else resolve(msg.result);
+  };
+  function call(method, params = {}) {
+    const seq = ++id;
+    return new Promise((resolve, reject) => {
+      waiting.set(seq, { resolve, reject });
+      socket.send(JSON.stringify({ method, params, id: seq }));
+    });
+  }
+  const evaluate = async (expression) => {
+    const r = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  // A reproducible textured 342 x 513 JPEG, a distinct cache key per title.
+  artwork = Buffer.from(
+    await evaluate(`(() => {
+    const c = document.createElement('canvas'); c.width = 342; c.height = 513;
+    const ctx = c.getContext('2d'), im = ctx.createImageData(342,513);
+    let seed = 19;
+    for (let i=0;i<im.data.length;i+=4) {
+      seed = (Math.imul(seed,1664525)+1013904223)>>>0;
+      im.data.set([seed>>>24,seed>>>16&255,seed>>>8&255,255],i);
+    }
+    ctx.putImageData(im,0,0); return c.toDataURL('image/jpeg',.8).split(',')[1];
+  })()`),
+    'base64',
+  );
+  await call('Network.enable');
+  await call('Network.setBlockedURLs', { urls: ['https://*'] });
+  await call('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+  await call('Emulation.setCPUThrottlingRate', { rate: Number(cpu) });
+  await call('Page.enable');
+  if (mode === 'reduced') {
+    await call('Page.addScriptToEvaluateOnNewDocument', {
+      source: "Object.defineProperty(navigator, 'connection', {value:{saveData:true}})",
+    });
+  }
+  await call('Performance.enable');
+  const metrics = async () =>
+    Object.fromEntries(
+      (await call('Performance.getMetrics')).metrics
+        .filter((m) =>
+          [
+            'LayoutDuration',
+            'RecalcStyleDuration',
+            'ScriptDuration',
+            'TaskDuration',
+            'JSHeapUsedSize',
+            'Nodes',
+            'LayoutCount',
+          ].includes(m.name),
+        )
+        .map((m) => [m.name, m.value]),
+    );
+  const active = 'document.activeElement.dataset.tvFocus';
+  const title = 'document.querySelector("#tv-shelf-title")?.textContent';
+  const images = '[...document.querySelectorAll(".tv-shelf-body > .tv-poster-grid img")]';
+  const ready = images + '.length === 14 && ' + images + '.every(i => i.complete && i.naturalWidth)';
+  // Each sample starts at the actual DOM event. rAF samples are pre-paint opportunities.
+  await call('Page.addScriptToEvaluateOnNewDocument', {
+    source: `window.tvRuns = []; window.keyRuns = [];
+    let keyStart, previous;
+    window.addEventListener('keydown', e => {
+      if (!e.key.startsWith('Arrow')) return;
+      keyStart = performance.now(); previous = document.activeElement;
+    },true);
+    window.addEventListener('keydown', e => {
+      if (!e.key.startsWith('Arrow')) return;
+      const start = keyStart, handler = performance.now()-start, changed = previous !== document.activeElement;
+      requestAnimationFrame(() => {
+        const sample = {handler, frame:performance.now()-start,changed};
+        keyRuns.push(sample);
+        requestAnimationFrame(() => sample.secondFrame = performance.now()-start);
+      });
+    });
+    window.addEventListener('keyup',e => {
+      if (!['ArrowUp','ArrowDown'].includes(e.key) || !document.activeElement.matches('.tv-shelf-link')) return;
+      const start = performance.now(), name = document.activeElement.textContent;
+      window.lastRelease = start;
+      let commit;
+      function sample(){
+        if (${title} === name){
+          commit ??= performance.now()-start;
+          if (${ready}){
+            tvRuns.push({name,start,commit,ready:performance.now()-start}); return;
+          }
+        }
+        if(performance.now()-start < 10000) requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    },true);`,
+  });
+  if (mode === 'web') {
+    for (const [width, height] of [
+      [1440, 900],
+      [390, 844],
+    ]) {
+      await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+      await call('Page.navigate', { url: base + '/' });
+      await until(() => evaluate('document.querySelectorAll(".media-card-open").length > 0'), 'web edition');
+      const state = await evaluate(
+        `({width:innerWidth, scroll:document.documentElement.scrollWidth, tv:!!document.querySelector('.tv-room')})`,
+      );
+      assert(!state.tv && state.scroll <= state.width + 1);
+      await evaluate('document.querySelector(".media-card-open").click()');
+      await until(() => evaluate('!!document.querySelector(".media-drawer")'), 'web drawer');
+      console.log(JSON.stringify(state));
+    }
+  } else await benchmarkTv();
+  async function benchmarkTv() {
+    await call('Page.navigate', { url: base + '/tv/' });
+    await until(() => evaluate(ready), 'first complete shelf');
+    const coldReady = await evaluate('performance.now()');
+    const initialRequests = imageRequests;
+    const keys = { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27 };
+    const keyEvent = (key, type, autoRepeat = false) =>
+      call('Input.dispatchKeyEvent', {
+        key,
+        code: key,
+        type,
+        autoRepeat,
+        windowsVirtualKeyCode: keys[key],
+        nativeVirtualKeyCode: keys[key],
+        ...(key === 'Enter' && type === 'rawKeyDown' ? { type: 'keyDown', text: '\r' } : {}),
+      });
+    async function press(key) {
+      await keyEvent(key, 'rawKeyDown');
+      await keyEvent(key, 'keyUp');
+    }
+    await press('ArrowRight');
+    await press('ArrowRight');
+    assert.equal(await evaluate(active), 'shelf:s0');
+    const samples = [];
+    const screenshots = [];
+    // Sample the deterministic textured artwork separately from the latency test.
+    // The capture itself can add delay, so record a time bracket for each frame.
+    async function sampleArtwork(targetMs) {
+      await delay(targetMs);
+      const before = await evaluate(`({time:performance.now()-lastRelease, title:${title},
+        positions:${images}.map(image => {
+          const r = image.getBoundingClientRect();
+          return [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
+        })})`);
+      const { data } = await call('Page.captureScreenshot', { format: 'jpeg', quality: 80 });
+      const end = await evaluate('performance.now()-lastRelease');
+      const textured = await evaluate(`(async () => {
+        const image = new Image();
+        image.src = 'data:image/jpeg;base64,${data}';
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 16;
+        const context = canvas.getContext('2d', {willReadFrequently:true});
+        return ${JSON.stringify(before.positions)}.filter(([x,y]) => {
+          context.drawImage(image, x-8, y-8, 16, 16, 0, 0, 16, 16);
+          const pixels = context.getImageData(0,0,16,16).data;
+          let min = 255, max = 0;
+          for (let i=0; i<pixels.length; i+=4) {
+            min = Math.min(min,pixels[i]);
+            max = Math.max(max,pixels[i]);
+          }
+          return max-min > 30;
+        }).length;
+      })()`);
+      screenshots.push({targetMs, start:before.time, end, title:before.title, textured});
+    }
+    const before = await metrics();
+    for (const [direction, count] of ['shelves', 'paint'].includes(mode)
+      ? [
+          ['ArrowDown', 8],
+          ['ArrowUp', 8],
+        ]
+      : []) {
+      for (let i = 0; i < count; i++) {
+        await press(direction);
+        if (mode === 'paint' && direction === 'ArrowDown') await sampleArtwork([600,800,1000,1200][i%4]);
+        await until(() => evaluate('tvRuns.length > ' + samples.length), 'destination artwork');
+        samples.push(await evaluate('tvRuns.at(-1)'));
+
+      }
+    }
+    const after = await metrics();
+    const work = Object.fromEntries(Object.keys(after).map((key) => [key, after[key] - before[key]]));
+    await press('ArrowLeft');
+    await press('ArrowDown');
+    const firstPoster = await evaluate(active);
+    assert(firstPoster?.startsWith('item:'));
+    await delay(100);
+    await evaluate('keyRuns.length=0');
+    for (let i = 0; i < 32; i++) {
+      await press(i % 2 ? 'ArrowLeft' : 'ArrowRight');
+      await delay(75);
+    }
+    assert.equal(await evaluate(active), firstPoster);
+    const posterKeys = await evaluate('keyRuns.slice()');
+    assert.equal(posterKeys.length, 32);
+    assert(posterKeys.every((k) => k.changed));
+    const search = {};
+    const stress = {};
+    if (['stress', 'dwell', 'reduced'].includes(mode)) {
+      const move = async (key, expected) => {
+        await press(key);
+        await until(() => evaluate(`${active} === ${JSON.stringify(expected)}`), expected);
+      };
+      await move('ArrowDown', 'item:0-10');
+      await move('ArrowDown', 'sets');
+      const switchShelf = async (index, direction) => {
+        if (mode === 'dwell') await delay(550);
+        const start = performance.now();
+        await press(direction);
+        await until(() => evaluate(`${title} === 'Shelf ${index}' && ${ready}`), 'direct shelf ' + index);
+        assert.equal(await evaluate(active), 'sets');
+        return performance.now() - start;
+      };
+      stress.direct = [];
+      for (let i = 1; i <= 6; i++) stress.direct.push(await switchShelf(i, 'ArrowDown'));
+      await move('ArrowRight', 'sets');
+      await until(() => evaluate(`${images}[0].src.endsWith('/6-14.jpg') && ${ready}`), 'second page');
+      await move('ArrowUp', 'item:6-24');
+      await move('ArrowUp', 'item:6-17');
+      for (let col = 4; col < 7; col++) await move('ArrowRight', 'item:6-' + (14 + col));
+      await move('ArrowRight', 'item:6-28');
+      await move('ArrowLeft', 'item:6-20');
+      await move('ArrowUp', 'pick');
+      await move('ArrowRight', 'shelf:s6');
+      const heldAt = requested.length;
+      await keyEvent('ArrowDown', 'rawKeyDown');
+      for (let i = 0; i < 5; i++) {
+        await delay(125);
+        await keyEvent('ArrowDown', 'rawKeyDown', true);
+      }
+      assert.equal(await evaluate(title), 'Shelf 6');
+      assert.equal(await evaluate(active), 'shelf:s12');
+      stress.heldRequests = requested.slice(heldAt);
+      assert.deepEqual(stress.heldRequests, []);
+      await keyEvent('ArrowDown', 'keyUp');
+      await until(() => evaluate(`${title} === 'Shelf 12' && ${ready}`), 'held destination');
+      const tapsAt = requested.length;
+      for (let i = 13; i <= 19; i++) {
+        await move('ArrowDown', 'shelf:s' + i);
+        await delay(100);
+      }
+      await until(() => evaluate(`${title} === 'Shelf 19' && ${ready}`), 'tapped destination');
+      stress.abandoned = requested.slice(tapsAt).filter((url) => !url.startsWith('/art/19-'));
+      if (mode === 'reduced') assert.deepEqual(stress.abandoned, []);
+      await keyEvent('ArrowUp', 'rawKeyDown');
+      await until(() => evaluate(`${title} === 'Shelf 18' && ${ready}`), 'missing keyup recovery');
+      await keyEvent('ArrowUp', 'keyUp');
+      await move('ArrowUp', 'shelf:s17');
+      await move('ArrowLeft', 'pick');
+      await delay(500);
+      assert.equal(await evaluate(title), 'Shelf 17');
+      await move('ArrowRight', 'shelf:s17');
+      await evaluate('document.querySelectorAll(".tv-shelf-link")[6].click()');
+      await until(
+        () => evaluate(`${title} === 'Shelf 6' && ${images}[0].src.endsWith('/6-14.jpg') && ${ready}`),
+        'saved page',
+      );
+      await move('ArrowLeft', 'pick');
+      await move('ArrowDown', 'item:6-20');
+      await press('Enter');
+      await until(() => evaluate('!!document.querySelector(".media-drawer")'), 'item drawer');
+      await press('Escape');
+      await until(() => evaluate(`${active} === 'item:6-20'`), 'drawer restoration');
+    }
+    if (mode === 'search') {
+      await press('Escape');
+      assert.equal(await evaluate(active), 'left:search');
+      await press('Enter');
+      await until(() => evaluate(`${active} === 'search:input'`), 'search input');
+      await press('Enter');
+      const queryStart = performance.now();
+      await call('Input.insertText', { text: 'Film' });
+      await until(
+        () => evaluate('document.querySelectorAll(".tv-results-grid .tv-poster-open").length === ' + media.length),
+        'all results',
+        60000,
+      );
+      await press('Enter');
+      await until(() => evaluate(`${active} === 'result:0-0'`), 'first result');
+      search.queryToFocus = performance.now() - queryStart;
+      await delay(400);
+      await evaluate('keyRuns.length=0');
+      const searchBefore = await metrics();
+      const trace = [];
+      const tracing = process.env.TV_TRACE === '1';
+      let finish;
+      const complete = new Promise((resolve) => {
+        finish = resolve;
+      });
+      if (tracing) {
+        socket.addEventListener('message', (event) => {
+          const { method, params } = JSON.parse(event.data);
+          if (method === 'Tracing.dataCollected') trace.push(...params.value);
+          if (method === 'Tracing.tracingComplete') finish();
+        });
+        await call('Tracing.start', { categories: 'devtools.timeline,blink.user_timing,toplevel' });
+      }
+      search.dispatch = [];
+      for (let i = 1; i <= 21; i++) {
+        const started = performance.now();
+        await press('ArrowDown');
+        const item = i * 7;
+        assert.equal(await evaluate(active), 'result:' + Math.floor(item / 42) + '-' + (item % 42));
+        search.dispatch.push(performance.now() - started);
+        await delay(85);
+      }
+      if (tracing) {
+        await call('Tracing.end');
+        await complete;
+        const totals = {};
+        for (const e of trace) {
+          if (e.ph !== 'X' || !e.dur) continue;
+          totals[e.name] = (totals[e.name] || 0) + e.dur / 1000;
+        }
+        search.profile = Object.entries(totals)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 30);
+      }
+      await until(() => evaluate('keyRuns.length === 21'), 'search keys');
+      search.keys = await evaluate('keyRuns.slice()');
+      const searchAfter = await metrics();
+      search.work = Object.fromEntries(
+        Object.keys(searchAfter).map((key) => [key, searchAfter[key] - searchBefore[key]]),
+      );
+      search.requests = imageRequests;
+    }
+    const summary = (a) => {
+      const v = [...a].sort((l, r) => l - r);
+      const pct = (p) => +v[Math.ceil(p * v.length) - 1].toFixed(2);
+      return { n: v.length, p50: pct(0.5), p95: pct(0.95), max: pct(1) };
+    };
+    const shelfStats = (a) => ({
+      commit: summary(a.map((s) => s.commit)),
+      allLoaded: summary(a.map((s) => s.ready)),
+      afterCommit: summary(a.map((s) => s.ready - s.commit)),
+    });
+    console.log(
+      JSON.stringify(
+        {
+          chrome: await evaluate('navigator.userAgent'),
+          cpu: Number(cpu),
+          fixture: { shelves: shelves.length, items: media.length, jpegBytes: artwork.length, delayMs: 100 },
+          coldReady,
+          initialRequests,
+          imageRequests,
+          work,
+          search,
+          stress,
+          firstVisits: samples.length && shelfStats(samples.slice(0, 8)),
+          revisits: samples.length && shelfStats(samples.slice(8)),
+          posterKeyHandler: summary(posterKeys.map((k) => k.handler)),
+          posterKeyFrame: summary(posterKeys.map((k) => k.frame)),
+          mode,
+          screenshots,
+          samples,
+          posterKeys,
+        },
+        null,
+        2,
+      ),
+    );
+  }
+} finally {
+  socket?.close();
+  const closed = once(browser, 'exit').catch(() => {});
+  if (browser.exitCode === null && browser.kill()) await closed;
+  server.closeAllConnections();
+  server.close();
+  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }).catch(() => {});
+}

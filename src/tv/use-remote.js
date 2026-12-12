@@ -22,21 +22,28 @@ function point(element) {
   return { element, x: x + width / 2, y: y + height / 2, width, height };
 }
 
-function searchControlPoints(scope, cache) {
+function searchControlPoints(scope, active) {
   const grid = scope.querySelector('.tv-results-grid');
-  if (!grid) return null;
-  const { x, y, width, height } = grid.getBoundingClientRect();
-  let saved = cache.current;
-  if (saved?.grid !== grid || saved.width !== width || saved.height !== height) {
-    saved = { grid, x, y, width, height, points: visibleControls(grid).map(point) };
-    cache.current = saved;
+  if (!grid?.childElementCount) return null;
+  // Each column has the same x and button size all the way down. A more distant
+  // row in that column cannot beat the nearest one on the same side of the origin.
+  // Find the crossing by live coordinates, including when a scrolled header has focus.
+  const rows = grid.children;
+  const origin = point(active);
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (rows[mid].getBoundingClientRect().bottom < origin.y) low = mid + 1;
+    else high = mid;
   }
-  // Scrolling translates the entire grid. Header controls stay in place.
-  const dx = x - saved.x;
-  const dy = y - saved.y;
-  const results = dx || dy ? saved.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) : saved.points;
-  const header = [...scope.querySelectorAll('.tv-search-header, .tv-search-fields')].flatMap(visibleControls);
-  return [...header.map(point), ...results];
+  const header = [scope.querySelector('.tv-search-header'), scope.querySelector('.tv-search-fields')].flatMap(visibleControls);
+  const candidates = header.map(point);
+  // Include the preceding full row if the final row is incomplete.
+  for (let i = Math.max(0, low - 2); i < Math.min(rows.length, low + 2); i++) {
+    for (const button of rows[i].querySelectorAll('.tv-poster-open')) candidates.push(point(button));
+  }
+  return candidates;
 }
 
 function drawerDownTarget(active, controls) {
@@ -53,13 +60,10 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
   const current = useRef(null);
   const lastMoveAt = useRef(-Infinity);
   const previousDialog = useRef(null);
-  const searchGeometry = useRef(null);
   current.current = { modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus, canRepeatWithinSet };
   const findDialog = () => [...(root.current?.closest('.tv-shell')?.querySelectorAll(DIALOG) || [])].at(-1);
 
   useLayoutEffect(() => {
-    // Search data, filters and panels can change on a render. Moving focus within results does not render.
-    searchGeometry.current = null;
     const dialog = modalOpen ? findDialog() : null;
     if (dialog && (dialog !== previousDialog.current || !dialog.contains(document.activeElement))) focusControl(visibleControls(dialog)[0]);
     if (!dialog) restoreFocus();
@@ -111,7 +115,7 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
       lastMoveAt.current = now;
       if (!modalOpen && !layer && onDirection(direction, focus.current)) return;
       const scope = modalOpen ? findDialog() : layer?.current;
-      const searchPoints = scope?.matches('.tv-search-layer') ? searchControlPoints(scope, searchGeometry) : null;
+      const searchPoints = scope?.matches('.tv-search-layer') ? searchControlPoints(scope, active) : null;
       const controls = searchPoints ? searchPoints.map(({ element }) => element) : visibleControls(scope);
       if (!controls.includes(active)) {
         if (controls.length) focusControl(controls[0]);

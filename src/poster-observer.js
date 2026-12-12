@@ -1,14 +1,17 @@
 export const POSTER_PREFETCH_MARGIN = '1400px 500px';
 export const REDUCED_DATA_POSTER_PREFETCH_MARGIN = '360px 160px';
 
-export function posterPrefetchMargin(windowObject = window) {
+export function prefersReducedData(windowObject = window) {
   const connection = windowObject.navigator?.connection
     || windowObject.navigator?.mozConnection
     || windowObject.navigator?.webkitConnection;
-  const reducedData = connection?.saveData
+  return connection?.saveData
     || ['slow-2g', '2g'].includes(connection?.effectiveType)
     || windowObject.matchMedia?.('(prefers-reduced-data: reduce)').matches;
-  return reducedData ? REDUCED_DATA_POSTER_PREFETCH_MARGIN : POSTER_PREFETCH_MARGIN;
+}
+
+export function posterPrefetchMargin(windowObject = window) {
+  return prefersReducedData(windowObject) ? REDUCED_DATA_POSTER_PREFETCH_MARGIN : POSTER_PREFETCH_MARGIN;
 }
 
 export function createPosterObserverManager(createObserver, rootMargin) {
