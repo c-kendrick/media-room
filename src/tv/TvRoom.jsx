@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
-import { pairedShelfSegments, SHELF_SET_SIZE } from '../shelf-order.js';
-import { prefersReducedData } from '../poster-observer.js';
+import { pairedShelfSegments } from '../shelf-order.js';
 import { sortLibraries } from '../library-system.js';
 import { formatLoggedDate } from '../logged-date.js';
+import { preloadShelfPosters } from './preload-posters.js';
 import { itemFocusId, moveShelfItem } from './navigation.js';
 import { focusControl, useRemote, visibleControls } from './use-remote.js';
 import { TvFilterPicker, TvSearch } from './TvSearch.jsx';
@@ -13,32 +13,12 @@ import './tv.css';
 const shelfFocusId = (shelf) => `shelf:${shelf.shelf_id}`;
 const DEFAULT_POSITION = { shelfId: null, shelves: {} };
 const EMPTY_ITEMS = [];
-const SHELF_PREVIEW_DELAY_MS = 350;
+const SHELF_PREVIEW_DELAY_MS = 120;
 const SHELF_KEY_RELEASE_FALLBACK_MS = 1200;
-const TAP_WARM_DELAY_MS = 35;
-const BURST_WARM_DELAY_MS = 240;
-const KNOWN_ARTWORK = new Set(['image.tmdb.org', 'covers.openlibrary.org', 'books.google.com', 'books.googleusercontent.com', 'cdn2.steamgriddb.com']);
+const EMPTY_PAGES = [];
 
-function warmShelfPage(items, savedPage, getPosterUrl) {
-  const size = SHELF_SET_SIZE * 2;
-  const last = Math.ceil(items.length / size) - 1;
-  const page = Math.max(0, Math.min(Number.isInteger(savedPage) ? savedPage : 0, last));
-  const urls = new Set();
-  for (const item of items.slice(page * size, (page + 1) * size)) {
-    if (!item.poster_url) continue;
-    const src = getPosterUrl(item.poster_url);
-    // Do not contact arbitrary custom poster hosts on a speculative navigation.
-    try {
-      const url = new URL(src, document.baseURI);
-      if (url.origin === location.origin || (url.protocol === 'https:' && KNOWN_ARTWORK.has(url.hostname))) urls.add(src);
-    } catch { /* Let the normal poster handle invalid URLs. */ }
-  }
-  return Array.from(urls, url => {
-    const image = new Image();
-    image.fetchPriority = 'low';
-    image.src = url;
-    return image;
-  });
+function shelfPage(pages, savedPage) {
+  return Math.max(0, Math.min(Number.isInteger(savedPage) ? savedPage : 0, pages.length - 1));
 }
 
 function readPosition(key) {
@@ -60,8 +40,6 @@ export default function TvRoom({
   const activePosterGrid = useRef(null);
   const setControl = useRef(null);
   const pendingShelfPreview = useRef(null);
-  const lastShelfRelease = useRef(-Infinity);
-  const edgeTimer = useRef(null);
   const shelfScrollKeys = useRef(new Set());
   const searchOrigin = useRef('left:search');
   const lastLeft = useRef('left:search');
@@ -100,13 +78,13 @@ export default function TvRoom({
     ));
   }, [allItems, data.mainWatchlist, getSection, library?.id, library?.type, shelves]);
   const shelfItems = useMemo(() => indexShelfItems(libraryItems, data.media, shelves), [libraryItems, data.media, shelves]);
+  const shelfPages = useMemo(() => new Map(shelves.map(({ shelf_id: id }) =>
+    [id, pairedShelfSegments(shelfItems.get(id) || EMPTY_ITEMS)])), [shelves, shelfItems]);
   const shelfIndex = Math.max(0, shelves.findIndex((shelf) => shelf.shelf_id === position.shelfId));
   const shelf = shelves[shelfIndex];
   const items = shelfItems.get(shelf?.shelf_id) || EMPTY_ITEMS;
-  const segments = useMemo(() => pairedShelfSegments(items), [items]);
-  const savedShelf = position.shelves?.[shelf?.shelf_id];
-  const savedPage = Number.isInteger(savedShelf?.page) ? savedShelf.page : 0;
-  const activePage = Math.max(0, Math.min(savedPage, segments.length - 1));
+  const segments = shelfPages.get(shelf?.shelf_id) || EMPTY_PAGES;
+  const activePage = shelfPage(segments, position.shelves?.[shelf?.shelf_id]?.page);
   const rows = segments[activePage] || [];
   const hasPosters = rows.some((row) => row.length);
   const hasTwoRows = Boolean(rows[1]?.length);
@@ -115,43 +93,28 @@ export default function TvRoom({
   const choices = data.mainWatchlist ? clubs : libraries;
   const selectedChoice = data.mainWatchlist ? selectedClubId : library?.id;
 
-  function warmDestination(shelfId) {
-    const saved = (latestPositions.current.get(key) || position).shelves?.[shelfId]?.page;
-    return warmShelfPage(shelfItems.get(shelfId) || EMPTY_ITEMS, saved, getPosterUrl);
-  }
+  const preloadLibrary = useEffectEvent(() => {
+    const byDistance = shelves.map((_, index) => index)
+      .sort((a, b) => Math.abs(a - shelfIndex) - Math.abs(b - shelfIndex));
+    const orderedShelves = byDistance.map((index) => shelves[index].shelf_id);
+    const rememberedPages = orderedShelves.map((id) => {
+      const pages = shelfPages.get(id);
+      return pages[shelfPage(pages, position.shelves?.[id]?.page)];
+    });
+    // Load the next row sets and the landing set of each shelf before the deep sets.
+    return preloadShelfPosters([
+      segments[activePage], segments[activePage + 1], segments[activePage - 1],
+      ...rememberedPages, ...orderedShelves.flatMap((id) => shelfPages.get(id)),
+    ], getPosterUrl);
+  });
 
-  // Only predict an adjacent shelf when the user reaches its boundary by D-pad.
-  // Wait through fast repeats and give the visible shelf first use of the network.
-  function warmAtEdge(event) {
-    const id = event.target.dataset.tvFocus;
-    const step = id === 'sets' && event.key === 'ArrowDown' ? 1
-      : id === 'pick' && event.key === 'ArrowUp' ? -1 : 0;
-    const next = shelves[shelfIndex + step];
-    if (!step || !next || prefersReducedData()) return;
-    window.clearTimeout(edgeTimer.current);
-    edgeTimer.current = window.setTimeout(() => {
-      if (document.hidden || document.activeElement !== event.target) return;
-      const visible = activePosterGrid.current?.querySelectorAll('img') || [];
-      if ([...visible].every(image => image.complete)) warmDestination(next.shelf_id);
-    }, 120);
-  }
+  useEffect(() => {
+    if (!loading) return preloadLibrary();
+  }, [key, loading, shelves, shelfPages, getPosterUrl]);
 
-  useLayoutEffect(() => () => window.clearTimeout(edgeTimer.current),
-    [key, shelf, activePage, search, panel, modalOpen, shelfItems]);
-
-  const cancelShelfPreview = useCallback((commit = false) => {
-    const pending = pendingShelfPreview.current;
-    if (pending) {
-      window.clearTimeout(pending.timer);
-      window.clearTimeout(pending.warmTimer);
-      if (!commit) {
-        for (const image of pending.images || []) {
-          if (!image.complete) image.removeAttribute('src');
-        }
-      }
-    }
+  const cancelShelfPreview = useCallback(() => {
+    window.clearTimeout(pendingShelfPreview.current?.timer);
     pendingShelfPreview.current = null;
-    return pending?.shelfId;
   }, []);
 
   useLayoutEffect(() => {
@@ -289,7 +252,7 @@ export default function TvRoom({
   function changeShelf(index, target) {
     const next = shelves[index];
     if (!next) return;
-    cancelShelfPreview(next.shelf_id === pendingShelfPreview.current?.shelfId);
+    cancelShelfPreview();
     if (target === 'rail') moveFocus(shelfFocusId(next));
     updatePosition(next.shelf_id, {});
     if (target !== 'rail') moveFocus(target, next !== shelf);
@@ -319,7 +282,6 @@ export default function TvRoom({
   function handleShelfScrollKeyDown({ key: arrow }) {
     if (arrow !== 'ArrowUp' && arrow !== 'ArrowDown') return;
     shelfScrollKeys.current.add(arrow);
-    window.clearTimeout(pendingShelfPreview.current?.warmTimer);
     // Even throttled repeats keep the preview pending. Recover if a remote drops keyup.
     scheduleShelfPreview(SHELF_KEY_RELEASE_FALLBACK_MS);
   }
@@ -327,16 +289,6 @@ export default function TvRoom({
   function handleShelfScrollKeyUp({ key: arrow }) {
     if (shelfScrollKeys.current.delete(arrow) && !shelfScrollKeys.current.size) {
       scheduleShelfPreview(SHELF_PREVIEW_DELAY_MS);
-      const pending = pendingShelfPreview.current;
-      if (!pending || prefersReducedData()) return;
-      const now = performance.now();
-      const rapid = now - lastShelfRelease.current < SHELF_PREVIEW_DELAY_MS;
-      lastShelfRelease.current = now;
-      // Allow a full request window on isolated releases, debounce repeated taps.
-      pending.warmTimer = window.setTimeout(() => {
-        if (document.hidden || pending !== pendingShelfPreview.current) return;
-        pending.images = warmDestination(pending.shelfId);
-      }, rapid ? BURST_WARM_DELAY_MS : TAP_WARM_DELAY_MS);
     }
   }
 
@@ -531,7 +483,7 @@ export default function TvRoom({
               <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
               {!data.mainWatchlist && shelf?.subtitle && <p>{shelf.subtitle}</p>}
             </div>
-            <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" onKeyUp={warmAtEdge} aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
+            <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
               aria-disabled={!items.length || loading} onClick={() => { if (items.length && !loading) void onRandom(items, shelf.shelf_id); }}><Shuffle />Pick</button>
             {data.mainWatchlist && (shelf?.ownerName || shelf?.subtitle) && <div className="tv-shelf-context">
               {shelf.ownerName && <span className="tv-nav-label">{shelf.ownerName}</span>}
@@ -546,7 +498,7 @@ export default function TvRoom({
               <p>{loading ? 'Opening the library…' : error ? 'This library could not be opened.' : shelf ? 'No items on this shelf yet.' : 'No shelves in this library yet.'}</p>
               {!loading && error && <button className="tv-quiet" data-tv-focus="retry" onClick={() => void onRetry().catch(() => notify('The library could not be refreshed.'))}>Try again</button>}
             </div>}
-            <button className="tv-set-control" ref={setControl} data-tv-focus="sets" onKeyUp={warmAtEdge} type="button" aria-label={segments.length ? `Set ${activePage + 1} of ${segments.length}. Use Left or Right to change sets.` : 'No sets'}
+            <button className="tv-set-control" ref={setControl} data-tv-focus="sets" type="button" aria-label={segments.length ? `Set ${activePage + 1} of ${segments.length}. Use Left or Right to change sets.` : 'No sets'}
               onClick={() => { if (segments[activePage + 1]) updatePage(activePage + 1, 'sets'); }}>
               <ChevronLeft className={activePage === 0 ? 'tv-unavailable' : undefined} aria-hidden="true" />
               <span>{segments.length ? `Set ${activePage + 1} of ${segments.length}` : 'No sets'}</span>
@@ -554,9 +506,8 @@ export default function TvRoom({
             </button>
             {hasLowerShelves && <div className="tv-lower-shelves" ref={lowerShelfArea} role="region" aria-label="Lower shelves">
               {shelves.slice(shelfIndex + 1, shelfIndex + 1 + lowerShelfCapacity).map((entry) => {
-                const pages = pairedShelfSegments(shelfItems.get(entry.shelf_id) || EMPTY_ITEMS);
-                const remembered = position.shelves?.[entry.shelf_id]?.page;
-                const page = Math.max(0, Math.min(Number.isInteger(remembered) ? remembered : 0, pages.length - 1));
+                const pages = shelfPages.get(entry.shelf_id) || EMPTY_PAGES;
+                const page = shelfPage(pages, position.shelves?.[entry.shelf_id]?.page);
                 return <section className="tv-lower-shelf" key={entry.shelf_id}>
                   {entry.ownerName && <span className="tv-nav-label">{entry.ownerName}</span>}
                   <h2>{entry.name}</h2>
