@@ -1,10 +1,11 @@
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
 import { pairedShelfSegments } from '../shelf-order.js';
 import { sortLibraries } from '../library-system.js';
 import { formatLoggedDate } from '../logged-date.js';
-import { preloadShelfPosters } from './preload-posters.js';
+import { prefersReducedData } from '../poster-observer.js';
+import { preloadShelfPosters, preloadUrl } from './preload-posters.js';
 import { itemFocusId, moveShelfItem } from './navigation.js';
 import { focusControl, useRemote, visibleControls } from './use-remote.js';
 import { prepareShelfPoster, TvShelfPoster } from './TvShelfPoster.jsx';
@@ -14,6 +15,7 @@ import './tv.css';
 const shelfFocusId = (shelf) => `shelf:${shelf.shelf_id}`;
 const DEFAULT_POSITION = { shelfId: null, shelves: {} };
 const EMPTY_ITEMS = [];
+// Leave rapid taps on the rail. Focus and explicit selections never wait.
 const SHELF_PREVIEW_DELAY_MS = 120;
 const SHELF_KEY_RELEASE_FALLBACK_MS = 1200;
 const EMPTY_PAGES = [];
@@ -159,7 +161,11 @@ export default function TvRoom({
   }, [key, loading, preloadArtwork, shelves, shelfPages, getPosterUrl]);
 
   const cancelShelfPreview = useCallback(() => {
-    window.clearTimeout(pendingShelfPreview.current?.timer);
+    const pending = pendingShelfPreview.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    if (pending.frame != null) window.cancelAnimationFrame(pending.frame);
+    if (pending.preparing) startTransition(() => setStagedSet(null));
     pendingShelfPreview.current = null;
   }, []);
 
@@ -183,7 +189,7 @@ export default function TvRoom({
   }, [key, search, panel, modalOpen, loading, shelfPages, cancelArtworkSwap]);
 
   useLayoutEffect(() => {
-    if (!stagedSet) return;
+    if (!stagedSet?.commit) return;
     const images = [...artworkImages(stagedPosterGrid.current), ...artworkImages(stagedLowerShelfArea.current)];
     // Commit after the current layout effects restore focus to the outgoing set.
     const timer = window.setTimeout(stagedSet.commit, ARTWORK_SWAP_TIMEOUT_MS);
@@ -254,13 +260,17 @@ export default function TvRoom({
       const rowGap = parseFloat(getComputedStyle(grid).rowGap);
       const controlHeight = control.offsetHeight + parseFloat(getComputedStyle(control).marginTop);
       const coverHeight = Math.max(0, Math.floor((body.clientHeight - controlHeight - rowGap - detailsHeight) / 2));
-      grid.style.setProperty('--tv-cover-height', `${coverHeight}px`);
+      // Keep the size change local. A grid-level variable is inherited
+      // by every label, rating and reaction under the grid.
+      for (const cover of grid.querySelectorAll('.tv-cover')) {
+        cover.style.setProperty('--tv-cover-height', `${coverHeight}px`);
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);
     for (const element of [body, grid, control]) observer.observe(element);
     return () => observer.disconnect();
-  }, [activePage, hasTwoRows, search, shelf?.shelf_id]);
+  }, [hasTwoRows, rows, search]);
 
   useLayoutEffect(() => {
     if (search || !hasLowerShelves) return;
@@ -375,11 +385,12 @@ export default function TvRoom({
   function previewShelf(index) {
     const next = shelves[index];
     if (!next) return;
+    const rapid = Boolean(pendingShelfPreview.current || artworkRequest.current);
     cancelShelfPreview();
     moveFocus(shelfFocusId(next));
     if (next === shelf) return;
 
-    pendingShelfPreview.current = { shelfId: next.shelf_id, key, timer: null };
+    pendingShelfPreview.current = { shelfId: next.shelf_id, key, rapid, timer: null };
   }
 
   function scheduleShelfPreview(delay) {
@@ -388,6 +399,7 @@ export default function TvRoom({
     window.clearTimeout(pending.timer);
     pending.timer = window.setTimeout(() => {
       pendingShelfPreview.current = null;
+      if (pending.preparing) setStagedSet(null);
       shelfScrollKeys.current.clear();
       const page = shelfPage(shelfPages.get(pending.shelfId) || EMPTY_PAGES, position.shelves?.[pending.shelfId]?.page);
       showShelfSet(pending.shelfId, page, () => updatePosition(pending.shelfId, {}));
@@ -401,9 +413,37 @@ export default function TvRoom({
     scheduleShelfPreview(SHELF_KEY_RELEASE_FALLBACK_MS);
   }
 
+  function prepareRailPreview(pending) {
+    if (pendingShelfPreview.current !== pending || shelfScrollKeys.current.size
+      || document.hidden || prefersReducedData()) return;
+    const { shelfId } = pending;
+    const pages = shelfPages.get(shelfId);
+    if (!pages?.length) return;
+    const page = shelfPage(pages, position.shelves?.[shelfId]?.page);
+    const id = setKey(key, shelfId, page);
+    if (recentSets.some((entry) => entry.id === id)) return;
+    // Preparation is speculative. Include lower previews in the same
+    // artwork trust check as the background queue.
+    const canPrepare = (rows) => !rows || rows.every((row) =>
+      row.every((item) => !item.poster_url || preloadUrl(item, getPosterUrl)));
+    if (!canPrepare(pages[page])) return;
+    for (const { shelf_id: nextId } of lowerPreviews(shelfId, previewCount)) {
+      const sets = shelfPages.get(nextId);
+      if (!canPrepare(sets[shelfPage(sets, position.shelves?.[nextId]?.page)])) return;
+    }
+    pending.preparing = true;
+    startTransition(() => setStagedSet({ scope: key, id, shelfId, page, source: shelfPages, previewCount }));
+  }
+
   function handleShelfScrollKeyUp({ key: arrow }) {
     if (shelfScrollKeys.current.delete(arrow) && !shelfScrollKeys.current.size) {
       scheduleShelfPreview(SHELF_PREVIEW_DELAY_MS);
+      // Use the existing pause to decode one likely destination. Give the
+      // focus highlight the first frame and avoid mounting every passing grid.
+      const pending = pendingShelfPreview.current;
+      if (pending && !pending.rapid && preloadArtwork && !loading) {
+        pending.frame = window.requestAnimationFrame(() => prepareRailPreview(pending));
+      }
     }
   }
 
@@ -576,6 +616,8 @@ export default function TvRoom({
   const mountedSets = new Map();
   if (shelf) mountedSets.set(currentSetKey, { id: currentSetKey, shelfId: shelf.shelf_id, page: activePage });
   for (const entry of [stagedSet, ...recentSets]) {
+    // Never speculate on a different snapshot or an unvalidated lower row.
+    if (entry?.source && (entry.source !== shelfPages || entry.previewCount !== previewCount)) continue;
     if (entry?.scope === key && !mountedSets.has(entry.id)) mountedSets.set(entry.id, entry);
   }
 
