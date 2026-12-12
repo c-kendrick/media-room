@@ -223,7 +223,6 @@ body[data-edition="tv"] { overflow: hidden; }
   grid-template-rows: max-content minmax(0, 1fr) max-content;
   gap: 0;
 }
-.tv-shelf-body[data-two-rows] > .tv-lower-shelves { grid-row: 2; }
 .tv-shelf-body[data-two-rows] > .tv-set-control {
   grid-row: 3;
   margin-top: .55em;
