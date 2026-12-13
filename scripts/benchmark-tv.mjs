@@ -1,5 +1,5 @@
-// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|lists|paint|turns|boundary|typing|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
-// TV_SHELVES sets the list length for lists (default 240, minimum 24).
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|lists|filters|paint|turns|confirm|boundary|typing|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
+// TV_SHELVES sets the shelf count for lists (default 240) and cached (default 24). Minimum 24.
 // Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
 // Only the temporary loopback server supplies data and artwork.
 import assert from 'node:assert/strict';
@@ -13,10 +13,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
 if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
-assert(['shelves', 'lists', 'paint', 'turns', 'boundary', 'typing', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
+assert(['shelves', 'lists', 'filters', 'paint', 'turns', 'confirm', 'boundary', 'typing', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
 assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
 const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
-const shelfCount = mode === 'lists' ? Number(process.env.TV_SHELVES || 240) : 24;
+const shelfCount = ['lists', 'cached'].includes(mode)
+  ? Number(process.env.TV_SHELVES || (mode === 'lists' ? 240 : 24)) : 24;
 assert(Number.isInteger(shelfCount) && shelfCount >= 24);
 const shelves = Array.from({ length: shelfCount }, (_, s) => ({
   shelf_id: 's' + s,
@@ -28,7 +29,7 @@ const previewSizes = [7, 21, 7, 7, 7, 0, 0, 7];
 const shortShelves = mode === 'short' || mode === 'pacing-short';
 const firstSetSize = shortShelves ? 7 : 14;
 const media = shelves.flatMap(({ shelf_id }, s) =>
-  Array.from({ length: mode === 'lists' && s >= 24 ? 1 : mode === 'preview' ? previewSizes[s] || 0 : shortShelves ? 7 : 42 }, (_, i) => ({
+  Array.from({ length: s >= 24 ? 1 : mode === 'preview' ? previewSizes[s] || 0 : shortShelves ? 7 : 42 }, (_, i) => ({
     item_id: s + '-' + i,
     title: 'Film ' + s + ' / ' + i,
     type: 'film',
@@ -72,7 +73,7 @@ const server = http.createServer(async (req, res) => {
       imageRequests++;
       requested.push(url.pathname);
       const slow = (mode === 'focus' && url.pathname.startsWith('/art/1-'))
-        || (mode === 'boundary' && /^\/art\/0-(1[4-9]|[23]\d|4[01])\.jpg$/.test(url.pathname));
+        || (['boundary', 'confirm'].includes(mode) && /^\/art\/0-(1[4-9]|[23]\d|4[01])\.jpg$/.test(url.pathname));
       await delay(slow ? 600 : 100);
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600' });
       res.end(artwork);
@@ -169,7 +170,7 @@ try {
   await call('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
   await call('Emulation.setCPUThrottlingRate', { rate: Number(cpu) });
   await call('Page.enable');
-  if (['reduced', 'focus', 'boundary', 'lists'].includes(mode)) {
+  if (['reduced', 'focus', 'confirm', 'boundary', 'lists', 'filters'].includes(mode)) {
     await call('Page.addScriptToEvaluateOnNewDocument', {
       source: "Object.defineProperty(navigator, 'connection', {value:{saveData:true}})",
     });
@@ -318,6 +319,8 @@ try {
         await new Promise(requestAnimationFrame);
         if (${title} !== target.textContent || !(${ready})) continue;
         const readyMs = performance.now() - start;
+        if (document.querySelectorAll('.tv-shelf-link[aria-current]').length !== 1
+          || target.getAttribute('aria-current') !== 'true') throw new Error('Wrong current shelf');
         await new Promise(requestAnimationFrame);
         return {readyMs, nextFrameMs:performance.now()-start, focused:document.activeElement === target};
       }
@@ -352,7 +355,7 @@ try {
           .map(node => node.querySelector('h2').textContent) };
     })()`);
     if (mode === 'short') assert.equal(preview.visible[0], 'Shelf 15');
-    console.log(JSON.stringify({cpu:Number(cpu), requestCount, phases, preview}, null, 2));
+    console.log(JSON.stringify({cpu:Number(cpu), shelfCount, requestCount, phases, preview}, null, 2));
   } else if (mode === 'preload') {
     for (const [width, height] of [[1920, 1080], [390, 844]]) {
       await call('Page.navigate', { url: 'about:blank' });
@@ -550,6 +553,79 @@ try {
       console.log(JSON.stringify({ cpu:Number(cpu), fresh:steps.slice(0, 8), retained:steps.slice(8), keys, bursts, scroll }, null, 2));
       return;
     }
+    if (mode === 'filters') {
+      await press('Escape');
+      await press('Enter');
+      await until(() => evaluate(`${active} === 'search:input'`), 'search field');
+      await evaluate(`document.querySelector('[data-tv-focus="search:advanced"]').click()`);
+      await until(() => evaluate(`${active} === 'panel:back'`), 'advanced panel');
+      await evaluate(`document.querySelector('[data-tv-focus="panel:group:type"]').click()`);
+      await until(() => evaluate(`${active} === 'panel:option:0'`), 'Film option');
+      const count = "document.querySelectorAll('.tv-results-grid button').length";
+      const selected = "document.activeElement.getAttribute('aria-pressed') === 'true'";
+      await evaluate(`window.filterRuns = [];
+        window.addEventListener('keydown', event => {
+          if (event.key !== 'Enter' || filterRuns.length >= 6) return;
+          const start = performance.now();
+          const next = !(${selected});
+          const sample = {next};
+          filterRuns.push(sample);
+          function frame() {
+            if ((${selected}) === next) {
+              if (sample.feedback === undefined) {
+                sample.feedback = performance.now() - start;
+                requestAnimationFrame(() => { sample.following = performance.now() - start; });
+              }
+              if (${count} === (next ? ${media.length} : 0)) {
+                sample.results = performance.now() - start;
+                return;
+              }
+            }
+            requestAnimationFrame(frame);
+          }
+          requestAnimationFrame(frame);
+        }, true);`);
+      const before = await metrics();
+      for (let i = 0; i < 6; i++) {
+        await press('Enter');
+        await until(() => evaluate(`!!filterRuns[${i}]?.results && !!filterRuns[${i}]?.following`), 'matching results');
+        assert.equal(await evaluate(active), 'panel:option:0');
+        await delay(100);
+      }
+      const after = await metrics();
+      const samples = await evaluate('filterRuns.slice()');
+      // Exit before a large preview finishes. Activating Search must always
+      // see the latest choices, even after a rapid select / deselect burst.
+      const start = performance.now();
+      for (let i = 0; i < 3; i++) {
+        await press('Enter');
+        assert.equal(await evaluate(selected), i % 2 === 0);
+        await delay(90);
+      }
+      await press('Escape');
+      await until(() => evaluate(`${active} === 'panel:group:type'`), 'selected group');
+      await press('Escape');
+      await until(() => evaluate(`${active} === 'search:advanced'`), 'advanced closed');
+      assert.equal(await evaluate(count), media.length);
+      const burst = performance.now() - start;
+      await press('ArrowDown');
+      assert(await evaluate(`${active}?.startsWith('result:')`));
+      const original = await evaluate(active);
+      await press('Enter');
+      await until(() => evaluate('!!document.querySelector(".media-drawer")'), 'filtered drawer');
+      await press('Escape');
+      await until(() => evaluate(`${active} === '${original}'`), 'filtered result focus');
+      // A new search must start empty, even if the old one was filtered.
+      await press('Escape');
+      await until(() => evaluate(`${active} === 'left:search'`), 'search closed');
+      await press('Enter');
+      await until(() => evaluate(`${active} === 'search:input'`), 'new search');
+      assert.equal(await evaluate(count), 0);
+      assert.equal(await evaluate('document.querySelector(".tv-search-fields small")'), null);
+      console.log(JSON.stringify({samples, burst, work:Object.fromEntries(
+        Object.keys(after).map(k => [k, after[k] - before[k]]))}));
+      return;
+    }
     if (mode === 'lists') {
       // Exercise the same number of real key events near the end of each
       // list. Keep background networking out of the focus measurements.
@@ -684,6 +760,45 @@ try {
         await press('Escape');
       }
       console.log(JSON.stringify({samples}));
+      return;
+    }
+    if (mode === 'confirm') {
+      const drawerTitle = 'document.querySelector(".media-drawer")?.getAttribute("aria-label")';
+      await press('ArrowLeft');
+      await press('ArrowDown');
+      for (let i = 0; i < 3; i++) await press('ArrowRight');
+      assert.equal(await evaluate(active), 'item:0-6');
+      const confirmations = [];
+      await evaluate(`window.activations = [];
+        window.addEventListener('click', event => {
+          const poster = event.target.closest('.tv-poster-open');
+          if (poster) activations.push(poster.dataset.tvFocus);
+        }, true);`);
+      for (const [key, index] of [['Enter', 15], ['Select', 29]]) {
+        await press('ArrowRight');
+        await press('ArrowRight');
+        const origin = await evaluate(`(() => {
+          const repeated = new KeyboardEvent('keydown', {key:'Enter', repeat:true, bubbles:true, cancelable:true});
+          document.activeElement.dispatchEvent(repeated);
+          if (!repeated.defaultPrevented) throw new Error('Repeated Enter was accepted');
+          return ${active};
+        })()`);
+        assert.equal(origin, 'item:0-' + (index - 9), 'must confirm while the outgoing grid still has focus');
+        const start = performance.now();
+        if (key === 'Enter') await press('Enter');
+        else await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Select', bubbles:true, cancelable:true}))`);
+        await until(() => evaluate(drawerTitle), 'selected item drawer');
+        const actual = await evaluate(drawerTitle);
+        confirmations.push({key, origin, actual, elapsed:performance.now() - start});
+        assert.equal(actual, 'Film 0 / ' + index);
+        await press('Escape');
+        await until(() => evaluate(`${active} === 'item:0-${index}'`), 'return to selected title');
+        await until(() => evaluate(ready), 'destination posters');
+        assert.equal(await evaluate(active), 'item:0-' + index);
+        if (key === 'Enter') for (let i = 0; i < 5; i++) await press('ArrowRight');
+      }
+      assert.deepEqual(await evaluate('activations'), ['item:0-15', 'item:0-29']);
+      console.log(JSON.stringify({confirmations}));
       return;
     }
     if (mode === 'boundary') {

@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useDeferredValue, useMemo, useState } from 'react';
 import { ChevronLeft, Search, SlidersHorizontal } from 'lucide-react';
 import { OWNERSHIP_FILTER_OPTIONS } from '../ownership-filter.js';
 import { STAR_RATING_STEPS } from '../star-rating.js';
@@ -29,7 +29,23 @@ function facetOptions(items, shelves, mainWatchlist, getTags) {
   ].filter(([, , values]) => values.length);
 }
 
-export function TvSearch({ data, items, query, setQuery, filters, setFilters, editing, setEditing, loading,
+export function TvSearch({ content, options, advanced, modalOpen, filter, onSelect, onBack, ...search }) {
+  // The picker owns the immediate selection. Only the inert preview may lag
+  // behind it. Closing the picker always publishes the latest choices.
+  const [filters, setFilters] = useState({});
+  const preview = useDeferredValue(filters);
+  return <>
+    <div className="tv-search-layer" ref={content} inert={advanced || modalOpen}>
+      <SearchContents {...search} filters={advanced ? preview : filters} setFilters={setFilters} />
+    </div>
+    {advanced && <div className="tv-panel-layer" ref={options}>
+      <TvFilterPicker data={search.data} items={search.items} getTags={search.getTags}
+        filters={filters} setFilters={setFilters} filter={filter} onSelect={onSelect} onBack={onBack} />
+    </div>}
+  </>;
+}
+
+const SearchContents = memo(function SearchContents({ data, items, query, setQuery, filters, setFilters, editing, setEditing, loading,
   onClose, onAdvanced, onFocusId, onOpen, getSearchText, getTags, renderPoster }) {
   const queryText = query.trim().toLowerCase();
   const filterCount = Object.values(filters).reduce((sum, values) => sum + values.length, 0);
@@ -88,10 +104,11 @@ export function TvSearch({ data, items, query, setQuery, filters, setFilters, ed
       </div>}
     </div>
   </div>;
-}
+});
 
-export function TvFilterPicker({ data, items, getTags, filters, setFilters, filter, onSelect, onBack }) {
-  const groups = facetOptions(items, (data.mediaShelves || []).filter((shelf) => !shelf.deleted_at), data.mainWatchlist, getTags);
+const TvFilterPicker = memo(function TvFilterPicker({ data, items, getTags, filters, setFilters, filter, onSelect, onBack }) {
+  const groups = useMemo(() => facetOptions(items, (data.mediaShelves || []).filter((shelf) => !shelf.deleted_at),
+    data.mainWatchlist, getTags), [items, data.mediaShelves, data.mainWatchlist, getTags]);
   const current = groups.find(([key]) => key === filter);
   return <section className="tv-panel" aria-labelledby="tv-filter-title">
     <header><h2 id="tv-filter-title">{current?.[1] || 'Advanced Search'}</h2>
@@ -110,4 +127,4 @@ export function TvFilterPicker({ data, items, getTags, filters, setFilters, filt
     </div>
     {!current && <button className="tv-quiet" data-tv-focus="panel:clear" onClick={() => setFilters({})}>Clear filters</button>}
   </section>;
-}
+});

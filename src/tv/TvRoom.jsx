@@ -1,4 +1,4 @@
-import { memo, startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { cloneElement, memo, startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
 import { indexShelfItems } from '../media-index.js';
@@ -10,7 +10,7 @@ import { preloadShelfPosters, preloadUrl } from './preload-posters.js';
 import { itemFocusId, moveShelfItem } from './navigation.js';
 import { focusControl, useRemote, visibleControls } from './use-remote.js';
 import { prepareShelfPoster, TvShelfPoster } from './TvShelfPoster.jsx';
-import { TvFilterPicker, TvSearch } from './TvSearch.jsx';
+import { TvSearch } from './TvSearch.jsx';
 import './tv.css';
 
 const shelfFocusId = (shelf) => `shelf:${shelf.shelf_id}`;
@@ -59,6 +59,20 @@ const PosterFace = memo(function PosterFace({ src, title, prepareArtwork, Poster
   </>;
 });
 
+// Only the old and new current shelf need new button props. Keep all
+// other button elements stable across renders, even with a long rail.
+const ShelfLinks = memo(function ShelfLinks({ shelves, current }) {
+  const buttons = useMemo(() => shelves.map((entry, index) => (
+    <button key={entry.shelf_id} className="tv-shelf-link" data-tv-focus={shelfFocusId(entry)} data-index={index}>
+      {entry.ownerName && <small>{entry.ownerName}</small>}<span>{entry.name}</span>
+    </button>
+  )), [shelves]);
+  if (!buttons.length) return null;
+  const links = buttons.slice();
+  links[current] = cloneElement(buttons[current], { 'aria-current': true });
+  return links;
+});
+
 export default function TvRoom({
   data, accountScope, account, collections, collectionId, mainWatchlistId, clubs, selectedClubId, onSelectClub,
   loading, error, onRetry, onSelectCollection, onSelectLibrary, onPrepareCollection, onOpenItem, onOpenAccount,
@@ -89,7 +103,6 @@ export default function TvRoom({
   const [search, setSearch] = useState(false);
   const [editing, setEditing] = useState(false);
   const [query, setQuery] = useState('');
-  const [filters, setFilters] = useState({});
   const [panel, setPanel] = useState(null);
   const [filter, setFilter] = useState(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -253,10 +266,8 @@ export default function TvRoom({
       return;
     }
 
-    const request = { id, commitPosition, cursor };
-    artworkRequest.current = request;
-    setStagedSet({
-      scope: key, id, shelfId, page,
+    const request = {
+      id, commitPosition, cursor,
       commit() {
         if (artworkRequest.current !== request) return;
         // Close the gap between clearing a directional request and publishing
@@ -268,7 +279,9 @@ export default function TvRoom({
         if (request.cursor) flushSync(finish);
         else finish();
       },
-    });
+    };
+    artworkRequest.current = request;
+    setStagedSet({ scope: key, id, shelfId, page, commit: request.commit });
   }
 
   useLayoutEffect(() => {
@@ -477,6 +490,19 @@ export default function TvRoom({
     return cursor?.origin === id ? cursor : null;
   }
 
+  // An accepted move can be ahead of the DOM while posters decode. Enter
+  // belongs to that destination, never to the outgoing button. Publish the
+  // grid now and activate only if focus actually reached the intended control.
+  function confirmPending(active) {
+    const request = artworkRequest.current;
+    const cursor = request?.cursor;
+    if (!cursor || active?.dataset.tvFocus !== cursor.origin) return false;
+    request.commit();
+    const target = document.activeElement;
+    if (target?.dataset.tvFocus === cursor.target && root.current?.contains(target)) target.click();
+    return true;
+  }
+
   function updatePage(page, target, index = shelfIndex) {
     if (index === shelfIndex && page === activePage) {
       moveFocus(target);
@@ -593,7 +619,7 @@ export default function TvRoom({
     return move?.page === page && Boolean(move.focus?.startsWith('item:'));
   }
 
-  useRemote({ root, modalOpen, layer: panel ? options : search ? content : null, orderedLayer: Boolean(panel), onBack, onDirection, focus, restoreFocus, canRepeatWithinSet });
+  useRemote({ root, modalOpen, layer: panel ? options : search ? content : null, orderedLayer: Boolean(panel), onBack, onDirection, focus, restoreFocus, canRepeatWithinSet, confirmPending });
 
   function rememberFocus(event) {
     const id = event.target.dataset.tvFocus;
@@ -612,7 +638,6 @@ export default function TvRoom({
     searchOrigin.current = focus.current;
     setSearch(true);
     setQuery('');
-    setFilters({});
     setSearchLoading(true);
     moveFocus('search:input', true);
     const request = ++searchLoad.current;
@@ -759,21 +784,22 @@ export default function TvRoom({
       </main>
       <aside className="tv-right" aria-label="Shelf navigation">
         <h2 className="tv-nav-label">Shelves</h2>
-        <nav aria-label="Shelves" onKeyDown={handleShelfScrollKeyDown} onKeyUp={handleShelfScrollKeyUp}>
-          {shelves.map((entry, index) => <button key={entry.shelf_id} className="tv-shelf-link" data-tv-focus={shelfFocusId(entry)} aria-current={entry.shelf_id === shelf?.shelf_id || undefined}
-            onClick={() => changeShelf(index, 'rail')}>
-            {entry.ownerName && <small>{entry.ownerName}</small>}<span>{entry.name}</span>
-          </button>)}
+        <nav aria-label="Shelves" onKeyDown={handleShelfScrollKeyDown} onKeyUp={handleShelfScrollKeyUp}
+          onClick={(event) => {
+            const button = event.target.closest('.tv-shelf-link');
+            if (button) changeShelf(Number(button.dataset.index), 'rail');
+          }}>
+          <ShelfLinks shelves={shelves} current={shelfIndex} />
         </nav>
       </aside>
     </div>
-    {search && <div className="tv-search-layer" ref={content} inert={Boolean(panel) || modalOpen}>
-      <TvSearch data={data} items={allItems} query={query} setQuery={setQuery} filters={filters} setFilters={setFilters} editing={editing} setEditing={setEditing}
-        loading={searchLoading} onClose={closeSearch} onAdvanced={() => { setPanel('advanced'); moveFocus('panel:back', true); }} onFocusId={moveFocus}
-        onOpen={onOpenItem} getSearchText={getSearchText} getTags={getTags} renderPoster={renderPoster} />
-    </div>}
-    {panel && <div className="tv-panel-layer" ref={options}>
-      {panel === 'library' ? <section className="tv-panel" aria-labelledby="tv-library-title">
+    {search && <TvSearch data={data} items={allItems} query={query} setQuery={setQuery} editing={editing} setEditing={setEditing}
+      loading={searchLoading} onClose={closeSearch} onAdvanced={() => { setPanel('advanced'); moveFocus('panel:back', true); }} onFocusId={moveFocus}
+      onOpen={onOpenItem} getSearchText={getSearchText} getTags={getTags} renderPoster={renderPoster}
+      content={content} options={options} advanced={panel === 'advanced'} modalOpen={modalOpen} filter={filter} onBack={onBack}
+      onSelect={(key) => { setFilter(key); moveFocus('panel:option:0', true); }} />}
+    {panel === 'library' && <div className="tv-panel-layer" ref={options}>
+      <section className="tv-panel" aria-labelledby="tv-library-title">
         <header><h2 id="tv-library-title">{data.mainWatchlist ? 'Clubs' : 'Libraries'}</h2>
           <button className="tv-quiet" data-tv-focus="panel:back" onClick={onBack}><ChevronLeft />Back</button></header>
         <div className="tv-option-list" data-tv-scroll>{choices.map((choice) => <button className="tv-option" data-tv-focus={`panel:library:${choice.id}`} key={choice.id}
@@ -783,8 +809,7 @@ export default function TvRoom({
             if (data.mainWatchlist) onSelectClub(choice.id);
             else void onSelectLibrary(choice.id).catch(() => notify('That library could not be loaded.'));
           }}>{choice.name}</button>)}</div>
-      </section> : <TvFilterPicker data={data} items={allItems} getTags={getTags} filters={filters} setFilters={setFilters} filter={filter}
-        onSelect={(key) => { setFilter(key); moveFocus('panel:option:0', true); }} onBack={onBack} />}
+      </section>
     </div>}
     {!search && <div className="tv-credits">{credits}</div>}
   </div>;

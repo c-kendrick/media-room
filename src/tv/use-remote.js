@@ -71,11 +71,11 @@ function drawerDownTarget(active, controls) {
   }
 }
 
-export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus, canRepeatWithinSet }) {
+export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus, canRepeatWithinSet, confirmPending }) {
   const current = useRef(null);
   const lastMoveAt = useRef(-Infinity);
   const previousDialog = useRef(null);
-  current.current = { modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus, canRepeatWithinSet };
+  current.current = { modalOpen, layer, orderedLayer, onBack, onDirection, focus, restoreFocus, canRepeatWithinSet, confirmPending };
   const findDialog = () => [...(root.current?.closest('.tv-shell')?.querySelectorAll(DIALOG) || [])].at(-1);
 
   useLayoutEffect(() => {
@@ -98,7 +98,7 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
       if (!current.current.modalOpen) current.current.onBack();
     };
     const handleKey = (event) => {
-      const { modalOpen, layer, orderedLayer, onDirection, onBack, focus, restoreFocus, canRepeatWithinSet } = current.current;
+      const { modalOpen, layer, orderedLayer, onDirection, onBack, focus, restoreFocus, canRepeatWithinSet, confirmPending } = current.current;
       const active = document.activeElement;
       const inText = active?.matches('input:not([readonly]), textarea');
       if (event.key === 'Escape' || event.key === 'BrowserBack' || event.key === 'GoBack'
@@ -111,6 +111,11 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
         return;
       }
       if (event.key === 'Enter' && event.repeat && !inText) {
+        event.preventDefault();
+        return;
+      }
+      if (!event.repeat && !inText && !modalOpen && !layer && (event.key === 'Enter' || event.key === 'Select')
+        && confirmPending(active)) {
         event.preventDefault();
         return;
       }
