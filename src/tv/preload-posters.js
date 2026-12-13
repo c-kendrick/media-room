@@ -63,7 +63,8 @@ export function preloadShelfPosters(pages, getPosterUrl, preferredPages) {
       const image = new Image();
       image.fetchPriority = 'low';
       image.onload = image.onerror = () => {
-        pending.delete(image);
+        if (!pending.delete(image)) return;
+        image.onload = image.onerror = null;
         pump();
       };
       pending.add(image);
@@ -79,7 +80,9 @@ export function preloadShelfPosters(pages, getPosterUrl, preferredPages) {
     queue.return();
     for (const image of pending) {
       image.onload = image.onerror = null;
-      image.removeAttribute('src');
+      // Removing src can keep a detached fallback subtree alive in Chromium.
+      // Leave the empty attribute in place when abandoning a download.
+      image.src = '';
     }
     pending.clear();
   };

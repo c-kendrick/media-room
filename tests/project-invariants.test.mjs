@@ -2417,6 +2417,33 @@ test('TV poster preload resolves URLs as slots open, respects visibility and can
   assert(images.slice(2).every((image) => !image.src && !image.onload && !image.onerror));
 });
 
+test('TV preload releases abandoned images and late callbacks cannot start a new priority pass', (t) => {
+  const { images, connection, baseURI } = mockTvPreloader(t);
+  connection.saveData = false;
+  const page = [Array.from({ length: 16 }, (_, i) => ({ poster_url: String(i) }))];
+  let preferred;
+  const cancel = preloadShelfPosters([page], (url) => url, () => preferred);
+  const lateLoad = images[0].onload;
+  const lateError = images[1].onerror;
+  images[2].onload();
+  assert.equal(images[2].src, baseURI + '2');
+  assert.equal(images[2].onload, null);
+  assert.equal(images[2].onerror, null);
+  assert.equal(images.length, 9);
+  cancel();
+  preferred = [[[{ poster_url: 'another-library' }]]];
+  lateLoad();
+  lateError();
+  document.dispatchEvent(new Event('visibilitychange'));
+  cancel();
+  assert.equal(images.length, 9);
+  for (const [index, image] of images.entries()) {
+    assert.equal(image.src, index === 2 ? baseURI + '2' : '');
+    assert.equal(image.onload, null);
+    assert.equal(image.onerror, null);
+  }
+});
+
 test('TV poster priority can change mid-page without skipping or duplicating downloads', (t) => {
   const { images, connection, baseURI } = mockTvPreloader(t);
   connection.saveData = false;
