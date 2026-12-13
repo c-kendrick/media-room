@@ -281,7 +281,8 @@ button.tv-poster-open::before {
   min-height: 0;
   align-self: end;
   justify-self: center;
-  border: 1px solid #cbbfae;
+  --tv-cover-border: #cbbfae;
+  border: 1px solid var(--tv-cover-border);
   border-radius: .08em;
   background: #e9ddce;
   box-shadow: 0 .33em .68em rgba(60, 44, 28, .15);
@@ -302,7 +303,15 @@ button.tv-poster-open::before {
 }
 .tv-cover .tv-shelf-artwork:not([data-tv-artwork="ready"]) { visibility: hidden; }
 .tv-shelf-artwork + .tv-cover-fallback { position: absolute; inset: 0; }
-.tv-shelf-artwork[data-tv-artwork="ready"] + .tv-cover-fallback { display: none; }
+/* Keep the rounded edge on the frame. Clipping every bitmap to a
+   rounded rectangle can stall the first GPU raster on a cold start. */
+.tv-cover .tv-shelf-artwork { border-radius: 0; }
+.tv-shelf-artwork[data-tv-artwork="ready"] + .tv-cover-fallback {
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--tv-cover-border);
+  pointer-events: none;
+}
+.tv-shelf-artwork[data-tv-artwork="ready"] + .tv-cover-fallback > * { display: none; }
 .tv-cover-fallback > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .tv-poster-label {
   display: -webkit-box;

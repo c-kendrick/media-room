@@ -365,20 +365,32 @@ export default function TvRoom({
 
   function updatePosition(shelfId, update) {
     if (!shelfId) return;
-    const previous = latestPositions.current.get(key) || position;
+    const latest = latestPositions.current.get(key);
+    const previous = latest || position;
     const existing = previous.shelves?.[shelfId];
     if (shelfId === previous.shelfId && Object.entries(update).every(([name, value]) => existing?.[name] === value)) return;
-    const next = {
-      shelfId,
-      shelves: { ...previous.shelves, [shelfId]: { ...existing, ...update } },
-    };
-    latestPositions.current.set(key, next);
+    // The session copy is private to event handlers and storage. Never
+    // publish its mutable dictionary to React or copy it on each arrow.
+    const memory = latest?.shelves ?? { ...previous.shelves };
+    const entry = { ...existing, ...update };
+    // Define an own property even for an imported ID such as "__proto__".
+    Object.defineProperty(memory, shelfId, { value: entry, enumerable: true, configurable: true, writable: true });
+    latestPositions.current.set(key, { shelfId, shelves: memory });
     dirtyPositionKeys.current.add(key);
     if (positionSaveTimer.current === null) positionSaveTimer.current = window.setTimeout(flushPositions, 250);
-    // Moving focus within the current set affects position memory, not the rendered shelf.
-    if (shelfId !== previous.shelfId || (update.page !== undefined && update.page !== (existing?.page ?? 0))) {
-      setPositions((current) => ({ ...current, [key]: next }));
-    }
+    // Only a set change needs a new page lookup for rendering and preload.
+    const pageChanged = update.page !== undefined && update.page !== (existing?.page ?? 0);
+    if (shelfId === previous.shelfId && !pageChanged) return;
+
+    const publish = () => setPositions((current) => {
+      const pages = (current[key] || position).shelves;
+      const next = { shelfId, shelves: pageChanged ? { ...pages, [shelfId]: entry } : pages };
+      return { ...current, [key]: next };
+    });
+    // First focus pins the default shelf across future reorders. The same
+    // page is already visible, so this bookkeeping can yield to the remote.
+    if (!previous.shelfId && shelfId === shelf?.shelf_id && !pageChanged) startTransition(publish);
+    else publish();
   }
 
   useEffect(() => {

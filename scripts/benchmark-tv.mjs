@@ -1,5 +1,5 @@
-// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|lists|filters|paint|turns|confirm|boundary|typing|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
-// TV_SHELVES sets the shelf count for lists (default 240) and cached (default 24). Minimum 24.
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|opening|history|lists|filters|paint|turns|confirm|boundary|typing|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
+// TV_SHELVES sets the shelf count for lists (default 240), cached and history (default 24). Minimum 24.
 // Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
 // Only the temporary loopback server supplies data and artwork.
 import assert from 'node:assert/strict';
@@ -13,10 +13,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
 if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
-assert(['shelves', 'lists', 'filters', 'paint', 'turns', 'confirm', 'boundary', 'typing', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
+assert(['shelves', 'opening', 'history', 'lists', 'filters', 'paint', 'turns', 'confirm', 'boundary', 'typing', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
 assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
 const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
-const shelfCount = ['lists', 'cached'].includes(mode)
+const shelfCount = ['lists', 'cached', 'history'].includes(mode)
   ? Number(process.env.TV_SHELVES || (mode === 'lists' ? 240 : 24)) : 24;
 assert(Number.isInteger(shelfCount) && shelfCount >= 24);
 const shelves = Array.from({ length: shelfCount }, (_, s) => ({
@@ -73,12 +73,17 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname === '/media-data.json') {
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(mode === 'preload'
+      res.end(JSON.stringify(['preload', 'opening'].includes(mode)
         ? { media: [...media, ...onDemandMedia], mediaShelves: [...shelves, ...onDemandShelves] }
         : { media, mediaShelves: shelves }));
     } else if (url.pathname.startsWith('/art/')) {
       imageRequests++;
       requested.push(url.pathname);
+      if (mode === 'opening' && url.pathname === '/art/2-0.jpg') {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
       const slow = (mode === 'focus' && url.pathname.startsWith('/art/1-'))
         || (['boundary', 'confirm'].includes(mode) && /^\/art\/0-(1[4-9]|[23]\d|4[01])\.jpg$/.test(url.pathname));
       await delay(slow ? 600 : 100);
@@ -188,7 +193,7 @@ try {
   await call('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
   await call('Emulation.setCPUThrottlingRate', { rate: Number(cpu) });
   await call('Page.enable');
-  if (['reduced', 'focus', 'confirm', 'boundary', 'lists', 'filters'].includes(mode)) {
+  if (['reduced', 'history', 'focus', 'confirm', 'boundary', 'lists', 'filters'].includes(mode)) {
     await call('Page.addScriptToEvaluateOnNewDocument', {
       source: "Object.defineProperty(navigator, 'connection', {value:{saveData:true}})",
     });
@@ -225,9 +230,10 @@ try {
     window.addEventListener('keydown', e => {
       if (!e.key.startsWith('Arrow')) return;
       const start = keyStart, handler = performance.now()-start, changed = previous !== document.activeElement;
+      const target = ${mode === 'opening' || mode === 'history'} ? document.activeElement.dataset.tvFocus : undefined;
       previous = null; // A key sample must not retain a detached search grid.
       requestAnimationFrame(() => {
-        const sample = {handler, frame:performance.now()-start,changed};
+        const sample = {handler, frame:performance.now()-start,changed,target};
         keyRuns.push(sample);
         requestAnimationFrame(() => sample.secondFrame = performance.now()-start);
       });
@@ -456,7 +462,7 @@ try {
   } else await benchmarkTv();
   async function benchmarkTv() {
     await call('Page.navigate', { url: base + '/tv/' });
-    await until(() => evaluate(ready), 'first complete shelf');
+    await until(() => evaluate(ready), 'first complete shelf', mode === 'history' ? 60000 : 20000);
     const coldReady = await evaluate('performance.now()');
     const initialRequests = imageRequests;
     if (mode === 'reduced') assert(!requested.some((url) => url.startsWith('/art/23-')));
@@ -478,6 +484,105 @@ try {
     await press('ArrowRight');
     await press('ArrowRight');
     assert.equal(await evaluate(active), 'shelf:s0');
+    if (mode === 'history') {
+      // Seed the same persisted shape as a user who has visited every shelf.
+      // Read the actual key so account and library scoping stay under test.
+      const key = 'Object.keys(localStorage).find(k => k.startsWith("media-room:tv:"))';
+      await until(() => evaluate(key), 'first position save');
+      const record = JSON.stringify(await evaluate(key));
+      await call('Page.navigate', { url: 'about:blank' });
+      await until(() => evaluate('location.href === "about:blank"'), 'blank');
+      await call('Page.addScriptToEvaluateOnNewDocument', { source: `
+        if (location.origin === ${JSON.stringify(base)}) {
+          const shelves = {};
+          for (let i = 0; i < ${shelfCount}; i++) {
+            const page = i < 24 ? i % 3 : 0;
+            shelves['s' + i] = { page, focus: 'pick', item: 'item:' + i + '-' + (i < 24 ? page * 14 + 3 : 0) };
+          }
+          localStorage.setItem(${record}, JSON.stringify({ shelfId: 's0', shelves }));
+        }
+      ` });
+      await call('Page.navigate', { url: base + '/tv/' });
+      await until(() => evaluate(ready), 'opening with full history', 60000);
+      await press('ArrowRight');
+      await press('ArrowDown');
+      assert.equal(await evaluate(active), 'item:0-3');
+      await delay(500);
+      await evaluate('keyRuns.length = 0');
+      const start = await metrics();
+      for (let i = 0; i < 60; i++) {
+        await press(i % 2 ? 'ArrowLeft' : 'ArrowRight');
+        await delay(65);
+      }
+      const end = await metrics();
+      await until(() => evaluate('keyRuns[59]?.secondFrame'), 'last poster movement');
+      const moves = await evaluate('keyRuns.slice()');
+      assert.equal(moves.length, 60);
+      moves.forEach((move, i) => assert.equal(move.target, i % 2 ? 'item:0-3' : 'item:0-4'));
+      // Finish on a title that cannot be present in an earlier timer flush.
+      await press('ArrowDown');
+      assert.equal(await evaluate(active), 'item:0-10');
+      await until(() => evaluate(`JSON.parse(localStorage.getItem(${record})).shelves.s0.focus === 'item:0-10'`), 'latest item');
+      const history = await evaluate(`JSON.parse(localStorage.getItem(${record}))`);
+      assert.equal(history.shelfId, 's0');
+      assert.equal(history.shelves.s0.item, 'item:0-10');
+      assert.deepEqual(history.shelves.s1, { page: 1, focus: 'pick', item: 'item:1-17' });
+      assert.equal(Object.keys(history.shelves).length, shelfCount);
+      console.log(JSON.stringify({ cpu: Number(cpu), shelfCount, moves, scriptMs: 1000 * (end.ScriptDuration - start.ScriptDuration) }));
+      return;
+    }
+    if (mode === 'opening') {
+      // The first two presses race the cold raster and the first position save.
+      await until(() => evaluate('keyRuns[1]?.secondFrame && performance.getEntriesByType("first-input").length'), 'first input');
+      const initial = await evaluate(`({
+        keys: keyRuns.slice(),
+        duration: performance.getEntriesByType('first-input')[0].duration,
+        fallbackVisible: ${images}.some(image => image.nextElementSibling.lastElementChild.getClientRects().length > 0),
+      })`);
+      assert.deepEqual(initial.keys.map(k => k.target), ['pick', 'shelf:s0']);
+      assert(!initial.fallbackVisible, 'decoded posters should cover the fallback contents');
+
+      const selectLibrary = async (section, heading) => {
+        await evaluate('document.querySelector(".tv-library").click()');
+        await evaluate(`document.querySelector('[data-tv-focus="panel:library:static-${section}"]').click()`);
+        await until(() => evaluate(`${title} === ${JSON.stringify(heading)} && ${ready}`), heading);
+      };
+      // Switch libraries immediately after moving, then restore the page and item.
+      await press('ArrowLeft');
+      await evaluate('document.querySelector(".tv-set-control").click()');
+      await until(() => evaluate(`${images}[0].src.endsWith('/0-14.jpg') && ${ready}`), 'second set');
+      await press('ArrowUp');
+      assert.equal(await evaluate(active), 'item:0-24');
+      await press('ArrowRight');
+      assert.equal(await evaluate(active), 'item:0-25');
+      await selectLibrary('book', 'book shelf 0');
+      await evaluate(`document.querySelector('[data-tv-focus="shelf:book1"]').click()`);
+      await until(() => evaluate(`${title} === 'book shelf 1' && ${ready}`), 'book shelf change');
+      await selectLibrary('screen', 'Shelf 0');
+      assert(await evaluate(`${images}[0].src.endsWith('/0-14.jpg')`));
+      await evaluate('document.querySelector(".tv-search-trigger").focus()');
+      await press('ArrowRight');
+      assert.equal(await evaluate(active), 'item:0-25');
+
+      // The selected shelf must still win after the first shelf changes order.
+      shelves.reverse();
+      shelves.forEach((s, index) => { s.position = index; });
+      await call('Page.navigate', { url: 'about:blank' });
+      await until(() => evaluate('location.href === "about:blank"'), 'pagehide');
+      await call('Page.navigate', { url: base + '/tv/' });
+      await until(() => evaluate(ready), 'restored room');
+      assert.equal(await evaluate('document.querySelector(".tv-shelf-link").textContent'), 'Shelf 23');
+      assert.equal(await evaluate(title), 'Shelf 0');
+      await press('ArrowRight');
+      assert.equal(await evaluate(active), 'item:0-25');
+      await evaluate(`document.querySelector('[data-tv-focus="shelf:s2"]').click()`);
+      await until(() => evaluate(`${title} === 'Shelf 2' && ${images}[0]?.dataset.tvArtwork === 'failed'`), 'failed artwork');
+      assert(await evaluate(`${images}[0].nextElementSibling.lastElementChild.getClientRects().length > 0`),
+        'failed artwork must still show its fallback');
+      await selectLibrary('book', 'book shelf 1');
+      console.log(JSON.stringify({ cpu: Number(cpu), mbps, coldReady, initial }));
+      return;
+    }
     if (route) {
       const steps = [];
       const sign = route === 'up' ? -1 : 1;
