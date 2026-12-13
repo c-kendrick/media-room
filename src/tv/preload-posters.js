@@ -1,6 +1,9 @@
 import { prefersReducedData } from '../poster-observer.js';
 
 const PRELOAD_CONCURRENCY = 8;
+const SCAN_BATCH = 32;
+const WARM_MS = 60_000;
+const MAX_WARM_URLS = 2048;
 const KNOWN_ARTWORK = new Set(['image.tmdb.org', 'covers.openlibrary.org', 'books.google.com', 'books.googleusercontent.com', 'cdn2.steamgriddb.com']);
 
 export function preloadUrl(item, getPosterUrl) {
@@ -14,68 +17,124 @@ export function preloadUrl(item, getPosterUrl) {
   } catch { /* The normal poster can handle invalid URLs. */ }
 }
 
-// Resolve URLs as download slots open. The first eight requests can start
-// without parsing the rest of a large library on the navigation thread.
-function* posterUrls(pages, getPosterUrl, visited, urls) {
-  for (const page of pages) {
-    // The initial and remembered sets also occur in the full library pass.
-    if (!page || visited.has(page)) continue;
-    for (const row of page) {
-      for (const item of row) {
-        const url = preloadUrl(item, getPosterUrl);
-        if (!url || urls.has(url)) continue;
-        urls.add(url);
-        yield url;
-      }
-    }
-    // An interrupted priority pass must leave its remaining posters eligible.
-    visited.add(page);
-  }
-}
-
-export function preloadShelfPosters(pages, getPosterUrl, preferredPages) {
+export function preloadShelfPosters(pages, getPosterUrl, preferredPages, warmed) {
   if (prefersReducedData()) return;
 
   const visited = new Set();
   const urls = new Set();
-  const queue = posterUrls(pages, getPosterUrl, visited, urls);
+  const pending = new Set();
+  let probe;
+  let reuse = false;
+  let paused = false;
+  let channel;
+  let scanned;
+  let since;
+  let closed = false;
   let priority;
   let preferred;
-  const pending = new Set();
+
+  function* posterUrls(source) {
+    for (const page of source) {
+      if (!page || visited.has(page)) {
+        if (++scanned > SCAN_BATCH) yield null;
+        continue;
+      }
+      for (const row of page) {
+        for (const item of row) {
+          // Missing, duplicate, private or warm artwork can otherwise make a
+          // single next() synchronously inspect the whole remaining library.
+          if (++scanned > SCAN_BATCH) yield null;
+          const url = preloadUrl(item, getPosterUrl);
+          if (!url || urls.has(url)) continue;
+          urls.add(url);
+          if (reuse && warmed?.get(url) >= since) continue;
+          yield url;
+        }
+      }
+      // Interrupted priority passes must leave the remaining posters eligible.
+      visited.add(page);
+    }
+  }
+
+  const queue = posterUrls(pages);
+
+  // The current and two adjacent sets can be resident even after other
+  // artwork is evicted. Sample in normal order beyond those sets. Allow a
+  // full frame interval even when the first callback fires immediately.
+  // Never stall the queue or apply these hints to visible images.
+  function checkCache() {
+    const batch = [...pending];
+    probe = requestAnimationFrame(() => {
+      probe = requestAnimationFrame(() => {
+        reuse = batch.every(image => image.complete && image.naturalWidth > 0);
+      });
+    });
+  }
+
+  // A task boundary lets input run between long stretches of skipped
+  // artwork. Reuse one channel per pass to avoid nested timer delays.
+  function yieldToInput() {
+    paused = true;
+    if (!channel) {
+      channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        paused = false;
+        pump();
+      };
+    }
+    channel.port2.postMessage(null);
+  }
 
   function pump() {
-    if (document.hidden) return;
+    if (closed || paused || document.hidden) return;
+    scanned = 0;
+    since = performance.now() - WARM_MS;
     while (pending.size < PRELOAD_CONCURRENCY) {
-      // Change the order of future slots only. In-flight downloads continue
-      // and both iterators share the same URL and completed-page sets.
+      // Change the order of future slots only. Both iterators share the
+      // same URL and completed-page sets.
       const current = preferredPages?.();
       if (preferred !== current) {
         preferred = current;
-        priority = current && posterUrls(current, getPosterUrl, visited, urls);
+        priority = current && posterUrls(current);
       }
       let next = priority?.next();
       if (!next || next.done) next = queue.next();
       if (next.done) {
-        document.removeEventListener('visibilitychange', pump);
+        if (!pending.size) close();
+        return;
+      }
+      if (!next.value) {
+        yieldToInput();
         return;
       }
 
+      const url = next.value;
       const image = new Image();
       image.fetchPriority = 'low';
-      image.onload = image.onerror = () => {
+      image.onload = image.onerror = (event) => {
         if (!pending.delete(image)) return;
         image.onload = image.onerror = null;
+        if (event?.type === 'load' && warmed) {
+          warmed.set(url, performance.now());
+          if (warmed.size > MAX_WARM_URLS) warmed.delete(warmed.keys().next().value);
+        }
         pump();
       };
       pending.add(image);
-      image.src = next.value;
+      // A failed or cancelled recheck must invalidate the previous success.
+      if (probe == null && visited.size >= 3 && warmed?.get(url) >= since) checkCache();
+      warmed?.delete(url);
+      image.src = url;
     }
   }
 
-  document.addEventListener('visibilitychange', pump);
-  pump();
-  return () => {
+  function close() {
+    if (closed) return;
+    closed = true;
     document.removeEventListener('visibilitychange', pump);
+    channel?.port1.close();
+    channel?.port2.close();
+    if (probe != null) cancelAnimationFrame(probe);
     priority?.return();
     queue.return();
     for (const image of pending) {
@@ -85,5 +144,11 @@ export function preloadShelfPosters(pages, getPosterUrl, preferredPages) {
       image.src = '';
     }
     pending.clear();
-  };
+    visited.clear();
+    urls.clear();
+  }
+
+  document.addEventListener('visibilitychange', pump);
+  pump();
+  return close;
 }

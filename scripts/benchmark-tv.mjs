@@ -1,4 +1,4 @@
-// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|opening|history|lists|filters|paint|turns|confirm|boundary|typing|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
+// node scripts/benchmark-tv.mjs dist <Chrome executable> 6 [shelves|opening|lifecycle|history|lists|filters|paint|turns|confirm|boundary|typing|search|stress|dwell|reduced|preload|preview|cached|short|focus|pacing|pacing-short|web]
 // TV_SHELVES sets the shelf count for lists (default 240), cached and history (default 24). Minimum 24.
 // Set TV_TRACE=1 for a separate search profile. Tracing affects the measured timings.
 // Only the temporary loopback server supplies data and artwork.
@@ -13,7 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const [dist = 'dist', chrome = process.env.CHROME_PATH, cpu = '6', mode = 'shelves'] = process.argv.slice(2);
 if (!chrome) throw new Error('Pass the build directory, Chrome executable and CPU throttle multiplier.');
-assert(['shelves', 'opening', 'history', 'lists', 'filters', 'paint', 'turns', 'confirm', 'boundary', 'typing', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
+assert(['shelves', 'opening', 'lifecycle', 'history', 'lists', 'filters', 'paint', 'turns', 'confirm', 'boundary', 'typing', 'search', 'stress', 'dwell', 'reduced', 'preload', 'preview', 'cached', 'short', 'focus', 'pacing', 'pacing-short', 'web'].includes(mode), 'Unknown scenario');
 assert(Number.isFinite(Number(cpu)) && Number(cpu) >= 1, 'Expected a CPU multiplier of at least 1');
 const profile = await mkdtemp(path.join(os.tmpdir(), 'media-room-tv-'));
 const shelfCount = ['lists', 'cached', 'history'].includes(mode)
@@ -64,6 +64,7 @@ const mbps = Number(process.env.TV_MBIT || 0);
 if (route) assert(mode === 'shelves' && ['up', 'down', 'holds'].includes(route));
 if (process.env.TV_MBIT) assert(Number.isFinite(mbps) && mbps > 0);
 const variants = [];
+let documentRequests = 0;
 let artwork,
   imageRequests = 0;
 const requested = [];
@@ -71,9 +72,10 @@ const served = new Set();
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    if (url.pathname === '/tv/') documentRequests++;
     if (url.pathname === '/media-data.json') {
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(['preload', 'opening'].includes(mode)
+      res.end(JSON.stringify(['preload', 'opening', 'lifecycle'].includes(mode)
         ? { media: [...media, ...onDemandMedia], mediaShelves: [...shelves, ...onDemandShelves] }
         : { media, mediaShelves: shelves }));
     } else if (url.pathname.startsWith('/art/')) {
@@ -259,6 +261,11 @@ try {
       requestAnimationFrame(sample);
     },true);`,
   });
+  async function selectLibrary(section, heading) {
+    await evaluate('document.querySelector(".tv-library").click()');
+    await evaluate(`document.querySelector('[data-tv-focus="panel:library:static-${section}"]').click()`);
+    await until(() => evaluate(`${title} === ${JSON.stringify(heading)} && ${ready}`), heading);
+  }
   if (mode === 'web') {
     for (const [width, height] of [
       [1440, 900],
@@ -384,6 +391,39 @@ try {
     })()`);
     if (mode === 'short') assert.equal(preview.visible[0], 'Shelf 15');
     console.log(JSON.stringify({cpu:Number(cpu), shelfCount, requestCount, phases, preview}, null, 2));
+  } else if (mode === 'lifecycle') {
+    // Track only detached preload Images. Never retain the objects under test.
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: `
+      window.preloads = [];
+      window.Image = new Proxy(Image, {
+        construct(target, args) {
+          const image = Reflect.construct(target, args);
+          preloads.push(new WeakRef(image));
+          return image;
+        }
+      });
+    ` });
+    await call('Page.navigate', { url: base + '/tv/' });
+    await until(() => evaluate(ready), 'initial shelf');
+    for (let i = 0; i < 6; i++) {
+      await selectLibrary('book', 'book shelf 0');
+      await selectLibrary('game', 'game shelf 0');
+      await selectLibrary('screen', 'Shelf 0');
+      assert(await evaluate(`${images}[0].src.endsWith('/0-0.jpg')`));
+    }
+    await selectLibrary('book', 'book shelf 0');
+    await delay(1500);
+    await call('HeapProfiler.collectGarbage');
+    await call('HeapProfiler.collectGarbage');
+    const { nodes } = await call('Memory.getDOMCounters');
+    const counts = await evaluate(`({
+      created: preloads.length,
+      alive: preloads.filter(ref => ref.deref()).length,
+    })`);
+    console.log(JSON.stringify({ ...counts, nodes, documentRequests, imageRequests }));
+    assert(counts.created >= 8, 'The background queue must be exercised');
+    assert.equal(documentRequests, 1, 'Cancelling artwork must not reload the document');
+    assert.equal(counts.alive, 0, 'Cancelled preloads should be collectible on Books');
   } else if (mode === 'preload') {
     for (const [width, height] of [[1920, 1080], [390, 844]]) {
       await call('Page.navigate', { url: 'about:blank' });
@@ -542,11 +582,6 @@ try {
       assert.deepEqual(initial.keys.map(k => k.target), ['pick', 'shelf:s0']);
       assert(!initial.fallbackVisible, 'decoded posters should cover the fallback contents');
 
-      const selectLibrary = async (section, heading) => {
-        await evaluate('document.querySelector(".tv-library").click()');
-        await evaluate(`document.querySelector('[data-tv-focus="panel:library:static-${section}"]').click()`);
-        await until(() => evaluate(`${title} === ${JSON.stringify(heading)} && ${ready}`), heading);
-      };
       // Switch libraries immediately after moving, then restore the page and item.
       await press('ArrowLeft');
       await evaluate('document.querySelector(".tv-set-control").click()');
