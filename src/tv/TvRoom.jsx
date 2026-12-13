@@ -162,9 +162,12 @@ export default function TvRoom({
     if (id === 'pick' || id === 'sets' || id.startsWith('item:')) return adjacentPages;
   });
 
+  // Keep bounded URL hints in this TV session. Never retain images
+  // or reuse hints across accounts, collections or poster resolvers.
+  const warmed = useMemo(() => new Map(), [accountScope, data.collectionId, getPosterUrl]);
   const preloadLibrary = useEffectEvent(() => {
     const pages = libraryPosterPages(shelves, shelfPages, shelfIndex, activePage, position.shelves);
-    return preloadShelfPosters(pages, getPosterUrl, () => preferredPosters(shelfPages));
+    return preloadShelfPosters(pages, getPosterUrl, () => preferredPosters(shelfPages), warmed);
   });
 
   useEffect(() => {

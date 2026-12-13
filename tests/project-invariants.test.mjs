@@ -2311,7 +2311,15 @@ function mockTvPreloader(t) {
   const images = [];
   const connection = { saveData: true };
   const baseURI = 'https://example.test/tv/';
+  const tasks = [];
+  let callback;
   const browser = {
+    MessageChannel: class {
+      port1 = { close() {} };
+      port2 = { postMessage: () => tasks.push(this.port1.onmessage), close() {} };
+    },
+    requestAnimationFrame(fn) { callback = fn; return 1; },
+    cancelAnimationFrame() { callback = undefined; },
     window: { navigator: { connection } },
     document: Object.assign(new EventTarget(), { hidden: false, baseURI }),
     location: new URL(baseURI),
@@ -2328,7 +2336,7 @@ function mockTvPreloader(t) {
     });
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
-  return { images, connection, baseURI };
+  return { images, connection, baseURI, frame: () => callback(), resume: () => tasks.shift()() };
 }
 
 test('TV library preload walks outward lazily, then finishes deep pages in the original order', () => {
@@ -2415,6 +2423,130 @@ test('TV poster preload resolves URLs as slots open, respects visibility and can
   document.dispatchEvent(new Event('visibilitychange'));
   assert.equal(images.length, 10);
   assert(images.slice(2).every((image) => !image.src && !image.onload && !image.onerror));
+});
+
+test('TV preload releases abandoned images and late callbacks cannot start a new priority pass', (t) => {
+  const { images, connection, baseURI } = mockTvPreloader(t);
+  connection.saveData = false;
+  const page = [Array.from({ length: 16 }, (_, i) => ({ poster_url: String(i) }))];
+  let preferred;
+  const cancel = preloadShelfPosters([page], (url) => url, () => preferred);
+  const lateLoad = images[0].onload;
+  const lateError = images[1].onerror;
+  images[2].onload();
+  assert.equal(images[2].src, baseURI + '2');
+  assert.equal(images[2].onload, null);
+  assert.equal(images[2].onerror, null);
+  assert.equal(images.length, 9);
+  cancel();
+  preferred = [[[{ poster_url: 'another-library' }]]];
+  lateLoad();
+  lateError();
+  document.dispatchEvent(new Event('visibilitychange'));
+  cancel();
+  assert.equal(images.length, 9);
+  for (const [index, image] of images.entries()) {
+    assert.equal(image.src, index === 2 ? baseURI + '2' : '');
+    assert.equal(image.onload, null);
+    assert.equal(image.onerror, null);
+  }
+});
+
+test('TV warm returns recheck nearby sets and retry missing, failed, changed and expired artwork', (t) => {
+  const { images, connection, baseURI, frame } = mockTvPreloader(t);
+  const items = Array.from({ length: 26 }, (_, i) => ({ poster_url: i + '.jpg' }));
+  const pages = items.map(item => [[item]]);
+  const warmed = new Map();
+  const start = () => preloadShelfPosters(pages, url => url, undefined, warmed);
+  const finish = (img) => img.onload({ type: 'load' });
+  connection.saveData = false;
+  const stop = start();
+  for (let i = 0; i < 17; i++) {
+    if (i === 12) images[i].onerror({ type: 'error' });
+    else finish(images[i]);
+  }
+  assert.equal(images.length, 25);
+  stop();
+  images.length = 0;
+  items[10].poster_url = 'changed.jpg';
+  warmed.set(baseURI + items[11].poster_url, performance.now() - 61_000);
+  const cancel = start();
+  assert.deepEqual(images.map(img => img.src), items.slice(0, 8).map(item => baseURI + item.poster_url));
+  for (const img of images) Object.assign(img, { complete: true, naturalWidth: 342 });
+  frame();
+  frame();
+  for (const img of images) finish(img);
+  // Successful, unchanged items outside the sample are the only omissions.
+  assert.deepEqual(images.slice(8).map(img => img.src),
+    [10, 11, 12, 17, 18, 19, 20, 21, 22, 23, 24, 25].map(i => baseURI + items[i].poster_url));
+  cancel();
+
+  images.length = 0;
+  const cold = start();
+  for (const img of images) Object.assign(img, { complete: true, naturalWidth: 342 });
+  images[3].naturalWidth = 0;
+  frame();
+  frame();
+  for (const img of images) finish(img);
+  assert.deepEqual(images.map(img => img.src), items.map(item => baseURI + item.poster_url));
+  cold();
+  images.length = 0;
+  const retry = start();
+  images[0].onerror({ type: 'error' });
+  retry();
+  assert(!warmed.has(baseURI + '0.jpg'));
+  assert(!warmed.has(baseURI + '1.jpg'));
+  assert(warmed.has(baseURI + '9.jpg'));
+  images.length = 0;
+  connection.saveData = true;
+  assert.equal(start(), undefined);
+  assert.equal(images.length, 0);
+});
+
+test('TV preload yields on sparse pages, accepts new priority and cannot restart after cancellation', async (t) => {
+  const { connection, images, baseURI, resume } = mockTvPreloader(t);
+  connection.saveData = false;
+  const blocked = Array.from({ length: 300 }, (_, i) => ({ poster_url: 'https://other.test/' + i }));
+  const first = [[...blocked, { poster_url: 'tail' }]];
+  const last = [[{ poster_url: 'priority' }]];
+  let reads = 0;
+  let preferred;
+  const start = () => preloadShelfPosters([first, last], (url) => {
+    reads++;
+    return url;
+  }, () => preferred);
+  const stop = start();
+  const partial = reads;
+  assert(partial > 0 && partial < blocked.length);
+  stop();
+  await resume();
+  assert.equal(reads, partial);
+  assert.equal(images.length, 0);
+
+  const cancel = start();
+  document.hidden = true;
+  await resume();
+  assert.equal(images.length, 0);
+  preferred = [last];
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  for (let i = 0; i < 50 && images.length < 2; i++) await resume();
+  assert.deepEqual(images.map(img => img.src), [baseURI + 'priority', baseURI + 'tail']);
+  cancel();
+});
+
+test('TV preload bounds successful URL hints while completing a larger library', (t) => {
+  const { connection, images, baseURI } = mockTvPreloader(t);
+  connection.saveData = false;
+  const warmed = new Map();
+  const row = Array.from({ length: 2400 }, (_, i) => ({ poster_url: String(i) }));
+  const cancel = preloadShelfPosters([[row]], url => url, undefined, warmed);
+  for (const image of images) image.onload({ type: 'load' });
+  assert.equal(images.length, row.length);
+  assert.equal(warmed.size, 2048);
+  assert(!warmed.has(baseURI + '0'));
+  assert(warmed.has(baseURI + '2399'));
+  cancel();
 });
 
 test('TV poster priority can change mid-page without skipping or duplicating downloads', (t) => {
