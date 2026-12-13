@@ -12,6 +12,7 @@ import { loadMediaSocial } from '../src/social.js';
 import { matchesMediaFacets } from '../src/media-search.js';
 import { directionalTarget, moveShelfItem } from '../src/tv/navigation.js';
 import { libraryPosterPages, railPosterPages } from '../src/tv/poster-order.js';
+import { createTvLibraryIndex } from '../src/tv/library-index.js';
 import { preloadShelfPosters } from '../src/tv/preload-posters.js';
 import { collectionSummaryStats } from '../src/collection-stats.js';
 import { appSiteUrl, authenticatedProfilePath, selectAuthenticatedProfile, signupRateLimitDetails } from '../src/auth.js';
@@ -2305,6 +2306,50 @@ test('static fallback snapshots cannot trigger live-only search or background re
   assert.doesNotMatch(app, /startupKitRequest|warmCollectionFromNav/);
   assert.match(app, /data\?\.loadedSections\?\.includes\(rememberedSection\.current\)/);
   assert.match(cache, /SECTION_CACHE_VERSION = 9/);
+});
+
+test('TV reuses the last three library indexes within a snapshot and keeps search and shelf membership distinct', () => {
+  const screen = { id: 'film', type: 'screen' };
+  const book = { id: 'books', type: 'book' };
+  const shelves = [
+    { shelf_id: 'a', library_id: 'film', section: 'screen' },
+    { shelf_id: 'b', library_id: 'books', section: 'book' },
+    { shelf_id: 'c', library_id: 'film', section: 'screen', deleted_at: 'yesterday' },
+  ];
+  const film = { item_id: 1, library_id: 'film', type: 'screen', lists: ['a'], list_positions: { a: 2 } };
+  const shared = { item_id: 2, library_id: 'other', type: 'screen', lists: ['a'], list_positions: { a: 1 } };
+  const novel = { item_id: 3, library_id: 'books', type: 'book', lists: ['b'] };
+  const removed = { ...film, item_id: 4, deleted_at: 'yesterday' };
+  const pending = { ...film, item_id: 5, optimistic: true };
+  const media = [film, shared, novel, removed, pending];
+  let reads = 0;
+  const section = item => { reads++; return item.type; };
+  const select = createTvLibraryIndex(media, shelves, false, section);
+  const films = select(screen);
+  assert.deepEqual(films.shelves, [shelves[0]]);
+  assert.deepEqual(films.allItems, [film, shared, novel]);
+  assert.deepEqual(films.libraryItems, [film, shared]);
+  assert.deepEqual(films.shelfPages.get('a'), [[[shared, film], []]]);
+  const books = select(book);
+  assert.deepEqual(books.libraryItems, [novel]);
+  const before = reads;
+  assert.equal(select({ ...screen }), films);
+  assert.equal(select({ ...book }), books);
+  assert.equal(reads, before);
+  assert.deepEqual(select({ ...book, type: 'game' }).libraryItems, []);
+  assert.equal(select(screen), films);
+  assert.equal(select(book), books);
+  assert.deepEqual(select({ ...book, type: 'game' }).libraryItems, []);
+  select({ id: 'custom', type: 'other' });
+  assert.notEqual(select(screen), films);
+  assert.deepEqual(select(null).libraryItems, [film, shared]);
+
+  const next = createTvLibraryIndex([novel], shelves, false, section);
+  assert.deepEqual(next(screen).libraryItems, []);
+  const club = createTvLibraryIndex(media, shelves, true, section)(screen);
+  assert.deepEqual(club.shelves, shelves.slice(0, 2));
+  assert.deepEqual(club.libraryItems, [film, shared, novel]);
+  assert.deepEqual(createTvLibraryIndex(null, null, false, section)(null).shelves, []);
 });
 
 function mockTvPreloader(t) {
