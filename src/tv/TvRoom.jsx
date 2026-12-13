@@ -6,6 +6,7 @@ import { pairedShelfSegments } from '../shelf-order.js';
 import { sortLibraries } from '../library-system.js';
 import { formatLoggedDate } from '../logged-date.js';
 import { prefersReducedData } from '../poster-observer.js';
+import { libraryPosterPages, railPosterPages, shelfPage } from './poster-order.js';
 import { preloadShelfPosters, preloadUrl } from './preload-posters.js';
 import { itemFocusId, moveShelfItem } from './navigation.js';
 import { focusControl, useRemote, visibleControls } from './use-remote.js';
@@ -34,10 +35,6 @@ function usesTwoRows(pages) {
 
 function artworkImages(grid) {
   return [...(grid?.querySelectorAll('.tv-shelf-artwork') || [])];
-}
-
-function shelfPage(pages, savedPage) {
-  return Math.max(0, Math.min(Number.isInteger(savedPage) ? savedPage : 0, pages.length - 1));
 }
 
 function readPosition(key) {
@@ -87,6 +84,7 @@ export default function TvRoom({
   const activePosterGrid = useRef(null);
   const setControl = useRef(null);
   const pendingShelfPreview = useRef(null);
+  const railPriority = useRef(null);
   const artworkRequest = useRef(null);
   const stagedPosterGrid = useRef(null);
   const stagedLowerShelfArea = useRef(null);
@@ -157,25 +155,16 @@ export default function TvRoom({
 
   const adjacentPages = useMemo(() => [segments[activePage + 1], segments[activePage - 1]], [segments, activePage]);
   const preferredPosters = useEffectEvent((source) => {
-    // Browsing the rail still needs the landing pages of other shelves first.
     const id = focus.current;
     if (source !== shelfPages || search) return;
+    const rail = railPriority.current;
+    if (id === rail?.id) return rail.ahead && shelfScrollKeys.current.size ? rail.ahead : rail.pages;
     if (id === 'pick' || id === 'sets' || id.startsWith('item:')) return adjacentPages;
   });
 
   const preloadLibrary = useEffectEvent(() => {
-    const byDistance = shelves.map((_, index) => index)
-      .sort((a, b) => Math.abs(a - shelfIndex) - Math.abs(b - shelfIndex));
-    const orderedShelves = byDistance.map((index) => shelves[index].shelf_id);
-    const rememberedPages = orderedShelves.map((id) => {
-      const pages = shelfPages.get(id);
-      return pages[shelfPage(pages, position.shelves?.[id]?.page)];
-    });
-    // Load the next row sets and the landing set of each shelf before the deep sets.
-    return preloadShelfPosters([
-      segments[activePage], segments[activePage + 1], segments[activePage - 1],
-      ...rememberedPages, ...orderedShelves.flatMap((id) => shelfPages.get(id)),
-    ], getPosterUrl, () => preferredPosters(shelfPages));
+    const pages = libraryPosterPages(shelves, shelfPages, shelfIndex, activePage, position.shelves);
+    return preloadShelfPosters(pages, getPosterUrl, () => preferredPosters(shelfPages));
   });
 
   useEffect(() => {
@@ -207,7 +196,10 @@ export default function TvRoom({
   }, []);
 
   useLayoutEffect(() => {
-    return cancelArtworkSwap;
+    return () => {
+      railPriority.current = null;
+      cancelArtworkSwap();
+    };
   }, [key, search, panel, modalOpen, loading, shelfPages, cancelArtworkSwap]);
 
   useLayoutEffect(() => {
@@ -414,16 +406,26 @@ export default function TvRoom({
     cancelShelfPreview();
     const page = shelfPage(shelfPages.get(next.shelf_id), position.shelves?.[next.shelf_id]?.page);
     if (target !== 'rail') return updatePage(page, target, index);
+    railPriority.current = null;
     moveFocus(shelfFocusId(next));
     showShelfSet(next.shelf_id, page, () => updatePosition(next.shelf_id, {}));
   }
 
-  function previewShelf(index) {
+  function previewShelf(origin, step) {
+    const index = origin + step;
     const next = shelves[index];
     if (!next) return;
     const rapid = Boolean(pendingShelfPreview.current || artworkRequest.current);
     cancelShelfPreview();
-    moveFocus(shelfFocusId(next));
+    const id = shelfFocusId(next);
+    moveFocus(id);
+    if (preloadArtwork) {
+      const pages = railPosterPages(shelves, shelfPages, index, step, position.shelves);
+      // A held direction is likely to advance again before a new transfer
+      // can finish. Once released, the actual landing set takes priority.
+      const ahead = shelfScrollKeys.current.size ? [pages[1], pages[0], pages[2], pages[3]] : null;
+      railPriority.current = { id, pages, ahead };
+    }
     if (next === shelf) return;
 
     pendingShelfPreview.current = { shelfId: next.shelf_id, key, rapid, timer: null };
@@ -544,7 +546,7 @@ export default function TvRoom({
       if (index < 0) moveFocus('pick');
       else if (direction === 'Left' && cursor) updatePage(cursor.page, 'pick', index);
       else if (direction === 'Left') changeShelf(index, 'pick');
-      else if (direction === 'Up' || direction === 'Down') previewShelf(index + (direction === 'Down' ? 1 : -1));
+      else if (direction === 'Up' || direction === 'Down') previewShelf(index, direction === 'Down' ? 1 : -1);
       return true;
     }
     const index = cursor?.index ?? shelfIndex;
@@ -626,6 +628,7 @@ export default function TvRoom({
     if (!id) return;
     focus.current = id;
     if (!id.startsWith('shelf:')) {
+      railPriority.current = null;
       shelfScrollKeys.current.clear();
       cancelShelfPreview();
     }
