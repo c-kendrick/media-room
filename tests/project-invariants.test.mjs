@@ -36,6 +36,7 @@ import { watchProviderLookup } from '../src/watch-providers.js';
 import { indexShelfItems, sortShelfItems } from '../src/media-index.js';
 import {
   createPosterObserverManager,
+  openingPosterPreloadUrl,
   posterPrefetchMargin,
   POSTER_PREFETCH_MARGIN,
   REDUCED_DATA_POSTER_PREFETCH_MARGIN,
@@ -2311,6 +2312,18 @@ test('section snapshot merging is idempotent and heals cache-network duplicates'
   assert.deepEqual(healed.mediaShelves.map((row) => row.shelf_id), ['screen-shelf', 'book-shelf']);
   assert.deepEqual(healed.media.map((row) => row.database_id), ['screen-item', 'book-item']);
   assert.match(app, /onResolve: \(loaded\) => mergeLoadedSection\(targetCollectionId, loaded\)/);
+});
+
+test('opening poster hints are limited to same-origin and TMDB image URLs', () => {
+  const page = { baseUrl: 'https://media.example/rooms/', origin: 'https://media.example' };
+  assert.equal(openingPosterPreloadUrl('../art/a.jpg', page), 'https://media.example/art/a.jpg');
+  assert.equal(openingPosterPreloadUrl('https://image.tmdb.org/t/p/w342/poster.jpg', page), 'https://image.tmdb.org/t/p/w342/poster.jpg');
+  assert.equal(openingPosterPreloadUrl('http://image.tmdb.org/t/p/w342/poster.jpg', page), null);
+  assert.equal(openingPosterPreloadUrl('https://image.tmdb.org.custom.example/poster.jpg', page), null);
+  assert.equal(openingPosterPreloadUrl('https://user@image.tmdb.org/poster.jpg', page), null);
+  assert.equal(openingPosterPreloadUrl('blob:https://media.example/art', page), null);
+  assert.equal(openingPosterPreloadUrl('https://[', page), null);
+  assert.equal(openingPosterPreloadUrl('', page), null);
 });
 
 test('drawer detail requests deduplicate in flight without retaining stale results', async () => {
