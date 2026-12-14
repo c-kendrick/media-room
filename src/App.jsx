@@ -923,7 +923,7 @@ export default function App({ tv = false } = {}) {
     const requestKey = libraryRequestKey(accountScope, targetCollectionId, libraryId || section);
     return sectionRequests.current.run(
       requestKey,
-      () => loadMediaSnapshot({ fresh, collectionId: targetCollectionId, libraryId, section, accessToken: token }),
+      () => loadMediaSnapshot({ fresh, collectionId: targetCollectionId, libraryId, section, accessToken: token, preferLibraryRpc: !tv }),
       {
         supersede: fresh,
         onResolve: (loaded) => mergeLoadedSection(targetCollectionId, loaded),

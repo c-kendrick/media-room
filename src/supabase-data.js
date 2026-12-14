@@ -435,7 +435,45 @@ async function loadLibraryDirect(collection, library, options) {
   return { shelves, mediaItems, memberships, interests, publicProfiles, reactions: visibleReactions };
 }
 
-export async function loadCollectionFromSupabase({ collectionId, libraryId = null, section = 'screen', fresh = false, accessToken } = {}) {
+// The library RPC includes the collection and library metadata. With a known
+// collection, the web can sometimes use that single response for startup.
+async function loadKnownLibrary({ collectionId, libraryId, section, fresh, accessToken }) {
+  const payload = await supabaseRpc('load_collection_library', {
+    target_collection_id: collectionId,
+    target_library_id: libraryId,
+  }, { fresh, accessToken });
+  if (payload?.collection?.id !== collectionId || !payload.library
+    || !Array.isArray(payload.libraries) || !Array.isArray(payload.shelves)
+    || !Array.isArray(payload.media || payload.mediaItems) || !Array.isArray(payload.memberships)) return null;
+
+  const libraries = payload.libraries.map(normalizeLibrary);
+  const expectedId = libraryId
+    || libraries.find((library) => library.type === section && library.protected)?.id
+    || libraries.find((library) => library.type === section)?.id;
+  const selected = chooseLibrary(libraries, expectedId);
+  // A stale remembered ID or a server-selected default can disagree with the
+  // client. Let the regular compatibility path choose in those cases.
+  if (!selected || selected.id !== payload.library.id || (libraryId && libraryId !== selected.id)) return null;
+
+  return mapLibraryPayload(payload.collection, payload, libraries, selected, section);
+}
+
+function mapLibraryPayload(collection, payload, libraries, chosenLibrary, section) {
+  const selectedLibrary = payload.library || chosenLibrary;
+  return mapSnapshot(
+    payload.collection || collection,
+    payload.shelves || [], payload.media || payload.mediaItems || [], payload.memberships || [],
+    payload.interests || [], payload.profiles || payload.publicProfiles || [], payload.reactions || [],
+    selectedLibrary ? [selectedLibrary.type] : [section],
+    payload.libraries || libraries, selectedLibrary,
+  );
+}
+
+export async function loadCollectionFromSupabase({ collectionId, libraryId = null, section = 'screen', fresh = false, accessToken, preferLibraryRpc = false } = {}) {
+  if (preferLibraryRpc && collectionId && (libraryId || section === 'screen')) {
+    const snapshot = await loadKnownLibrary({ collectionId, libraryId, section, fresh, accessToken }).catch(() => null);
+    if (snapshot) return snapshot;
+  }
   const collectionFilter = {
     ...(collectionId ? { id: 'eq.' + collectionId } : { slug: 'eq.kits-collection' }),
     limit: '1',
@@ -489,14 +527,7 @@ export async function loadCollectionFromSupabase({ collectionId, libraryId = nul
     }
   }
   if (!payload) return null;
-  const selectedLibrary = payload.library || chosenLibrary;
-  return mapSnapshot(
-    payload.collection || collection,
-    payload.shelves || [], payload.media || payload.mediaItems || [], payload.memberships || [],
-    payload.interests || [], payload.profiles || payload.publicProfiles || [], payload.reactions || [],
-    selectedLibrary ? [selectedLibrary.type] : [section],
-    payload.libraries || libraries, selectedLibrary,
-  );
+  return mapLibraryPayload(collection, payload, libraries, chosenLibrary, section);
 }
 
 export async function loadMediaDetails({ mediaItemId, fresh = false, accessToken } = {}) {
