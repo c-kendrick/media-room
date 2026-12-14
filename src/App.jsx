@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bell,
@@ -2490,21 +2490,26 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
 
   const matchesAny = (selected, values) => !selected.length || selected.some((value) => values.includes(value));
   const queryLower = query.trim().toLowerCase();
-  const contentFiltered = items.filter((item) => {
-    const searchable = mediaSearchText(item);
-    return (!queryLower || searchable.includes(queryLower))
-      && matchesMediaFacets(item, {
-        type: typeFilters, rating: ratingFilters, ownership: ownershipFilters,
-        format: formatFilters, genre: genreFilters, interest: data.mainWatchlist ? stampFilters : [],
-      }, mediaDisplayTags);
-  });
-  const randomPool = contentFiltered.filter((item) => matchesAny(listFilters, item.lists || []));
+  const facets = {
+    type: typeFilters, rating: ratingFilters, ownership: ownershipFilters,
+    format: formatFilters, genre: genreFilters, interest: data.mainWatchlist ? stampFilters : [],
+  };
+  const hasContentFilters = Boolean(queryLower) || Object.values(facets).some((values) => values.length);
+  const contentFiltered = hasContentFilters ? items.filter((item) => (
+    (!queryLower || mediaSearchText(item).includes(queryLower)) && matchesMediaFacets(item, facets, mediaDisplayTags)
+  )) : items;
+  const randomPool = listFilters.length
+    ? contentFiltered.filter((item) => matchesAny(listFilters, item.lists || []))
+    : contentFiltered;
   const searchResults = queryLower
     ? [...new Map(randomPool.map((item) => [item.database_id || item.item_id, item])).values()]
     : [];
   const visibleShelves = shelves.filter((shelf) => !listFilters.length || listFilters.includes(shelf.shelf_id));
-  const arrangeItemsByShelf = indexShelfItems(items.filter((item) => !item.optimistic), data.media, shelves);
-  const contentItemsByShelf = indexShelfItems(contentFiltered, data.media, shelves);
+  const arrangedMedia = items.filter((item) => !item.optimistic);
+  const arrangeItemsByShelf = indexShelfItems(arrangedMedia, data.media, shelves);
+  const contentItemsByShelf = contentFiltered === items && arrangedMedia.length === items.length
+    ? arrangeItemsByShelf
+    : indexShelfItems(contentFiltered, data.media, shelves);
   const sectionLabel = data.mainWatchlist ? 'Main Watchlist' : currentLibrary?.name || libraryTypeLabel(section);
   const singularLabel = data.mainWatchlist ? 'item' : (currentLibrary?.singular || libraryDefaults(section).singular).toLocaleLowerCase();
   const canReorderShelves = canEdit || Boolean(data.mainWatchlist && isAdmin);
@@ -3062,9 +3067,38 @@ function shelfNeedsUniformReactionWrap(shelfElement, currentlyWrapped = false) {
   });
 }
 
+const ShelfPosterSegment = memo(function ShelfPosterSegment({
+  rows, segmentIndex, divided, renderSegment, numbered, datedItems, eagerPoster, canRate, actions,
+}) {
+  return <div
+    className={cls('poster-segment', divided && 'has-divider', !renderSegment && 'is-deferred')}
+    aria-hidden={!renderSegment || undefined}
+  >
+    {renderSegment && rows.map((row, rowIndex) => row.length > 0 && (
+      <div className="poster-set-row" data-set={segmentIndex * 2 + rowIndex + 1} key={rowIndex}>
+        {row.map((item, itemIndex) => <MediaCard
+          key={item.item_id}
+          item={item}
+          shelfRank={numbered ? segmentIndex * 14 + rowIndex * 7 + itemIndex + 1 : null}
+          showLoggedDate={datedItems}
+          eagerPoster={eagerPoster}
+          onClick={() => !item.optimistic && actions.current.onOpen(item.item_id)}
+          canRate={canRate && !item.optimistic}
+          onRate={(starRating) => actions.current.onRate(item.database_id, starRating)}
+        />)}
+      </div>
+    ))}
+  </div>;
+});
+
 function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, canEdit, canAdd = canEdit, canCopy, onCopy, canRate, onRate, canReorderShelf, canRemoveMirror, onRemoveMirror, canMoveUp, canMoveDown, onMoveShelf, onAdd, onReorder, onRename, onDelete }) {
   const shelfRef = useRef(null);
   const trackRef = useRef(null);
+  const posterActions = useRef(null);
+  useLayoutEffect(() => {
+    // Memoized rows can still use current committed callbacks for edits and opening.
+    posterActions.current = { onOpen, onRate };
+  }, [onOpen, onRate]);
   const [displayItems, setDisplayItems] = useState(items);
   const [arranging, setArranging] = useState(false);
   const [currentSegment, setCurrentSegment] = useState(0);
@@ -3073,7 +3107,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, 
   const [uniformReactionWrap, setUniformReactionWrap] = useState(false);
   const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.starRatingPending}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
   useEffect(() => { setDisplayItems(items); }, [serverOrderKey]);
-  const displaySegments = pairedShelfSegments(displayItems);
+  const displaySegments = useMemo(() => pairedShelfSegments(displayItems), [displayItems]);
   const segmentCount = displaySegments.length;
   useEffect(() => { setCurrentSegment((segment) => Math.min(segment, Math.max(segmentCount - 1, 0))); }, [segmentCount]);
   useEffect(() => {
@@ -3151,9 +3185,20 @@ function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, 
       const width = (segment?.offsetWidth || track.clientWidth) + 24;
       if (width > 0) setCurrentSegment(Math.max(0, Math.min(Math.round(track.scrollLeft / width), Math.max(segmentCount - 1, 0))));
     }}>
-      {displaySegments.map((segmentRows, segmentIndex) => {
+      {displaySegments.map((rows, segmentIndex) => {
         const renderSegment = mobileShelfPaging || Math.abs(segmentIndex - currentSegment) <= 1;
-        return <div className={cls('poster-segment', segmentIndex < displaySegments.length - 1 && 'has-divider', !renderSegment && 'is-deferred')} aria-hidden={!renderSegment || undefined} key={segmentIndex}>{renderSegment && segmentRows.map((row, rowIndex) => row.length > 0 && <div className="poster-set-row" data-set={segmentIndex * 2 + rowIndex + 1} key={rowIndex}>{row.map((item, itemIndex) => <MediaCard key={item.item_id} item={item} shelfRank={shelf.numbered ? segmentIndex * 14 + rowIndex * 7 + itemIndex + 1 : null} showLoggedDate={shelf.datedItems} eagerPoster={eagerPosters && segmentIndex === 0} onClick={() => !item.optimistic && onOpen(item.item_id)} canRate={canRate && !item.optimistic} onRate={(starRating) => onRate(item.database_id, starRating)} />)}</div>)}</div>;
+        return <ShelfPosterSegment
+          key={segmentIndex}
+          rows={rows}
+          segmentIndex={segmentIndex}
+          divided={segmentIndex < segmentCount - 1}
+          renderSegment={renderSegment}
+          numbered={shelf.numbered}
+          datedItems={shelf.datedItems}
+          eagerPoster={eagerPosters && segmentIndex === 0}
+          canRate={canRate}
+          actions={posterActions}
+        />;
       })}
       {!displayItems.length && <div className="empty-poster">No items on this shelf yet.</div>}
     </div>
