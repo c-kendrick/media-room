@@ -21,6 +21,7 @@ import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayNa
 import {
   buildPriorityStampCounts,
   buildPriorityStampInterests,
+  loadCollectionFromSupabase,
   mapSnapshot,
   mergeSectionSnapshot,
   sortTopmostWatchlistByInterest,
@@ -59,6 +60,75 @@ import {
 } from '../src/easter-eggs.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
+
+test('web library load uses one complete matching RPC and preserves metadata fallback', async (t) => {
+  const collection = { id: 'collection-1', owner_id: 'owner', title: 'Fixture' };
+  const screen = { id: 'screen', type: 'screen', name: 'Film and TV', is_protected: true };
+  const custom = { id: 'custom', type: 'book', name: 'Reading', is_protected: false };
+  const bundle = (library) => ({
+    collection, library, libraries: [screen, custom],
+    shelves: [{ id: 's1', section: library.type, library_id: library.id, name: 'Shelf' }],
+    media: [{ id: 'm1', type: library.type === 'screen' ? 'film' : 'book', title: 'A title' }],
+    memberships: [{ shelf_id: 's1', media_item_id: 'm1', position: 5 }],
+  });
+  const options = { collectionId: collection.id, accessToken: 'fixture-owner', preferLibraryRpc: true, fresh: true };
+  let calls = [];
+  let fastResponse = 'matching';
+  let requested = screen;
+  let denied = false;
+  t.mock.method(globalThis, 'fetch', async (value, request) => {
+    const path = new URL(value).pathname;
+    const route = path.split('/').at(-1);
+    calls.push(route);
+    assert.equal(request.headers.Authorization, 'Bearer fixture-owner');
+    if (route === 'collections') return Response.json(denied ? [] : [collection]);
+    if (route === 'libraries') return Response.json([screen, custom]);
+    if (route !== 'load_collection_library') throw new Error('Unexpected route: ' + route);
+    const body = JSON.parse(request.body);
+    assert.equal(body.target_collection_id, collection.id);
+    if (calls.length !== 1) {
+      assert.equal(body.target_library_id, requested.id);
+      return Response.json(bundle(requested));
+    }
+    if (fastResponse === 'unavailable') return Response.json({}, { status: 404 });
+    if (fastResponse === 'denied') return Response.json(null, { status: 403 });
+    if (fastResponse === 'different') return Response.json(bundle(requested === screen ? custom : screen));
+    if (fastResponse === 'incomplete') return Response.json({ ...bundle(requested), memberships: null });
+    assert.equal(body.target_library_id, requested === screen ? null : custom.id);
+    return Response.json(bundle(requested));
+  });
+
+  const fromWeb = await loadCollectionFromSupabase(options);
+  assert.deepEqual(calls, ['load_collection_library']);
+  assert.equal(fromWeb.selectedLibrary.id, screen.id);
+  assert.deepEqual(fromWeb.media[0].lists, ['s1']);
+
+  requested = custom;
+  calls = [];
+  const customReturn = await loadCollectionFromSupabase({ ...options, libraryId: custom.id });
+  assert.deepEqual(calls, ['load_collection_library']);
+  assert.equal(customReturn.selectedLibrary.id, custom.id);
+  assert.deepEqual(customReturn.loadedSections, ['book']);
+
+  for (const mode of ['unavailable', 'different', 'incomplete']) {
+    fastResponse = mode;
+    calls = [];
+    const fallback = await loadCollectionFromSupabase({ ...options, libraryId: custom.id });
+    assert.deepEqual(calls, ['load_collection_library', 'collections', 'libraries', 'load_collection_library']);
+    assert.deepEqual(fallback, customReturn);
+  }
+
+  calls = [];
+  const standard = await loadCollectionFromSupabase({ ...options, libraryId: custom.id, preferLibraryRpc: false });
+  assert.deepEqual(calls, ['collections', 'libraries', 'load_collection_library']);
+  assert.deepEqual(standard, customReturn);
+
+  calls = [];
+  denied = true;
+  fastResponse = 'denied';
+  assert.equal(await loadCollectionFromSupabase(options), null);
+  assert.deepEqual(calls, ['load_collection_library', 'collections']);
+});
 
 test('custom library helpers provide deterministic defaults, routing, validation, and copy names', () => {
   assert.deepEqual(libraryDefaults('other'), {
@@ -1232,7 +1302,7 @@ test('private clubs restrict collection visibility and stay admin-only', async (
   assert.match(migration, /if not public\.is_admin\(\) then raise exception 'Admin access required'/);
 
   assert.match(client, /Authorization: 'Bearer ' \+ \(accessToken \|\| SUPABASE_PUBLISHABLE_KEY\)/);
-  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds \}/);
+  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false \}/);
   assert.match(supabaseData, /loadMainWatchlistFromSupabase\(\{ fresh = false, accessToken, ownerIds \}/);
   assert.match(supabaseData, /\.filter\(\(interest\) => scopedProfileIds\.has\(interest\.user_id\)\)/);
   assert.match(supabaseData, /collection_id: 'in\.\(' \+ collectionIds\.join\(','\) \+ '\)'/);
