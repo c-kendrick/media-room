@@ -1,8 +1,7 @@
 import { cloneElement, memo, startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LibraryBig, ListOrdered, Search, Shuffle, UserRound } from 'lucide-react';
-import { indexShelfItems } from '../media-index.js';
-import { pairedShelfSegments } from '../shelf-order.js';
+import { createTvLibraryIndex } from './library-index.js';
 import { sortLibraries } from '../library-system.js';
 import { formatLoggedDate } from '../logged-date.js';
 import { prefersReducedData } from '../poster-observer.js';
@@ -118,20 +117,10 @@ export default function TvRoom({
   const key = `media-room:tv:${JSON.stringify([accountScope, data.collectionId, data.mainWatchlist ? selectedClubId : library?.id || 'screen'])}`;
   const stored = useMemo(() => readPosition(key), [key]);
   const position = positions[key] || stored;
-  const shelves = useMemo(() => (data.mediaShelves || []).filter((shelf) =>
-    !shelf.deleted_at && (data.mainWatchlist || (library ? shelf.library_id === library.id : shelf.section === 'screen'))),
-  [data.mediaShelves, data.mainWatchlist, library?.id]);
-  const allItems = useMemo(() => (data.media || []).filter((item) => !item.deleted_at && !item.optimistic), [data.media]);
-  const libraryItems = useMemo(() => {
-    const visibleShelves = new Set(shelves.map((shelf) => shelf.shelf_id));
-    return data.mainWatchlist ? allItems : allItems.filter((item) => (
-      getSection(item) === libraryType
-      && (!library || item.library_id === library.id || item.lists?.some((id) => visibleShelves.has(id)))
-    ));
-  }, [allItems, data.mainWatchlist, getSection, library?.id, libraryType, shelves]);
-  const shelfItems = useMemo(() => indexShelfItems(libraryItems, data.media, shelves), [libraryItems, data.media, shelves]);
-  const shelfPages = useMemo(() => new Map(shelves.map(({ shelf_id: id }) =>
-    [id, pairedShelfSegments(shelfItems.get(id) || EMPTY_ITEMS)])), [shelves, shelfItems]);
+  const selectLibrary = useMemo(() => createTvLibraryIndex(
+    data.media, data.mediaShelves, data.mainWatchlist, getSection,
+  ), [accountScope, data.collectionId, data.media, data.mediaShelves, data.mainWatchlist, getSection]);
+  const { shelves, allItems, libraryItems, shelfItems, shelfPages } = selectLibrary(library);
   const shelfIndex = Math.max(0, shelves.findIndex((shelf) => shelf.shelf_id === position.shelfId));
   const shelf = shelves[shelfIndex];
   const items = shelfItems.get(shelf?.shelf_id) || EMPTY_ITEMS;
