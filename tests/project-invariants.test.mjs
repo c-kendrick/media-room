@@ -1964,12 +1964,15 @@ test('signed-in navigation is remembered safely without persisting shared-link d
 test('initial opening progresses from branding to a responsive skeleton without affecting page navigation', async () => {
   const app = await read('src/App.jsx');
   const styles = await read('src/public.css');
-  assert.match(app, /function InitialLoadingScreen\(\{ stage \}\)/);
+  assert.match(app, /function InitialLoadingScreen\(\) \{[\s\S]*?const \[stage, setInitialLoadStage\] = useState/);
   assert.match(app, /Opening Kit’s Media Room…/);
   assert.match(app, /setInitialLoadStage\('skeleton'\),\s*1200/);
   assert.match(app, /setInitialLoadStage\('detailed'\),\s*1600/);
   assert.match(app, /const initialLoading = loading \|\| authLoading \|\| collectionsLoading/);
-  assert.match(app, /if \(initialLoading\)/);
+  assert.match(app, /if \(initialLoading\) \{\s*return <InitialLoadingScreen \/>/);
+  const screen = app.slice(app.indexOf('function InitialLoadingScreen'), app.indexOf('function SectionLoadingState'));
+  assert.match(screen, /window\.clearTimeout\(skeletonTimer\);\s*window\.clearTimeout\(detailTimer\)/);
+  assert.equal((app.match(/setInitialLoadStage\(/g) || []).length, 2);
   assert.match(app, /<main className=\{cls\(collectionLoading && 'collection-loading'\)\}/);
   assert.match(styles, /\.initial-skeleton\{[^}]*grid-template-columns:186px minmax\(0,1fr\)[^}]*overflow:hidden/);
   assert.match(styles, /\.initial-skeleton\.is-detailed \.skeleton-detail\{opacity:1;transform:none\}/);
