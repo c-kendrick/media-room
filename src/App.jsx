@@ -508,7 +508,19 @@ function AdvancedSearchDialog({ filters, onClear, onClose }) {
   </div>, document.body);
 }
 
-function InitialLoadingScreen({ stage }) {
+function InitialLoadingScreen() {
+  // These timers belong to the placeholder and stop when content is ready.
+  const [stage, setInitialLoadStage] = useState('brand');
+
+  useEffect(() => {
+    const skeletonTimer = window.setTimeout(() => setInitialLoadStage('skeleton'), 1200);
+    const detailTimer = window.setTimeout(() => setInitialLoadStage('detailed'), 1600);
+    return () => {
+      window.clearTimeout(skeletonTimer);
+      window.clearTimeout(detailTimer);
+    };
+  }, []);
+
   if (stage === 'brand') {
     return <div className="loading-screen opening-screen" role="status" aria-live="polite"><div className="brand-mark">KM</div><p>Opening Kit’s Media Room…</p></div>;
   }
@@ -558,7 +570,6 @@ export default function App({ tv = false } = {}) {
   const [shareToken] = useState(() => readShareToken());
   const [publicUsername] = useState(() => readPublicCollectionUsername());
   const sharedMode = Boolean(shareToken || publicUsername);
-  const [initialLoadStage, setInitialLoadStage] = useState('brand');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -1534,23 +1545,6 @@ export default function App({ tv = false } = {}) {
   }, [account, accountScope, authLoading, collections, collectionsReadyFor, adminClubsReadyFor, landingApplied, viewAsAdmin, adminClubs]);
 
   useEffect(() => {
-    const skeletonTimer = window.setTimeout(
-      () => setInitialLoadStage('skeleton'),
-      1200
-    );
-    
-    const detailTimer = window.setTimeout(
-      () => setInitialLoadStage('detailed'),
-      1600
-    );
-    
-    return () => {
-      window.clearTimeout(skeletonTimer);
-      window.clearTimeout(detailTimer);
-    };
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
     loadAuthenticatedAccount()
       .then((nextAccount) => {
@@ -1739,7 +1733,7 @@ export default function App({ tv = false } = {}) {
 
   const initialLoading = loading || authLoading || collectionsLoading || (!landingApplied && collections.length > 0);
   if (initialLoading) {
-    return <InitialLoadingScreen stage={initialLoadStage} />;
+    return <InitialLoadingScreen />;
   }
 
   if (!data) {
@@ -3096,13 +3090,23 @@ function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, 
   useLayoutEffect(() => {
     const shelfElement = shelfRef.current;
     if (!shelfElement) return undefined;
-    const synchronizeReactionRows = () => setUniformReactionWrap((currentlyWrapped) => shelfNeedsUniformReactionWrap(shelfElement, currentlyWrapped));
-    synchronizeReactionRows();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(synchronizeReactionRows);
-    observer.observe(shelfElement);
-    shelfElement.querySelectorAll('.reaction-controls').forEach((controls) => observer.observe(controls));
-    return () => observer.disconnect();
+    // Reading cards on every shelf would force layout for shelves the browser
+    // could otherwise skip. Keep the existing wrap rule for nearby shelves.
+    let resizeObserver;
+    const measure = () => {
+      const synchronizeReactionRows = () => setUniformReactionWrap((currentlyWrapped) => shelfNeedsUniformReactionWrap(shelfElement, currentlyWrapped));
+      synchronizeReactionRows();
+      if (typeof ResizeObserver === 'undefined') return;
+      resizeObserver = new ResizeObserver(synchronizeReactionRows);
+      resizeObserver.observe(shelfElement);
+      shelfElement.querySelectorAll('.reaction-controls').forEach((controls) => resizeObserver.observe(controls));
+    };
+    const stopWatching = observeNearbyPoster(shelfElement, measure);
+    if (!stopWatching) measure();
+    return () => {
+      stopWatching?.();
+      resizeObserver?.disconnect();
+    };
   }, [serverOrderKey, displayItems]);
   const scrollSegment = (direction) => {
     const track = trackRef.current;
