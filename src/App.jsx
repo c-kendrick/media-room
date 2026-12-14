@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, preload } from 'react-dom';
 import {
   Bell,
   BookOpen,
@@ -63,7 +63,7 @@ import { formatLoggedDate, normalizeLoggedDate } from './logged-date.js';
 import { LoggedDateField } from './LoggedDateField.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
-import { observeNearbyPoster } from './poster-observer.js';
+import { observeNearbyPoster, openingPosterPreloadUrl, prefersReducedData } from './poster-observer.js';
 import { matchesMediaFacets } from './media-search.js';
 import { libraryRequestKey, libraryViewState, ScopedRequestRegistry, selectLibrarySnapshot } from './library-loading.js';
 import {
@@ -2523,6 +2523,9 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
     collectionError: loadError,
   });
   const sectionLoading = loadView === 'loading';
+  const prioritizeOpeningArt = !sectionLoading && !queryLower && window.scrollY === 0
+    && !document.hidden && !prefersReducedData();
+  const openingPosterSlots = window.matchMedia('(max-width: 580px)').matches ? 4 : SHELF_SET_SIZE;
   const sectionError = loadView === 'error' || loadView === 'content-error'
     ? (libraryLoadState?.error || loadError || 'That library could not be loaded.')
     : '';
@@ -2815,11 +2818,11 @@ function MediaView({ data, loading = false, loadError = '', libraryLoadState = n
       {sectionLoading && <SectionLoadingState branded={data.mainWatchlist} />}
 
       <div className={cls('dynamic-shelves', queryLower && 'has-search-results', sectionLoading && 'is-loading')}>
-        {visibleShelves.map((shelf) => {
+        {visibleShelves.map((shelf, index) => {
           const arrangeItems = arrangeItemsByShelf.get(shelf.shelf_id) || [];
           const shelfItems = contentItemsByShelf.get(shelf.shelf_id) || [];
           if (!shelfItems.length && queryLower) return null;
-          return <MediaShelf key={shelf.shelf_id} shelf={{ ...shelf, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id) }} items={shelfItems} arrangeItems={arrangeItems} onOpen={(itemId) => openMedia(itemId, shelf.shelf_id)} onRandomOpen={() => openRandomPick(shelfItems, shelf.shelf_id)} canEdit={canEdit && !shelf.virtual} canAdd={(canEdit || shelf.canCollaborate) && !shelf.virtual} canCopy={Boolean(!canEdit && !data.mainWatchlist && currentUserId && ownCollection && data.ownerId !== currentUserId)} onCopy={() => setShelfTransfer({ mode: 'copy-visitor', shelf, itemCount: arrangeItems.length })} canRate={canEdit} onRate={onStarRatingChange} canReorderShelf={canReorderShelves && !shelf.virtual} canRemoveMirror={Boolean(data.mainWatchlist && isAdmin && !shelf.virtual)} onRemoveMirror={() => requestConfirmation({ title: 'Remove shelf from Main Watchlist?', message: `${shelf.name} will remain untouched in its owner’s collection.`, confirmLabel: 'Remove from Main', onConfirm: async () => { await updateShelf(accessToken, shelf.shelf_id, { show_in_main_watchlist: false }); await refresh({ fresh: true }); notify(`${shelf.name} removed from Main Watchlist.`); } })} canMoveUp={!shelf.virtual && reorderableShelves.findIndex((row) => row.shelf_id === shelf.shelf_id) > 0} canMoveDown={!shelf.virtual && reorderableShelves.findIndex((row) => row.shelf_id === shelf.shelf_id) < reorderableShelves.length - 1} onMoveShelf={(direction) => moveShelf(shelf.shelf_id, direction)} onAdd={() => { setAddToShelfIds([shelf.shelf_id]); setAddingMedia(true); }} onReorder={async (ordered, dateOrder) => { try { await reorderShelfMedia(accessToken, shelf.shelf_id, ordered, shelf.datedItems || shelf.dateOrder === 'earliest' || shelf.dateOrder === 'recent' ? dateOrder : undefined); notify('Item order saved.'); void refresh({ fresh: true }).catch(() => notify('The order was saved, but the latest collection could not be refreshed. Reload to see the saved order everywhere.')); } catch (error) { notify(error?.message ? `Item order could not be saved: ${error.message}` : 'Item order could not be saved.'); throw error; } }} onRename={(editorActions) => setShelfEditor({ ...shelf, ...editorActions, canCurateMain, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id), onToggleMain: (enabled) => toggleMainWatchlistShelf({ ...shelf, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id) }, enabled) })} onDelete={() => requestConfirmation({ title: `Move ${shelf.name} to Bin?`, message: 'The shelf can be restored later and its media items will remain in the collection.', confirmLabel: 'Move to Bin', tone: 'danger', optimistic: true, onConfirm: async () => { setOptimisticDeletedShelfIds((ids) => [...ids, shelf.shelf_id]); try { const updated = await updateShelf(accessToken, shelf.shelf_id, { deleted_at: new Date().toISOString() }); if (!updated?.some((row) => row.id === shelf.shelf_id && row.deleted_at)) throw new Error('Supabase did not move the shelf to the Bin.'); await refresh({ fresh: true }); notify(`${shelf.name} moved to Bin.`); } catch (error) { setOptimisticDeletedShelfIds((ids) => ids.filter((id) => id !== shelf.shelf_id)); notify('The shelf could not be moved to Bin.'); throw error; } } })} />;
+          return <MediaShelf key={shelf.shelf_id} openingPosterSlots={index === 0 && prioritizeOpeningArt ? openingPosterSlots : 0} shelf={{ ...shelf, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id) }} items={shelfItems} arrangeItems={arrangeItems} onOpen={(itemId) => openMedia(itemId, shelf.shelf_id)} onRandomOpen={() => openRandomPick(shelfItems, shelf.shelf_id)} canEdit={canEdit && !shelf.virtual} canAdd={(canEdit || shelf.canCollaborate) && !shelf.virtual} canCopy={Boolean(!canEdit && !data.mainWatchlist && currentUserId && ownCollection && data.ownerId !== currentUserId)} onCopy={() => setShelfTransfer({ mode: 'copy-visitor', shelf, itemCount: arrangeItems.length })} canRate={canEdit} onRate={onStarRatingChange} canReorderShelf={canReorderShelves && !shelf.virtual} canRemoveMirror={Boolean(data.mainWatchlist && isAdmin && !shelf.virtual)} onRemoveMirror={() => requestConfirmation({ title: 'Remove shelf from Main Watchlist?', message: `${shelf.name} will remain untouched in its owner’s collection.`, confirmLabel: 'Remove from Main', onConfirm: async () => { await updateShelf(accessToken, shelf.shelf_id, { show_in_main_watchlist: false }); await refresh({ fresh: true }); notify(`${shelf.name} removed from Main Watchlist.`); } })} canMoveUp={!shelf.virtual && reorderableShelves.findIndex((row) => row.shelf_id === shelf.shelf_id) > 0} canMoveDown={!shelf.virtual && reorderableShelves.findIndex((row) => row.shelf_id === shelf.shelf_id) < reorderableShelves.length - 1} onMoveShelf={(direction) => moveShelf(shelf.shelf_id, direction)} onAdd={() => { setAddToShelfIds([shelf.shelf_id]); setAddingMedia(true); }} onReorder={async (ordered, dateOrder) => { try { await reorderShelfMedia(accessToken, shelf.shelf_id, ordered, shelf.datedItems || shelf.dateOrder === 'earliest' || shelf.dateOrder === 'recent' ? dateOrder : undefined); notify('Item order saved.'); void refresh({ fresh: true }).catch(() => notify('The order was saved, but the latest collection could not be refreshed. Reload to see the saved order everywhere.')); } catch (error) { notify(error?.message ? `Item order could not be saved: ${error.message}` : 'Item order could not be saved.'); throw error; } }} onRename={(editorActions) => setShelfEditor({ ...shelf, ...editorActions, canCurateMain, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id), onToggleMain: (enabled) => toggleMainWatchlistShelf({ ...shelf, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id) }, enabled) })} onDelete={() => requestConfirmation({ title: `Move ${shelf.name} to Bin?`, message: 'The shelf can be restored later and its media items will remain in the collection.', confirmLabel: 'Move to Bin', tone: 'danger', optimistic: true, onConfirm: async () => { setOptimisticDeletedShelfIds((ids) => [...ids, shelf.shelf_id]); try { const updated = await updateShelf(accessToken, shelf.shelf_id, { deleted_at: new Date().toISOString() }); if (!updated?.some((row) => row.id === shelf.shelf_id && row.deleted_at)) throw new Error('Supabase did not move the shelf to the Bin.'); await refresh({ fresh: true }); notify(`${shelf.name} moved to Bin.`); } catch (error) { setOptimisticDeletedShelfIds((ids) => ids.filter((id) => id !== shelf.shelf_id)); notify('The shelf could not be moved to Bin.'); throw error; } } })} />;
         })}
       </div>
 
@@ -3062,7 +3065,7 @@ function shelfNeedsUniformReactionWrap(shelfElement, currentlyWrapped = false) {
   });
 }
 
-function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, canEdit, canAdd = canEdit, canCopy, onCopy, canRate, onRate, canReorderShelf, canRemoveMirror, onRemoveMirror, canMoveUp, canMoveDown, onMoveShelf, onAdd, onReorder, onRename, onDelete }) {
+function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0, onOpen, onRandomOpen, canEdit, canAdd = canEdit, canCopy, onCopy, canRate, onRate, canReorderShelf, canRemoveMirror, onRemoveMirror, canMoveUp, canMoveDown, onMoveShelf, onAdd, onReorder, onRename, onDelete }) {
   const shelfRef = useRef(null);
   const trackRef = useRef(null);
   const [displayItems, setDisplayItems] = useState(items);
@@ -3153,7 +3156,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, onOpen, onRandomOpen, 
     }}>
       {displaySegments.map((segmentRows, segmentIndex) => {
         const renderSegment = mobileShelfPaging || Math.abs(segmentIndex - currentSegment) <= 1;
-        return <div className={cls('poster-segment', segmentIndex < displaySegments.length - 1 && 'has-divider', !renderSegment && 'is-deferred')} aria-hidden={!renderSegment || undefined} key={segmentIndex}>{renderSegment && segmentRows.map((row, rowIndex) => row.length > 0 && <div className="poster-set-row" data-set={segmentIndex * 2 + rowIndex + 1} key={rowIndex}>{row.map((item, itemIndex) => <MediaCard key={item.item_id} item={item} shelfRank={shelf.numbered ? segmentIndex * 14 + rowIndex * 7 + itemIndex + 1 : null} showLoggedDate={shelf.datedItems} eagerPoster={eagerPosters && segmentIndex === 0} onClick={() => !item.optimistic && onOpen(item.item_id)} canRate={canRate && !item.optimistic} onRate={(starRating) => onRate(item.database_id, starRating)} />)}</div>)}</div>;
+        return <div className={cls('poster-segment', segmentIndex < displaySegments.length - 1 && 'has-divider', !renderSegment && 'is-deferred')} aria-hidden={!renderSegment || undefined} key={segmentIndex}>{renderSegment && segmentRows.map((row, rowIndex) => row.length > 0 && <div className="poster-set-row" data-set={segmentIndex * 2 + rowIndex + 1} key={rowIndex}>{row.map((item, itemIndex) => <MediaCard key={item.item_id} item={item} shelfRank={shelf.numbered ? segmentIndex * 14 + rowIndex * 7 + itemIndex + 1 : null} showLoggedDate={shelf.datedItems} eagerPoster={eagerPosters && segmentIndex === 0} prioritizePoster={segmentIndex === 0 && itemIndex < openingPosterSlots} onClick={() => !item.optimistic && onOpen(item.item_id)} canRate={canRate && !item.optimistic} onRate={(starRating) => onRate(item.database_id, starRating)} />)}</div>)}</div>;
       })}
       {!displayItems.length && <div className="empty-poster">No items on this shelf yet.</div>}
     </div>
@@ -3451,14 +3454,17 @@ function MediaCardDetails({ item, title, loggedDate, canRate = false, onRate, re
   </>;
 }
 
-function MediaCard({ item, shelfRank = null, showLoggedDate = false, eagerPoster = false, onClick, canRate, onRate, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
+function MediaCard({ item, shelfRank = null, showLoggedDate = false, eagerPoster = false, prioritizePoster = false, onClick, canRate, onRate, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
   const title = cleanImportedMediaTitle(item.title);
   const loggedDate = showLoggedDate ? formatLoggedDate(item.logged_on) : '';
+  const poster = cardPosterUrl(item.poster_url);
+  const priorityPosterUrl = prioritizePoster ? openingPosterPreloadUrl(poster) : null;
+  if (priorityPosterUrl) preload(priorityPosterUrl, { as: 'image', fetchPriority: 'high' });
   return (
     <article className={cls('media-card', dragging && 'is-dragging', item.optimistic && 'is-optimistic')} onClick={onClick} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragOver={(event) => draggable && event.preventDefault()} onDrop={(event) => { event.preventDefault(); onDrop?.(); }}>
       <button className="media-card-open" type="button" title="Open item">
         {item.poster_url
-          ? <ProgressivePoster src={cardPosterUrl(item.poster_url)} alt={`${title} poster`} eager={eagerPoster} />
+          ? <ProgressivePoster src={poster} alt={`${title} poster`} eager={eagerPoster || Boolean(priorityPosterUrl)} />
           : <span className="poster-fallback"><Clapperboard /><span>{title}</span></span>}
         <span className="media-card-title">{title}</span>
       </button>

@@ -10,6 +10,18 @@ export function prefersReducedData(windowObject = window) {
     || windowObject.matchMedia?.('(prefers-reduced-data: reduce)').matches;
 }
 
+// Contact a custom artwork host only through the normal image loading path.
+export function openingPosterPreloadUrl(src, { baseUrl = document.baseURI, origin = location.origin } = {}) {
+  if (!src) return null;
+  try {
+    const url = new URL(src, baseUrl);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    return url.origin === origin || url.origin === 'https://image.tmdb.org' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function posterPrefetchMargin(windowObject = window) {
   return prefersReducedData(windowObject) ? REDUCED_DATA_POSTER_PREFETCH_MARGIN : POSTER_PREFETCH_MARGIN;
 }
