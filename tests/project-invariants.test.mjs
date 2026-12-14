@@ -835,7 +835,7 @@ test('search includes descriptions notes and item details everywhere', async () 
   const app = await read('src/App.jsx');
   assert.match(app, /function mediaSearchText\(item\)/);
   for (const field of ['item.description', 'item.notes', 'item.format', 'item.runtime']) assert.match(app, new RegExp(field.replace('.', '\\.')));
-  assert.match(app, /const searchable = mediaSearchText\(item\)/);
+  assert.match(app, /!queryLower \|\| mediaSearchText\(item\)\.includes\(queryLower\)/);
   assert.match(app, /active\(data\.media\)\.filter\(\(item\) => mediaSearchText\(item\)\.includes\(normalizedQuery\)\)/);
 });
 
@@ -1128,7 +1128,7 @@ test('shelf arranging has undo redo, generous drag targets, and button-only debo
 
 test('shelf arranging saves every active item independently of filters and treats refresh as best effort', async () => {
   const app = await read('src/App.jsx');
-  assert.match(app, /const arrangeItemsByShelf = indexShelfItems\(items\.filter\(\(item\) => !item\.optimistic\), data\.media, shelves\)/);
+  assert.match(app, /const arrangedMedia = items\.filter\(\(item\) => !item\.optimistic\);[\s\S]*?indexShelfItems\(arrangedMedia, data\.media, shelves\)/);
   assert.match(app, /const arrangeItems = arrangeItemsByShelf\.get\(shelf\.shelf_id\) \|\| \[\]/);
   assert.match(app, /<MediaShelf[^>]*items=\{shelfItems\} arrangeItems=\{arrangeItems\}/);
   assert.match(app, /function MediaShelf\(\{ shelf, items, arrangeItems = items,/);
@@ -3202,7 +3202,8 @@ test('numbered shelves and fixed segments are shelf-scoped, responsive and migra
   const migration = await read('supabase/migrations/20260720040000_fixed_seven_item_shelf_sets.sql');
   const writes = await read('src/media-write.js');
   assert.match(app, /Numbered shelf/);
-  assert.match(app, /shelfRank=\{shelf\.numbered \?/);
+  assert.match(app, /numbered=\{shelf\.numbered\}/);
+  assert.match(app, /shelfRank=\{numbered \?/);
   assert.match(app, /segmentIndex \* 14 \+ rowIndex \* 7 \+ itemIndex \+ 1/);
   assert.match(app, /window\.matchMedia\('\(max-width: 580px\)'\)/);
   assert.doesNotMatch(app, /<small>More items<\/small>/);
