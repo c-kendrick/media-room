@@ -251,6 +251,10 @@
   scroll-snap-type: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .poster-track { scroll-behavior: auto; }
+}
+
 /* Fourteen items per block: seven across, then a second row. */
 /* Each segment is one paired group of sets: odd set above even set. The
    segment is container-sized on wide screens and becomes horizontally
