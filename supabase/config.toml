@@ -382,6 +382,11 @@ inspector_port = 8083
 # The Deno major version to use.
 deno_version = 2
 
+[functions.refresh-christmas-metadata]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/refresh-christmas-metadata/index.ts"
+
 [functions.watch-providers]
 # Also used by visitors viewing a public or shared collection.
 verify_jwt = false

@@ -107,6 +107,8 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
       ownerName: shelf.owner_name || null,
       ownerNote: shelf.owner_note || '',
       sourceCollectionId: shelf.source_collection_id || null,
+      sourceOwnerId: shelf.source_owner_id || null,
+      sourceOwnerName: shelf.source_owner_name || null,
       sourceSection: shelf.source_section || shelf.section,
       virtual: Boolean(shelf.virtual),
       collaborative: Boolean(shelf.collaborative),
@@ -640,6 +642,7 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
   );
   const interests = buildPriorityStampInterests(allMediaItems, scopedReactions);
   const collectionById = new Map(collections.map((collection) => [collection.id, collection]));
+  const profileNameById = new Map(publicProfiles.map((profile) => [profile.id, profile.display_name || profile.username]));
   const collectionOrder = new Map(collections.map((collection, index) => [collection.id, index]));
   const mainPosition = (shelf) => {
     const position = Number(shelf.main_watchlist_position ?? shelf.position);
@@ -697,7 +700,7 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
     [virtualShelf, ...groupedShelves.map((shelf) => {
       const collection = collectionById.get(shelf.collection_id);
       const ownerName = collection?.title?.replace(/[’']s Collection$/i, '') || 'Member';
-      return { ...shelf, section: 'screen', source_section: shelf.section, source_collection_id: shelf.collection_id, owner_name: ownerName, owner_note: collection?.description || SECTION_NOTE_DEFAULTS.screen, position: shelf.main_watchlist_position ?? shelf.position };
+      return { ...shelf, section: 'screen', source_section: shelf.section, source_collection_id: shelf.collection_id, source_owner_id: collection?.owner_id, source_owner_name: profileNameById.get(collection?.owner_id), owner_name: ownerName, owner_note: collection?.description || SECTION_NOTE_DEFAULTS.screen, position: shelf.main_watchlist_position ?? shelf.position };
     })],
     [...new Map([...mirroredMediaItems, ...virtualMediaItems].map((item) => [item.id, item])).values()],
     [...mirroredMemberships, ...virtualMemberships],
