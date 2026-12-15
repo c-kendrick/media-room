@@ -3273,7 +3273,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
     : mobileShelfPaging && isChristmasShelf ? 'Christmas' : shelf.name;
   const displaySubtitle = mobileShelfPaging && isMainWatchlist ? ''
     : mobileShelfPaging && isChristmasShelf ? shelf.subtitle?.replace(/^Christmas\s*·\s*/, '') : shelf.subtitle;
-  return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember || shelf.seasonal) && 'main-watchlist-shelf', shelf.seasonal && 'christmas-shelf', uniformReactionWrap && 'uniform-reaction-wrap')}>
+  return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember || shelf.seasonal || (mobileShelfPaging && isMainWatchlist)) && 'main-watchlist-shelf', shelf.seasonal && 'christmas-shelf', uniformReactionWrap && 'uniform-reaction-wrap')}>
     <div className="shelf-head">
       <div className="shelf-title"><span className="shelf-heading-copy">{shelf.ownerName && <small>{shelf.ownerName}</small>}<h2>{displayName}<span>{items.length}</span></h2>{displaySubtitle && <p className="shelf-subtitle">{displaySubtitle}</p>}{shelf.collaborative && <small className="collaborative-shelf-label"><Users size={12} />Collaborative shelf</small>}</span></div>
       <div className={cls('shelf-actions', pagerOnlyActions && 'pager-only')}>
