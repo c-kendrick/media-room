@@ -781,7 +781,8 @@ test('shelves have optional subtitles and branded edit and confirmation dialogs'
   const data = await read('src/supabase-data.js');
   const migration = await read('supabase/migrations/20260715010000_shelf_subtitles_and_profile_settings.sql');
   assert.match(app, /function ShelfEditDialog/);
-  assert.match(app, /shelf\.subtitle && <p className="shelf-subtitle">/);
+  assert.match(app, /const displaySubtitle = mobileShelfPaging && isMainWatchlist \? ''\s*: mobileShelfPaging && isChristmasShelf \? shelf\.subtitle\?\.replace\([^\n]+\) : shelf\.subtitle;/);
+  assert.match(app, /displaySubtitle && <p className="shelf-subtitle">\{displaySubtitle\}<\/p>/);
   assert.match(app, /function ConfirmDialog/);
   assert.doesNotMatch(app, /window\.prompt/);
   assert.match(data, /subtitle: shelf\.subtitle \|\| ''/);
