@@ -170,30 +170,49 @@
   100% { transform: translate3d(12px, 34vh, 0); opacity: 0; }
 }
 
-/* The swag hangs over the nav opening; the wreath and parcels sit on the lower shelf. */
-.christmas-room .sidebar nav::before,
-.christmas-room .sidebar::after {
-  content: "";
-  pointer-events: none;
-  background-position: center;
-  background-size: contain;
-  background-repeat: no-repeat;
+.christmas-room .sidebar {
+  background-color: #f8f2e8;
+  border-right-color: #d9c8b5;
 }
-.christmas-room .sidebar nav::before {
-  height: 47px;
-  margin: -12px 0 1px;
-  background-image: url('./art/christmas-nav-swag.webp');
+.christmas-room .sidebar .brand {
+  flex-shrink: 0;
+  margin-inline: 12px;
+  padding: 20px 3px 15px;
+  border-bottom: 1px solid #dfcfbc;
 }
-.christmas-room .sidebar::after {
-  flex: 0 1 174px;
+.christmas-room .sidebar nav {
   min-height: 0;
-  margin: auto 7px 12px;
-  background-image: url('./art/christmas-sidebar-display.webp');
+  overflow-y: auto;
+  align-content: start;
+  padding: 12px 12px 8px !important;
+}
+.christmas-room .sidebar nav > button > svg {
+  flex-shrink: 0;
+  margin-inline: 2.5px;
+}
+.christmas-room .sidebar .collection-nav-label {
+  margin: 11px 10px 2px;
+  padding: 0;
+  color: #776956;
+}
+.christmas-room .sidebar :is(nav > button, .collection-nav-entry > button):hover {
+  background: #efe5d7;
 }
 .christmas-room .sidebar nav button.active {
-  background: #eae7d6 !important;
+  background: #e7eadf !important;
+  color: var(--christmas-evergreen);
   box-shadow: inset 3px 0 0 var(--christmas-cranberry) !important;
 }
+.christmas-room .sidebar::after {
+  content: "";
+  flex: none;
+  aspect-ratio: 450 / 305;
+  max-height: 24dvh;
+  margin-top: auto;
+  background: url('./art/christmas-sidebar-display.webp') center bottom / contain no-repeat;
+  pointer-events: none;
+}
+.christmas-room.shared-collection-shell .sidebar::after { margin-top: 0; }
 .christmas-room .public-media-command.dotted {
   border-color: #d4bb91 !important;
 }
