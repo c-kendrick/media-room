@@ -2107,11 +2107,14 @@ export default function App({ tv = false } = {}) {
       <div className="workspace">
         <header className="topbar">
           {christmasRoom && <span className="christmas-lights" aria-hidden="true" />}
-          <button className="mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open menu"><Menu size={20} /></button>
-          <button className="nav-toggle" onClick={() => setNavCollapsed((current) => !current)} aria-label={navCollapsed ? 'Open navigation' : 'Close navigation'} title={navCollapsed ? 'Open navigation' : 'Close navigation'}>{navCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
-          <button className="search-trigger" onClick={openGlobalSearch} aria-label="Search collection">
-            <Search size={17} /><span>Search the collection…</span><kbd>Ctrl K</kbd>
-          </button>
+          <div className="topbar-search">
+            <button className="mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open menu"><Menu size={20} /></button>
+            <button className="nav-toggle" onClick={() => setNavCollapsed((current) => !current)} aria-label={navCollapsed ? 'Open navigation' : 'Close navigation'} title={navCollapsed ? 'Open navigation' : 'Close navigation'}>{navCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
+            <button className="search-trigger" onClick={openGlobalSearch} aria-label="Search collection">
+              <Search size={17} /><span>Search the collection…</span><kbd>Ctrl K</kbd>
+            </button>
+          </div>
+          {christmasRoom && <span className="christmas-top-ornament" aria-hidden="true" />}
           <div className="top-actions">
             {sharedMode && <span className="shared-mode-badge"><Link2 size={14} />Shared Collection</span>}
             <span className="today"><CalendarDays size={14} />{new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date())}</span>

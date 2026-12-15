@@ -561,6 +561,7 @@
 .collection-nav-label{margin-top:18px;padding:0 9px}
 .topbar{height:58px!important;border-bottom-color:#e5dbce!important;background:rgba(250,246,239,.95)!important}
 .topbar{min-width:0}
+.topbar-search{display:contents}
 .search-trigger{border-radius:999px!important;border-color:#ded3c5!important;background:#fffaf4!important;height:34px!important;min-width:0;max-width:410px}
 .search-trigger span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top-actions{gap:6px!important}.top-actions .today{margin-right:12px}
@@ -1010,6 +1011,10 @@
 @media(max-width:580px){
   .main-watchlist-page .media-command-heading h1{text-align:left}
   .main-watchlist-page .watchlist-title-selector{margin-left:0}
+  .main-watchlist-page .shelf-title{justify-content:flex-start;text-align:left}
+  .main-watchlist-page .shelf-heading-copy{justify-items:start}
+  .main-watchlist-page .shelf-heading-copy h2{display:block}
+  .main-watchlist-page .shelf-heading-copy h2 span{display:inline-block;margin-inline-start:.5em;vertical-align:.15em}
   .collection-page .media-command-heading h1{text-align:left}
   .collection-page .shelf-title{justify-content:flex-start;text-align:left}
   .collection-page .shelf-heading-copy{justify-items:start}
@@ -1183,8 +1188,8 @@
   border-radius:inherit;
   border-bottom-right-radius:0;
   border-bottom-left-radius:0;
-  background-color:#8b493e;
-  background-image:radial-gradient(circle,#e7cdbb 1px,transparent 1.5px);
+  background-color:var(--popup-accent-background,#8b493e);
+  background-image:radial-gradient(circle,var(--popup-accent-dot,#e7cdbb) 1px,transparent 1.5px);
   background-position:0 0;
   background-size:7px 7px;
   pointer-events:none;
