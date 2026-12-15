@@ -153,16 +153,35 @@
   50% { transform: translate3d(14px, 116px, 0); }
   to { transform: translate3d(0, 232px, 0); }
 }
-.christmas-room .sidebar {
-  background: linear-gradient(158deg, #fff9ed 6%, #f5eee0 64%, #e6ebda) !important;
-  border-right-color: #d2bea1;
+.christmas-room .sidebar nav { position: relative; }
+.christmas-room .sidebar nav::before,
+.christmas-room .sidebar nav::after {
+  content: "";
+  position: absolute;
+  inset-block: 5px;
+  width: 7px;
+  pointer-events: none;
+  /* Small irregular foil glints give the strands some texture. */
+  background:
+    repeating-conic-gradient(from 38deg at 48% 54%,
+      #f9edce 0deg 12deg, #ac8551 12deg 24deg, transparent 24deg 44deg,
+      #e0c08a 44deg 54deg, #b19b6b 54deg 63deg, transparent 63deg 87deg)
+      center top / 7px 11px repeat-y,
+    linear-gradient(90deg, transparent, #b19362 46%, #e9d3a5 58%, transparent)
+      center / 4px 100% no-repeat;
+  mask-image: linear-gradient(transparent, #000 9px, #000 calc(100% - 9px), transparent);
+}
+.christmas-room .sidebar nav::before { inset-inline-start: 2px; }
+.christmas-room .sidebar nav::after {
+  inset-inline-end: 2px;
+  background-position: center 4px, center;
 }
 .christmas-room .sidebar::after {
   content: "";
-  flex: 0 1 52px;
+  flex: 0 1 92px;
   min-height: 0;
   margin: auto 11px 12px;
-  background: var(--christmas-garland) center / contain no-repeat;
+  background: url('./art/christmas-wreath.webp') center / contain no-repeat;
   pointer-events: none;
 }
 .christmas-room .sidebar nav button.active {
@@ -170,7 +189,6 @@
   box-shadow: inset 3px 0 0 var(--christmas-cranberry) !important;
 }
 .christmas-room .public-media-command.dotted {
-  background: linear-gradient(122deg, #fbefd5, #fbf3e8 48%, #eef0df);
   border-color: #d4bb91 !important;
 }
 .christmas-room .media-command-heading { border-bottom-color: #d7bd8b; }
