@@ -3267,9 +3267,15 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
   const pagerOnlyActions = !canRemoveMirror && !canEdit && !canAdd && !canReorderShelf;
   const previousEnabled = mobileShelfPaging ? mobilePager.previous : currentSegment > 0;
   const nextEnabled = mobileShelfPaging ? mobilePager.next : currentSegment < segmentCount - 1;
+  const isMainWatchlist = shelf.shelf_id === 'main-priority-watchlist';
+  const isChristmasShelf = shelf.shelf_id === 'seasonal-christmas';
+  const displayName = mobileShelfPaging && isMainWatchlist ? 'Watchlist'
+    : mobileShelfPaging && isChristmasShelf ? 'Christmas' : shelf.name;
+  const displaySubtitle = mobileShelfPaging && isMainWatchlist ? ''
+    : mobileShelfPaging && isChristmasShelf ? shelf.subtitle?.replace(/^Christmas\s*·\s*/, '') : shelf.subtitle;
   return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember || shelf.seasonal) && 'main-watchlist-shelf', shelf.seasonal && 'christmas-shelf', uniformReactionWrap && 'uniform-reaction-wrap')}>
     <div className="shelf-head">
-      <div className="shelf-title"><span className="shelf-heading-copy">{shelf.ownerName && <small>{shelf.ownerName}</small>}<h2>{shelf.name}<span>{items.length}</span></h2>{shelf.subtitle && <p className="shelf-subtitle">{shelf.subtitle}</p>}{shelf.collaborative && <small className="collaborative-shelf-label"><Users size={12} />Collaborative shelf</small>}</span></div>
+      <div className="shelf-title"><span className="shelf-heading-copy">{shelf.ownerName && <small>{shelf.ownerName}</small>}<h2>{displayName}<span>{items.length}</span></h2>{displaySubtitle && <p className="shelf-subtitle">{displaySubtitle}</p>}{shelf.collaborative && <small className="collaborative-shelf-label"><Users size={12} />Collaborative shelf</small>}</span></div>
       <div className={cls('shelf-actions', pagerOnlyActions && 'pager-only')}>
         <span className="shelf-mobile-top-row">
           <span className="shelf-action-group shelf-edit-actions">{canEdit && <button aria-label={`Edit ${shelf.name}`} onClick={() => onRename({ canArrange: arrangeItems.length > 1, onArrange: () => setArranging(true) })}><Pencil size={15} /></button>}{canEdit && !shelf.required && <button className="delete-shelf" aria-label={`Move ${shelf.name} to Bin`} onClick={onDelete}><Trash2 size={15} /></button>}{canCopy && <button className="copy-foreign-shelf" aria-label={`Copy ${shelf.name} to your collection`} title="Copy shelf" onClick={onCopy}><Copy size={15} /><span>Copy shelf</span></button>}</span>
