@@ -478,6 +478,8 @@
   .shelf-mobile-bottom-row{order:2}
   .shelf-mobile-top-row .shelf-edit-actions,.shelf-mobile-top-row .shelf-order-actions,.shelf-mobile-bottom-row .shelf-content-actions,.shelf-mobile-bottom-row .shelf-add-actions{order:initial}
   .shelf-set-actions{display:none}
+  .shelf-set-actions.can-page-on-mobile{display:inline-flex}
+  .shelf-set-actions.can-page-on-mobile small{display:none}
   .shelf-actions.pager-only .shelf-mobile-top-row{display:none}
   .shelf-actions.pager-only{justify-content:end!important}
 }

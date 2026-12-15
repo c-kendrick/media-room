@@ -2019,13 +2019,16 @@ export default function App({ tv = false } = {}) {
     ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)]
     : null;
 
+  const christmasRoom = homeFeatures.theme && showDecorations;
+
   return (
-    <div className={cls('app-shell media-only-shell public-media-shell', tv && 'tv-shell', !tv && navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell', homeFeatures.theme && showDecorations && 'christmas-room')}>
+    <div className={cls('app-shell media-only-shell public-media-shell', tv && 'tv-shell', !tv && navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell', christmasRoom && 'christmas-room')}>
       <div className="paper-texture" />
+      {christmasRoom && !tv && <div className="christmas-snow" aria-hidden="true" />}
       {tv ? <Suspense fallback={<InitialLoadingScreen stage="brand" />}>
         <TvRoom
           data={viewData} accountScope={accountScope} account={account}
-          homeNavLabel={homeNavLabel} clubPageTitle={showClubHome ? clubPageTitle : null}
+          homeNavLabel={homeNavLabel} clubPageTitle={showClubHome ? clubPageTitle : null} christmasRoom={christmasRoom}
           collections={displayedCollections} collectionId={collectionId || data.collectionId} mainWatchlistId={MAIN_WATCHLIST_ID}
           clubs={memberClubs} selectedClubId={mainWatchlistClubId} onSelectClub={chooseMainWatchlist}
           loading={collectionLoading || tvLibraryState?.status === 'loading'} error={tvLibraryState?.error || error}
@@ -2050,7 +2053,7 @@ export default function App({ tv = false } = {}) {
       </Suspense> : <>
       <aside className={cls('sidebar', mobileNav && 'open')}>
         <button className="brand" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-          <span className="brand-mark">KM</span>
+          <span className="brand-mark">KM{christmasRoom && <span className="christmas-hat" aria-hidden="true" />}</span>
           <span><strong>Kit’s Media<br />Room</strong></span>
         </button>
         {!sharedMode && <nav>
@@ -2103,6 +2106,7 @@ export default function App({ tv = false } = {}) {
 
       <div className="workspace">
         <header className="topbar">
+          {christmasRoom && <span className="christmas-lights" aria-hidden="true" />}
           <button className="mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open menu"><Menu size={20} /></button>
           <button className="nav-toggle" onClick={() => setNavCollapsed((current) => !current)} aria-label={navCollapsed ? 'Open navigation' : 'Close navigation'} title={navCollapsed ? 'Open navigation' : 'Close navigation'}>{navCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
           <button className="search-trigger" onClick={openGlobalSearch} aria-label="Search collection">
@@ -3164,6 +3168,8 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
   const [arranging, setArranging] = useState(false);
   const [currentSegment, setCurrentSegment] = useState(0);
   const [mobileShelfPaging, setMobileShelfPaging] = useState(false);
+  const [mobilePager, setMobilePager] = useState({ previous: false, next: false });
+  const mobileScrollEnd = useRef(0);
   const [eagerPosters, setEagerPosters] = useState(false);
   const [uniformReactionWrap, setUniformReactionWrap] = useState(false);
   const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.starRatingPending}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
@@ -3178,6 +3184,37 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
     mediaQuery.addEventListener?.('change', synchronizeMode);
     return () => mediaQuery.removeEventListener?.('change', synchronizeMode);
   }, []);
+  const syncMobilePager = (left) => {
+    const previous = left > 2;
+    const next = mobileScrollEnd.current - left > 2;
+    setMobilePager((current) => current.previous === previous && current.next === next ? current : { previous, next });
+  };
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!mobileShelfPaging || !track) return;
+    const measure = () => {
+      // The last segment can have unused poster slots. Stop at the last
+      // occupied column instead of offering an arrow into that empty space.
+      const lastCards = track.lastElementChild?.querySelectorAll('.poster-set-row > .media-card:last-child') || [];
+      const trackBounds = track.getBoundingClientRect();
+      const lastCardRight = Math.max(trackBounds.left, ...Array.from(lastCards, (card) => card.getBoundingClientRect().right));
+      mobileScrollEnd.current = lastCards.length ? Math.max(0, Math.min(
+        track.scrollWidth - track.clientWidth,
+        track.scrollLeft + lastCardRight - trackBounds.right + 2,
+      )) : 0;
+      syncMobilePager(track.scrollLeft);
+    };
+    let observer;
+    const start = () => {
+      measure();
+      if (typeof ResizeObserver === 'undefined') return;
+      observer = new ResizeObserver(measure);
+      observer.observe(track);
+    };
+    const stopWatching = observeNearbyPoster(track, start);
+    if (!stopWatching) start();
+    return () => { stopWatching?.(); observer?.disconnect(); };
+  }, [mobileShelfPaging, displayItems.length]);
   useLayoutEffect(() => {
     const bounds = shelfRef.current?.getBoundingClientRect();
     setEagerPosters(Boolean(bounds && bounds.top < window.innerHeight * 1.15 && bounds.bottom > 0));
@@ -3206,10 +3243,16 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
   const scrollSegment = (direction) => {
     const track = trackRef.current;
     if (!track) return;
+    if (mobileShelfPaging) {
+      const step = Math.max(1, track.clientWidth - 24);
+      const left = Math.max(0, Math.min(track.scrollLeft + direction * step, mobileScrollEnd.current));
+      track.scrollTo({ left });
+      return;
+    }
     const nextSegment = Math.max(0, Math.min(currentSegment + direction, Math.max(segmentCount - 1, 0)));
     setCurrentSegment(nextSegment);
     const segment = track.querySelector('.poster-segment');
-    track.scrollTo({ left: nextSegment * ((segment?.offsetWidth || track.clientWidth) + 24), behavior: 'smooth' });
+    track.scrollTo({ left: nextSegment * ((segment?.offsetWidth || track.clientWidth) + 24) });
   };
   const moveShelfWithViewport = (direction) => {
     const previousTop = shelfRef.current?.getBoundingClientRect().top;
@@ -3220,7 +3263,9 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
     }));
   };
   const pagerOnlyActions = !canRemoveMirror && !canEdit && !canAdd && !canReorderShelf;
-  return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember) && 'main-watchlist-shelf', shelf.decorated && 'christmas-shelf', uniformReactionWrap && 'uniform-reaction-wrap')}>
+  const previousEnabled = mobileShelfPaging ? mobilePager.previous : currentSegment > 0;
+  const nextEnabled = mobileShelfPaging ? mobilePager.next : currentSegment < segmentCount - 1;
+  return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember || shelf.seasonal) && 'main-watchlist-shelf', shelf.decorated && 'christmas-shelf', uniformReactionWrap && 'uniform-reaction-wrap')}>
     <div className="shelf-head">
       <div className="shelf-title"><span className="shelf-heading-copy">{shelf.ownerName && <small>{shelf.ownerName}</small>}<h2>{shelf.name}<span>{items.length}</span></h2>{shelf.subtitle && <p className="shelf-subtitle">{shelf.subtitle}</p>}{shelf.collaborative && <small className="collaborative-shelf-label"><Users size={12} />Collaborative shelf</small>}</span></div>
       <div className={cls('shelf-actions', pagerOnlyActions && 'pager-only')}>
@@ -3232,16 +3277,17 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
           <button type="button" className="button random-pick shelf-pick-action" disabled={!items.length} aria-label={`Pick randomly from ${shelf.name}`} onClick={onRandomOpen}><span>Pick</span><Shuffle size={15} /></button>
           <span className="shelf-action-group shelf-content-actions">{canRemoveMirror && <button className="remove-main-mirror" onClick={onRemoveMirror} title="Remove this mirror; the original shelf stays unchanged"><X size={14} /><span>Remove from Main</span></button>}{canEdit && arrangeItems.length > 1 && <button className="shelf-control-button arrange-button" aria-label={`Arrange items in ${shelf.name}`} title="Arrange Shelf" onClick={() => setArranging(true)}><ListOrdered size={15} /><span>Arrange Shelf</span></button>}</span>
           <span className="shelf-action-group shelf-add-actions">{canAdd && <Button className="shelf-control-button shelf-add-button" icon={Plus} onClick={onAdd}>Add Item</Button>}</span>
-          <span className="shelf-action-group shelf-set-actions">
-            <button aria-label={`Show previous sets in ${shelf.name}`} disabled={currentSegment <= 0 || segmentCount <= 1} onClick={() => scrollSegment(-1)}><ChevronLeft /></button>
+          <span className={cls('shelf-action-group shelf-set-actions', mobileShelfPaging && (previousEnabled || nextEnabled) && 'can-page-on-mobile')}>
+            <button aria-label={`Show previous sets in ${shelf.name}`} disabled={!previousEnabled} onClick={() => scrollSegment(-1)}><ChevronLeft /></button>
             {segmentCount > 1 && <small>Sets {currentSegment * 2 + 1}{displaySegments[currentSegment]?.[1]?.length ? `\u2013${currentSegment * 2 + 2}` : ''}</small>}
-            <button aria-label={`Show next sets in ${shelf.name}`} disabled={currentSegment >= segmentCount - 1 || segmentCount <= 1} onClick={() => scrollSegment(1)}><ChevronRight /></button>
+            <button aria-label={`Show next sets in ${shelf.name}`} disabled={!nextEnabled} onClick={() => scrollSegment(1)}><ChevronRight /></button>
           </span>
         </span>
       </div>
     </div>
     <div className="poster-track" ref={trackRef} onScroll={(event) => {
       const track = event.currentTarget;
+      if (mobileShelfPaging) { syncMobilePager(track.scrollLeft); return; }
       const segment = track.querySelector('.poster-segment');
       const width = (segment?.offsetWidth || track.clientWidth) + 24;
       if (width > 0) setCurrentSegment(Math.max(0, Math.min(Math.round(track.scrollLeft / width), Math.max(segmentCount - 1, 0))));

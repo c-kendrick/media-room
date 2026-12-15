@@ -34,41 +34,10 @@
 }
 .seasonal-preference { margin-block: 12px; }
 
-.christmas-room, .christmas-shelf {
-  --evergreen: #234c39;
-  --cranberry: #722f35;
-  --brass: #bb8750;
-  --festive-lights:
-    radial-gradient(circle at 13px 3px, #fff4cd 0 1px, #e1a953 1.4px 2.3px, transparent 3px) 0 0 / 66px 9px repeat-x,
-    radial-gradient(circle at 35px 4px, #ffd1a1 0 1px, #ab5551 1.4px 2.3px, transparent 3px) 0 0 / 66px 9px repeat-x,
-    radial-gradient(circle at 57px 3px, #fff4cd 0 1px, #d5a353 1.4px 2.3px, transparent 3px) 0 0 / 66px 9px repeat-x;
-}
-.christmas-room .topbar, .christmas-room .tv-left {
-  box-shadow: inset 0 -2px var(--evergreen), inset 0 -3px var(--brass);
-}
-.christmas-room .tv-room::before {
-  background: var(--festive-lights), linear-gradient(90deg, #203e30, #3b593d 50%, #203e30);
-}
-.christmas-room .brand-mark { box-shadow: 0 0 0 1px var(--brass), inset 0 -3px #7d3537; }
-.christmas-room .sidebar .brand, .christmas-room .tv-brand {
-  background: var(--festive-lights);
-}
-.media-shelf.christmas-shelf {
-  border-top: 2px solid var(--evergreen);
-  background: linear-gradient(180deg, #e4ebdc 0, #f4ecdf 118px, transparent 225px);
-}
-.media-shelf.christmas-shelf .shelf-head {
-  background: var(--festive-lights);
-}
-.christmas-shelf .shelf-heading-copy h2, .christmas-shelf #tv-shelf-title, .christmas-shelf > h2 { color: var(--evergreen); }
-.christmas-shelf .shelf-subtitle, .christmas-shelf .tv-shelf-context-note { color: var(--cranberry); }
-.tv-shelf-header.christmas-shelf { box-shadow: inset 0 -2px var(--evergreen); }
-.tv-lower-shelf.christmas-shelf { box-shadow: inset 0 2px var(--brass); }
 .media-card-meta:has(.media-watchlist-tag) .media-owned-tag.is-placeholder { display: none; }
 .media-card-meta .media-watchlist-tag { color: #59453c; }
 
 @media (max-width: 580px) {
   .home-features-dialog .account-dialog-body { gap: 12px; }
   .home-feature-row, .home-settings-section { padding-block: 11px; }
-  .media-shelf.christmas-shelf { background: linear-gradient(180deg, #e4ebdc, transparent 150px); }
 }

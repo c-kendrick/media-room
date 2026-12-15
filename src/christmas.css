@@ -1,0 +1,182 @@
+.christmas-room, .christmas-shelf {
+  --christmas-evergreen: #254b38;
+  --christmas-cranberry: #762d39;
+  --christmas-gold: #c79c56;
+  --christmas-garland: url('./art/christmas-garland.webp');
+}
+
+/* The hat is an accessory to the existing mark. */
+.christmas-room :is(.sidebar, .tv-brand) .brand-mark { position: relative; }
+.christmas-hat {
+  position: absolute;
+  z-index: 1;
+  width: 104%;
+  height: 64%;
+  top: -47%;
+  left: -29%;
+  rotate: -16deg;
+  pointer-events: none;
+}
+.christmas-hat::before, .christmas-hat::after { content: ""; position: absolute; }
+.christmas-hat::before {
+  inset: 2% 4% 17% 6%;
+  background: linear-gradient(142deg, #812735 9%, #c44a4d 56%, #802535 95%);
+  clip-path: polygon(2% 57%, 13% 33%, 28% 17%, 48% 6%, 66% 8%, 83% 25%, 94% 54%, 100% 90%, 31% 98%, 34% 53%, 27% 53%, 15% 65%, 5% 71%);
+}
+.christmas-hat::after {
+  inset: 65% 0 0 13%;
+  border: 1px solid #cfbb9d;
+  border-radius: 38% 38% 42% 42%;
+  background: linear-gradient(#fffdf5 20%, #f4e6d0 80%);
+  box-shadow: 0 1px 1px #4b291835;
+}
+.christmas-hat {
+  background: radial-gradient(circle at 8% 61%, #fffbef 0 8%, #d7c3a7 8.5% 10%, transparent 10.5%);
+}
+
+/* Three colours share an evergreen wire. Only the glow layer animates. */
+.christmas-lights {
+  position: absolute;
+  inset: auto 0 -12px;
+  height: 17px;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 2.6px 3.8px at 11px 8px, #ffe9a8 45%, #dca64f 68%, transparent 100%),
+    radial-gradient(ellipse 2.6px 3.8px at 29px 11px, #f5a69b 40%, #a43339 72%, transparent 100%),
+    radial-gradient(ellipse 2.6px 3.8px at 48px 8px, #dcf3bf 44%, #618956 76%, transparent 100%),
+    radial-gradient(ellipse 28.5px 8px at 28.5px 0, transparent 82%, #3c5240 86% 96%, transparent 100%);
+  background-size: 57px 17px;
+}
+.christmas-lights::before, .christmas-lights::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: christmas-light-glow 6.8s ease-in-out infinite alternate;
+}
+.christmas-lights::before {
+  background:
+    radial-gradient(ellipse 7px 8px at 11px 8px, #ffe49fbc, transparent 92%),
+    radial-gradient(ellipse 6px 7px at 48px 8px, #9ac58da0, transparent 92%);
+  background-size: 57px 17px;
+}
+.christmas-lights::after {
+  background:
+    radial-gradient(ellipse 6px 7px at 29px 11px, #ef785880, transparent 92%),
+    radial-gradient(ellipse 7px 8px at 68px 8px, #ffe49fac, transparent 92%);
+  background-size: 114px 17px;
+  animation-delay: -3.4s;
+}
+@keyframes christmas-light-glow {
+  0%, 17% { opacity: .24; }
+  72%, 100% { opacity: .84; }
+}
+
+.christmas-snow {
+  position: fixed;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(#000b, #0009 70%, #0003);
+}
+.christmas-snow::before, .christmas-snow::after {
+  content: "";
+  position: absolute;
+  inset: -232px -20px 0;
+  background-image:
+    radial-gradient(circle at 17px 31px, #fffdf7 0 1.55px, #ffffffb5 2.2px, #93877550 2.7px, transparent 3.6px),
+    radial-gradient(circle at 96px 107px, #fffdf7 0 1.15px, #ffffff8a 1.85px, #93877537 2.1px, transparent 3px),
+    radial-gradient(circle at 188px 189px, #fffdf7 0 1.9px, #ffffffb5 2.4px, #93877546 2.9px, transparent 3.8px),
+    radial-gradient(circle at 42px 224px, #fffdf7 0 .9px, #fff9 1.3px, #a698822f 1.7px, transparent 2.3px);
+  background-size: 211px 232px;
+  animation: christmas-snowfall 24s linear infinite;
+}
+.christmas-snow::after {
+  opacity: .48;
+  background-position: 85px 160px;
+  animation-duration: 35s;
+  animation-delay: -18s;
+}
+@keyframes christmas-snowfall {
+  from { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(14px, 116px, 0); }
+  to { transform: translate3d(0, 232px, 0); }
+}
+.christmas-room .sidebar nav button.active {
+  background: #eee4d8 !important;
+  box-shadow: inset 3px 0 0 var(--christmas-cranberry) !important;
+}
+.christmas-room .public-media-command.dotted {
+  background-color: #faf3e6;
+  border-color: #d7c4a5 !important;
+}
+
+.media-shelf.christmas-shelf {
+  border-radius: 10px 10px 0 0;
+  background: linear-gradient(180deg, #ece6cf 0, #f4eddd 134px, transparent 240px);
+}
+.media-shelf.christmas-shelf::before {
+  content: "";
+  display: block;
+  height: clamp(45px, 5.4vw, 76px);
+  margin-bottom: 13px;
+  border-radius: 10px 10px 0 0;
+  background:
+    var(--christmas-garland) center / min(92%, 440px) 128% no-repeat,
+    linear-gradient(90deg, transparent 3%, #f2d39a 38%, #f2d39a 62%, transparent 97%) center 8px / 100% 1px no-repeat,
+    linear-gradient(90deg, transparent 3%, #f2d39a 38%, #f2d39a 62%, transparent 97%) center calc(100% - 8px) / 100% 1px no-repeat,
+    repeating-linear-gradient(125deg, #ffffff10 0 1px, transparent 1px 5px),
+    linear-gradient(100deg, #57252b, #82363e 30%, #74343a 75%, #50242b);
+  box-shadow: inset 0 0 0 1px #542a2c, inset 0 -2px #bb8c55;
+  pointer-events: none;
+}
+.media-shelf.christmas-shelf .shelf-title { padding-inline-start: 9px; }
+.christmas-shelf .shelf-heading-copy h2,
+.christmas-shelf #tv-shelf-title,
+.tv-lower-shelf.christmas-shelf > h2 { color: var(--christmas-evergreen); }
+.christmas-shelf .shelf-heading-copy h2 span { background: #74303a; }
+.christmas-shelf .shelf-subtitle,
+.christmas-shelf .tv-shelf-context-note { color: #63333a; }
+
+/* Keep the TV shelf geometry and controls on the existing, still layout. */
+.christmas-room .tv-room::before {
+  background:
+    radial-gradient(circle at 8px 4px, #ffedb6 0 1.7px, #a76e34 2px, transparent 3.2px) 0 0 / 57px 9px repeat-x,
+    radial-gradient(circle at 27px 5px, #f4b083 0 1.6px, #a4483c 2px, transparent 3.2px) 0 0 / 57px 9px repeat-x,
+    radial-gradient(circle at 46px 4px, #dbebad 0 1.6px, #7e9a54 2px, transparent 3.2px) 0 0 / 57px 9px repeat-x,
+    linear-gradient(90deg, #2e4935, #4b6042 50%, #2e4935);
+}
+.tv-shelf-header.christmas-shelf {
+  position: relative;
+  border-radius: .25em;
+  background: linear-gradient(90deg, #eae8d5, transparent 73%);
+  box-shadow: inset 0 -2px var(--christmas-gold);
+}
+.tv-shelf-header.christmas-shelf::before {
+  content: "";
+  position: absolute;
+  top: -1.05em;
+  left: 33%;
+  width: 32%;
+  height: 1.16em;
+  background: var(--christmas-garland) center / 100% 155% no-repeat;
+  pointer-events: none;
+}
+.tv-lower-shelf.christmas-shelf {
+  background:
+    var(--christmas-garland) right .25em top / min(29%, 15em) 1.65em no-repeat,
+    linear-gradient(180deg, #eae8d5, transparent 3.5em);
+  box-shadow: inset 0 2px var(--christmas-gold);
+}
+
+@media (max-width: 580px) {
+  .christmas-snow { mask-image: linear-gradient(#000a, #0006); }
+  .media-shelf.christmas-shelf::before { margin-bottom: 10px; }
+  .media-shelf.christmas-shelf .shelf-title { padding-inline-start: 5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .christmas-lights::before, .christmas-lights::after { animation: none; opacity: .55; }
+  .christmas-snow { display: none; }
+}
