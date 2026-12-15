@@ -3553,7 +3553,7 @@ test('Home preserves source memberships and rotates members as groups after the 
   assert.deepEqual(order(['b', 'c', 'a'], '2026-12-21'), [topmost.shelf_id, 'ben', 'casey', 'eddie', 'also-eddie']);
   assert.deepEqual(order(['a', 'c', 'b'], '2026-12-27'), order(['a', 'b', 'c'], '2026-12-21'));
   assert.deepEqual(order(['a', 'b', 'c'], '2026-12-28'), [topmost.shelf_id, 'casey', 'eddie', 'also-eddie', 'ben']);
-  const options = { clubName: 'The Boys', memberIds: ['c', 'b', 'a'], day: '2026-12-21', decorations: false };
+  const options = { clubName: 'The Boys', memberIds: ['c', 'b', 'a'], day: '2026-12-21' };
   const home = presentClubHome(snapshot, { ...options, christmasItems: [
     { id: 'film', watchlisted: true, card: { title: 'Duplicate projection' } },
     { id: 'television', watchlisted: false, card: { title: 'A Christmas Series' } },
@@ -3562,7 +3562,7 @@ test('Home preserves source memberships and rotates members as groups after the 
     'The Boys Watchlist', 'Home for Christmas', 'Ben Watchlist', 'Casey Watchlist', 'Eddie Watchlist', 'Eddie Watchlist',
   ]);
   assert.equal(home.mediaShelves.at(-1).subtitle, 'Weekend Picks');
-  assert.equal(home.mediaShelves[1].decorated, false);
+  assert.equal(home.mediaShelves[1].seasonal, true);
   assert.equal(home.mediaShelves[1].virtual, true);
   assert.equal(home.media[0].demandCount, 2);
   assert.equal(home.media[0].list_positions.eddie, 444);

@@ -63,6 +63,7 @@ import { formatLoggedDate, normalizeLoggedDate } from './logged-date.js';
 import { LoggedDateField } from './LoggedDateField.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
 import { CHRISTMAS, presentClubHome } from './home-update.js';
+import { ChristmasHat, ChristmasLights } from './ChristmasDecorations.jsx';
 import { useChristmasItems, useHomeFeatures } from './use-home-features.js';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
 import { observeNearbyPoster, openingPosterPreloadUrl, prefersReducedData } from './poster-observer.js';
@@ -692,14 +693,13 @@ export default function App({ tv = false } = {}) {
     revision: metadataRevision + ':' + (showClubHome ? data.generatedAt : ''),
   });
   const homeDay = homeFeatures.day;
-  const showDecorations = homeFeatures.decorations;
   const clubName = activeClub?.name;
   const clubMemberIds = activeClub?.member_ids;
   const viewerId = account?.profile?.id;
   const viewData = useMemo(() => showClubHome ? presentClubHome(data, {
     clubName: clubName || 'Club', memberIds: clubMemberIds || (viewerId ? [viewerId] : []),
-    day: homeDay, christmasItems, decorations: showDecorations,
-  }) : data, [showClubHome, data, clubName, clubMemberIds, viewerId, homeDay, christmasItems, showDecorations]);
+    day: homeDay, christmasItems,
+  }) : data, [showClubHome, data, clubName, clubMemberIds, viewerId, homeDay, christmasItems]);
   const featuresVisible = featuresOpen && homeFeatures.admin;
   const adminMemberClubs = adminClubs.filter((club) => club.member_ids.includes(account?.profile?.id));
   const friendOwnerIds = (userHub?.users || []).filter((user) => user.friend).map((user) => user.id);
@@ -2019,7 +2019,7 @@ export default function App({ tv = false } = {}) {
     ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)]
     : null;
 
-  const christmasRoom = homeFeatures.theme && showDecorations;
+  const christmasRoom = homeFeatures.theme;
 
   return (
     <div className={cls('app-shell media-only-shell public-media-shell', tv && 'tv-shell', !tv && navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell', christmasRoom && 'christmas-room')}>
@@ -2053,7 +2053,7 @@ export default function App({ tv = false } = {}) {
       </Suspense> : <>
       <aside className={cls('sidebar', mobileNav && 'open')}>
         <button className="brand" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-          <span className="brand-mark">KM{christmasRoom && <span className="christmas-hat" aria-hidden="true" />}</span>
+          <span className="brand-mark">KM{christmasRoom && <ChristmasHat />}</span>
           <span><strong>Kit’s Media<br />Room</strong></span>
         </button>
         {!sharedMode && <nav>
@@ -2106,7 +2106,7 @@ export default function App({ tv = false } = {}) {
 
       <div className="workspace">
         <header className="topbar">
-          {christmasRoom && <span className="christmas-lights" aria-hidden="true" />}
+          {christmasRoom && <ChristmasLights />}
           <div className="topbar-search">
             <button className="mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open menu"><Menu size={20} /></button>
             <button className="nav-toggle" onClick={() => setNavCollapsed((current) => !current)} aria-label={navCollapsed ? 'Open navigation' : 'Close navigation'} title={navCollapsed ? 'Open navigation' : 'Close navigation'}>{navCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
@@ -2345,7 +2345,6 @@ export default function App({ tv = false } = {}) {
           }}
           onManageUsers={() => { setAccountOpen(false); setAdminOpen(true); }}
           onOpenFeatures={homeFeatures.admin ? () => { setAccountOpen(false); setFeaturesOpen(true); } : null}
-          seasonalPreferences={homeFeatures.showPreference ? homeFeatures : null}
           watchlistRequests={tv ? [] : pendingWatchlistRequests}
           collaborationNotifications={tv ? [] : userHub?.shelf_collaboration_notifications || []}
           tv={tv}
@@ -3268,7 +3267,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
   const pagerOnlyActions = !canRemoveMirror && !canEdit && !canAdd && !canReorderShelf;
   const previousEnabled = mobileShelfPaging ? mobilePager.previous : currentSegment > 0;
   const nextEnabled = mobileShelfPaging ? mobilePager.next : currentSegment < segmentCount - 1;
-  return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember || shelf.seasonal) && 'main-watchlist-shelf', shelf.decorated && 'christmas-shelf', uniformReactionWrap && 'uniform-reaction-wrap')}>
+  return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember || shelf.seasonal) && 'main-watchlist-shelf', shelf.seasonal && 'christmas-shelf', uniformReactionWrap && 'uniform-reaction-wrap')}>
     <div className="shelf-head">
       <div className="shelf-title"><span className="shelf-heading-copy">{shelf.ownerName && <small>{shelf.ownerName}</small>}<h2>{shelf.name}<span>{items.length}</span></h2>{shelf.subtitle && <p className="shelf-subtitle">{shelf.subtitle}</p>}{shelf.collaborative && <small className="collaborative-shelf-label"><Users size={12} />Collaborative shelf</small>}</span></div>
       <div className={cls('shelf-actions', pagerOnlyActions && 'pager-only')}>
@@ -4795,14 +4794,7 @@ function FeaturesLayer(props) {
   return <Suspense fallback={null}><HomeFeaturesDialog {...props} Button={Button} /></Suspense>;
 }
 
-function SeasonalPreference({ settings }) {
-  return <label className="admin-view-toggle seasonal-preference">
-    <input type="checkbox" checked={settings.decorations} onChange={(event) => settings.changeDecorations(event.target.checked)} />
-    <span><b>Seasonal decorations</b><small>Show decorative details on this device.</small></span>
-  </label>;
-}
-
-function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, onManageUsers, onOpenFeatures, seasonalPreferences, watchlistRequests = [], collaborationNotifications = [], onOpenWatchlistRequest, onOpenCollaboration, viewAsAdmin, onViewAsAdminChange, onAccountUpdated, notify }) {
+function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, onManageUsers, onOpenFeatures, watchlistRequests = [], collaborationNotifications = [], onOpenWatchlistRequest, onOpenCollaboration, viewAsAdmin, onViewAsAdminChange, onAccountUpdated, notify }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -4894,7 +4886,6 @@ function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, 
             {watchlistRequests.length > 0 && <AccountWatchlistRequests requests={watchlistRequests} openingRequestId={openingRequestId} onOpen={openAccountWatchlistRequest} />}
             {collaborationNotifications.length > 0 && <AccountShelfCollaborations notifications={collaborationNotifications} onOpen={onOpenCollaboration} />}
             {!tv && account.profile?.role === 'admin' && <label className="admin-view-toggle"><input type="checkbox" checked={viewAsAdmin} onChange={(event) => onViewAsAdminChange(event.target.checked)} /><span><b>View as Admin</b><small>Turn on administrator controls and the full collection view.</small></span></label>}
-            {seasonalPreferences && <SeasonalPreference settings={seasonalPreferences} />}
             <button className="account-settings-toggle" type="button" onClick={() => { setSettingsOpen((current) => !current); setError(''); }}>{settingsOpen ? 'Hide account settings' : 'Display name & password'}</button>
             {settingsOpen && <form className="account-settings" onSubmit={async (event) => { event.preventDefault(); setSubmitting(true); setError(''); try { let profile = account.profile; if (nextDisplayName.trim() !== account.profile.display_name) profile = await updateDisplayName(account.session.access_token, nextDisplayName.trim()); if (nextPassword) { if (nextPassword.length < 8) throw new Error('short-password'); await updatePassword(account.session.access_token, nextPassword); setNextPassword(''); } await onAccountUpdated(profile); } catch (settingsError) { setError(settingsError?.message === 'short-password' ? 'Use at least 8 characters for the new password.' : 'Those account settings could not be saved. Apply the latest Supabase migration and try again.'); } finally { setSubmitting(false); } }}>
               <label>Display name<input value={nextDisplayName} minLength="2" maxLength="80" onChange={(event) => setNextDisplayName(event.target.value)} required /></label>
@@ -4908,7 +4899,6 @@ function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, 
         ) : (
           <>
             <span className="eyebrow">ACCOUNT</span>
-            {seasonalPreferences && <SeasonalPreference settings={seasonalPreferences} />}
             <h2>{forgotten ? 'Reset your password' : registering ? 'Create account' : 'Sign in'}</h2>
             <p>{forgotten ? 'Enter your email and we’ll send a secure recovery link.' : 'Use your Media Room email and password.'}</p>
             <form onSubmit={forgotten ? async (event) => { event.preventDefault(); setSubmitting(true); setError(''); await requestPasswordRecovery(email.trim()); setSubmitting(false); notify('If an account exists for that email, a recovery link has been sent.'); setForgotten(false); } : registering ? register : submit}>
