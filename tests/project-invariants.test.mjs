@@ -3255,7 +3255,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(styles, /\.shelf-head h2 span\{background:var\(--brand-brown\)\}/);
   assert.match(app, /className="shelf-action-group shelf-add-actions"/);
   assert.match(app, /className="shelf-mobile-top-row"[\s\S]*shelf-edit-actions[\s\S]*shelf-order-actions[\s\S]*className="shelf-mobile-bottom-row"[\s\S]*shelf-content-actions[\s\S]*shelf-add-actions[\s\S]*shelf-set-actions/);
-  assert.match(app, /\(shelf\.ownerName \|\| shelf\.clubHomeMember \|\| shelf\.seasonal\) && 'main-watchlist-shelf'/);
+  assert.match(app, /\(shelf\.ownerName \|\| shelf\.clubHomeMember \|\| shelf\.seasonal \|\| \(mobileShelfPaging && isMainWatchlist\)\) && 'main-watchlist-shelf'/);
   assert.match(app, /function ShelfEditDialog\(\{ shelf, collaborationCandidates = \[\], onCollaborationChange, canArrange, onArrange, canCurateMain, onToggleMain, canTransfer, onTransfer, onClose, onSave \}\)/);
   assert.match(app, /canTransfer && <section className="shelf-transfer-section" aria-labelledby="shelf-transfer-options-title">/);
   assert.match(app, /className=\{cls\('shelf-option-grid', onMainWatchlistChange && 'three-options'\)\}[\s\S]*>Numbered shelf<[\s\S]*>Include this in Main Watchlist<[\s\S]*>Dated items</);
