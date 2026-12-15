@@ -73,7 +73,7 @@ export default function TvRoom({
   data, accountScope, account, collections, collectionId, mainWatchlistId, clubs, selectedClubId, onSelectClub,
   loading, error, onRetry, onSelectCollection, onSelectLibrary, onPrepareCollection, onOpenItem, onOpenAccount,
   onRandom, modalOpen, notify, credits, getSearchText, getTags, getSection, getTitle, getPosterUrl, Poster, CardDetails,
-  renderCollectionAvatar, accountAvatar,
+  renderCollectionAvatar, accountAvatar, homeNavLabel, clubPageTitle,
 }) {
   const root = useRef(null);
   const left = useRef(null);
@@ -680,7 +680,7 @@ export default function TvRoom({
     return <article key={meta.slot ?? id} className="tv-poster-card">
       {onOpen ? <button className="tv-poster-open" type="button" data-tv-focus={meta.hidden ? undefined : id} onClick={onOpen}>{face}</button>
         : <div className="tv-poster-open">{face}</div>}
-      <CardDetails item={item} title={title} loggedDate={meta.date} currentUserId={account?.profile?.id} readOnly />
+      <CardDetails item={item} title={title} loggedDate={meta.date} watchlisted={meta.watchlisted} currentUserId={account?.profile?.id} readOnly />
       {meta.rank && <small className="tv-rank" aria-label={`Shelf position ${meta.rank}`}>#{meta.rank}</small>}
     </article>;
   }, [getTitle, getPosterUrl, Poster, CardDetails, account?.profile?.id]);
@@ -691,6 +691,7 @@ export default function TvRoom({
         slot: active ? column : undefined,
         prepareArtwork: preloadArtwork,
         hidden,
+        watchlisted: entry.seasonal && item.seasonalWatchlisted,
         rank: entry.numbered ? page * 14 + rowIndex * 7 + column + 1 : null,
         date: entry.datedItems ? formatLoggedDate(item.logged_on) : '',
       }))}
@@ -715,11 +716,11 @@ export default function TvRoom({
           <button className="tv-rail-button" data-tv-focus="left:pick" aria-disabled={loading || picking || !libraryItems.length} onClick={libraryPick}><Shuffle />{picking ? 'Picking…' : 'Pick from library'}</button>
           <button className="tv-rail-button tv-library" data-tv-focus="left:library" aria-haspopup={choices.length ? 'dialog' : undefined} aria-disabled={!choices.length}
             onClick={openLibraryPicker}>
-            <LibraryBig /><span>{data.mainWatchlist ? clubs.find((club) => club.id === selectedClubId)?.name || 'Main Watchlist' : library?.name || 'Film & TV'}</span><ChevronDown />
+            <LibraryBig /><span>{data.mainWatchlist ? clubPageTitle || clubs.find((club) => club.id === selectedClubId)?.name || homeNavLabel : library?.name || 'Film & TV'}</span><ChevronDown />
           </button>
           {showCollections && <div className="tv-collections">
             <small className="tv-nav-label">Collections</small>
-            <button className="tv-rail-button" data-tv-focus={`left:collection:${mainWatchlistId}`} aria-current={collectionId === mainWatchlistId || undefined} onClick={() => onSelectCollection(mainWatchlistId)}><ListOrdered />Main Watchlist</button>
+            <button className="tv-rail-button" data-tv-focus={`left:collection:${mainWatchlistId}`} aria-current={collectionId === mainWatchlistId || undefined} onClick={() => onSelectCollection(mainWatchlistId)}><ListOrdered />{homeNavLabel}</button>
             {collections.map((collection) => <button key={collection.id} className="tv-rail-button" data-tv-focus={`left:collection:${collection.id}`} aria-current={collection.id === collectionId || undefined}
               onClick={() => onSelectCollection(collection.id)}>{renderCollectionAvatar(collection)}{collection.title}</button>)}
           </div>}
@@ -728,7 +729,7 @@ export default function TvRoom({
       </aside>
       <main className="tv-centre" aria-busy={loading}>
         <section className="tv-active-shelf" aria-labelledby="tv-shelf-title">
-          <header className="tv-shelf-header">
+          <header className={'tv-shelf-header' + (shelf?.decorated ? ' christmas-shelf' : '')}>
             <div className="tv-shelf-heading">
               {!data.mainWatchlist && shelf?.ownerName && <span className="tv-nav-label">{shelf.ownerName}</span>}
               <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
@@ -778,7 +779,7 @@ export default function TvRoom({
                 {previews.slice(0, count).map((preview, index) => {
                   const pages = shelfPages.get(preview.shelf_id);
                   const page = shelfPage(pages, position.shelves?.[preview.shelf_id]?.page);
-                  return <section className="tv-lower-shelf" key={preview.shelf_id} hidden={visible && index >= lowerShelfCapacity}>
+                  return <section className={'tv-lower-shelf' + (preview.decorated ? ' christmas-shelf' : '')} key={preview.shelf_id} hidden={visible && index >= lowerShelfCapacity}>
                     {preview.ownerName && <span className="tv-nav-label">{preview.ownerName}</span>}
                     <h2>{preview.name}</h2>
                     {pages[page] && <div className="tv-poster-grid">{renderShelfRows(preview, pages[page], page, false)}</div>}

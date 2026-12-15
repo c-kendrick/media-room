@@ -5,6 +5,7 @@ import './styles.css';
 import './media-layout.css';
 import './public.css';
 import './media-social.css';
+import './home-update.css';
 
 function registerMediaRoomServiceWorker() {
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return;

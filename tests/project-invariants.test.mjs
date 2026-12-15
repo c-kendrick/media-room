@@ -1606,14 +1606,14 @@ test('authenticated sessions can only attach the profile matching the Supabase A
 test('collection and Main Watchlist titles live inside the dotted media controls', async () => {
   const app = await read('src/App.jsx');
   const styles = await read('src/public.css');
-  assert.match(app, /`\$\{selectedMainWatchlistClub\.name\} Watchlist`/);
+  assert.match(app, /activeClub\.name \+ ' Watchlist'/);
   assert.match(app, /function WatchlistTitle/);
   assert.match(app, /if \(clubs\.length <= 1\) return <h1>\{title\}<\/h1>/);
   assert.match(app, /media-command public-media-command dotted/);
-  assert.match(app, /data\.mainWatchlist[\s\S]*<WatchlistTitle title=\{mainWatchlistTitle\}/);
+  assert.match(app, /data\.mainWatchlist[\s\S]*<WatchlistTitle home=\{showClubHome\} title=\{mainWatchlistTitle\}/);
   assert.match(app, /<h1>\{data\.collectionTitle \|\| 'The media room'\}<\/h1>/);
   assert.doesNotMatch(app, /<PageHero|function PageHero|hero-stat|collectionStats\.queued|mirrored shelves/);
-  assert.match(app, /<ListOrdered size=\{17\} \/>Main Watchlist<\/button>/);
+  assert.match(app, /<ListOrdered size=\{17\} \/>\{homeNavLabel\}<\/button>/);
   assert.match(app, /const defaultClubId = memberClubs\[0\]\.id/);
   assert.doesNotMatch(app, /My Watchlist/);
   assert.doesNotMatch(app, /className="main-watchlist-scope"/);
@@ -2095,8 +2095,8 @@ test('Main Watchlist uses an account-and-club-scoped stale cache with a progress
   assert.match(app, /setCollectionLoading\(!cached\)/);
   assert.match(app, /const fetchMainWatchlist = \(\{ fresh = false \} = \{\}\) =>/);
   assert.match(app, /selectedLibraryReady[\s\S]*scheduleIdle\(\(\) => \{[\s\S]*fetchMainWatchlist\(\)/);
-  assert.match(app, /<SectionLoadingState branded=\{data\.mainWatchlist\} \/>/);
-  assert.match(app, /Opening Main Watchlist…/);
+  assert.match(app, /<SectionLoadingState branded=\{data\.mainWatchlist\} label=\{homeNavLabel\} \/>/);
+  assert.match(app, /Opening \{label\}…/);
   assert.match(layout, /\.watchlist-loading-brand/);
   assert.match(layout, /\.watchlist-loading-skeleton\.is-detailed/);
   assert.match(data, /const \[publicProfiles, reactions, shelves, allInterestRows\] = await Promise\.all/);
@@ -3254,7 +3254,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(styles, /\.shelf-head h2 span\{background:var\(--brand-brown\)\}/);
   assert.match(app, /className="shelf-action-group shelf-add-actions"/);
   assert.match(app, /className="shelf-mobile-top-row"[\s\S]*shelf-edit-actions[\s\S]*shelf-order-actions[\s\S]*className="shelf-mobile-bottom-row"[\s\S]*shelf-content-actions[\s\S]*shelf-add-actions[\s\S]*shelf-set-actions/);
-  assert.match(app, /shelf\.ownerName && 'main-watchlist-shelf'/);
+  assert.match(app, /\(shelf\.ownerName \|\| shelf\.clubHomeMember\) && 'main-watchlist-shelf'/);
   assert.match(app, /function ShelfEditDialog\(\{ shelf, collaborationCandidates = \[\], onCollaborationChange, canArrange, onArrange, canCurateMain, onToggleMain, canTransfer, onTransfer, onClose, onSave \}\)/);
   assert.match(app, /canTransfer && <section className="shelf-transfer-section" aria-labelledby="shelf-transfer-options-title">/);
   assert.match(app, /className=\{cls\('shelf-option-grid', onMainWatchlistChange && 'three-options'\)\}[\s\S]*>Numbered shelf<[\s\S]*>Include this in Main Watchlist<[\s\S]*>Dated items</);
@@ -3505,4 +3505,72 @@ test('Everything Everywhere drawer sequence preselects other screen items and al
   assert.equal(finalItem, selected);
   assert.equal(visible.at(-1), 'everything');
   assert.deepEqual(buildEverythingEverywhereSequence(items, selected, { reducedMotion: true }), [selected]);
+});
+
+test('Sydney season and rotation boundaries use calendar dates across year changes and daylight saving', async () => {
+  const { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay, validCalendarDay } = await import('../src/home-update.js');
+  const boundaries = [
+    ['2026-11-30T12:59:59Z', '2026-11-30', false],
+    ['2026-11-30T13:00:00Z', '2026-12-01', true],
+    ['2026-12-24T13:00:00Z', '2026-12-25', true],
+    ['2026-12-27T12:59:59Z', '2026-12-27', true],
+    ['2026-12-27T13:00:00Z', '2026-12-28', false],
+    ['2026-12-31T13:00:00Z', '2027-01-01', false],
+    ['2027-11-30T13:00:00Z', '2027-12-01', true],
+  ];
+  for (const [time, day, inSeason] of boundaries) {
+    assert.equal(sydneyCalendarDay(new Date(time)), day);
+    assert.equal(eventInSeason(CHRISTMAS, day), inSeason);
+  }
+  for (const [from, next] of [
+    ['2026-10-03T06:00:00Z', '2026-10-03T14:00:00.000Z'],
+    ['2026-10-03T14:00:00Z', '2026-10-04T13:00:00.000Z'],
+    ['2027-04-03T07:30:00Z', '2027-04-03T13:00:00.000Z'],
+    ['2027-04-03T13:00:00Z', '2027-04-04T14:00:00.000Z'],
+  ]) {
+    assert.equal(new Date(nextSydneyMidnight(new Date(from))).toISOString(), next);
+  }
+  assert.equal(validCalendarDay('2028-02-29'), true);
+  assert.equal(validCalendarDay('2027-02-29'), false);
+  assert.equal(validCalendarDay('2026-12-00'), false);
+});
+
+test('Home preserves source memberships and rotates members as groups after the topmost and Christmas shelves', async () => {
+  const { CHRISTMAS, presentClubHome, rotatedMemberShelfOrder } = await import('../src/home-update.js');
+  const shelf = (shelf_id, name, sourceOwnerId, sourceOwnerName) => ({ shelf_id, name, sourceOwnerId, sourceOwnerName, ownerName: 'Previous name' });
+  const topmost = { shelf_id: 'main-priority-watchlist', name: 'Watchlist', virtual: true };
+  const mediaShelves = [
+    topmost,
+    shelf('casey', 'Watchlist', 'c', 'Casey'),
+    shelf('eddie', 'Watchlist', 'a', 'Eddie'),
+    shelf('also-eddie', 'Weekend Picks', 'a', 'Eddie'),
+    shelf('ben', 'Watchlist', 'b', 'Ben'),
+  ];
+  const item = { database_id: 'film', item_id: 'existing', title: 'Home Alone', owned: true, demandCount: 2, lists: [topmost.shelf_id, 'eddie'], list_positions: { eddie: 444 } };
+  const snapshot = { mediaShelves, media: [item] };
+  const order = (memberIds, day) => rotatedMemberShelfOrder(mediaShelves, memberIds, day).map(({ shelf_id }) => shelf_id);
+  assert.deepEqual(order(['c', 'a', 'b'], '2026-12-20'), [topmost.shelf_id, 'eddie', 'also-eddie', 'ben', 'casey']);
+  assert.deepEqual(order(['b', 'c', 'a'], '2026-12-21'), [topmost.shelf_id, 'ben', 'casey', 'eddie', 'also-eddie']);
+  assert.deepEqual(order(['a', 'c', 'b'], '2026-12-27'), order(['a', 'b', 'c'], '2026-12-21'));
+  assert.deepEqual(order(['a', 'b', 'c'], '2026-12-28'), [topmost.shelf_id, 'casey', 'eddie', 'also-eddie', 'ben']);
+  const options = { clubName: 'The Boys', memberIds: ['c', 'b', 'a'], day: '2026-12-21', decorations: false };
+  const home = presentClubHome(snapshot, { ...options, christmasItems: [
+    { id: 'film', watchlisted: true, card: { title: 'Duplicate projection' } },
+    { id: 'television', watchlisted: false, card: { title: 'A Christmas Series' } },
+  ] });
+  assert.deepEqual(home.mediaShelves.map(({ name }) => name), [
+    'The Boys Watchlist', 'Home for Christmas', 'Ben Watchlist', 'Casey Watchlist', 'Eddie Watchlist', 'Eddie Watchlist',
+  ]);
+  assert.equal(home.mediaShelves.at(-1).subtitle, 'Weekend Picks');
+  assert.equal(home.mediaShelves[1].decorated, false);
+  assert.equal(home.mediaShelves[1].virtual, true);
+  assert.equal(home.media[0].demandCount, 2);
+  assert.equal(home.media[0].list_positions.eddie, 444);
+  assert.equal(home.media[0].owned, true);
+  assert.equal(home.media[0].seasonalWatchlisted, true);
+  assert.equal(home.media[1].seasonalWatchlisted, false);
+  assert.deepEqual(home.media[1].lists, [CHRISTMAS.id]);
+  assert.deepEqual(snapshot.media[0].lists, [topmost.shelf_id, 'eddie']);
+  assert.deepEqual(presentClubHome(snapshot, { ...options, christmasItems: [] }).mediaShelves.map(({ shelf_id }) => shelf_id),
+    [topmost.shelf_id, 'ben', 'casey', 'eddie', 'also-eddie']);
 });
