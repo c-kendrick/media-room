@@ -140,34 +140,29 @@
   overflow: hidden;
   pointer-events: none;
 }
+/* Each layer moves one full tile per cycle to keep the flakes falling continuously. */
 .christmas-snow::before, .christmas-snow::after {
+  --snow-tile: 256px;
+  --snow-drift: 12px;
   content: "";
   position: absolute;
-  top: -26vh;
-  left: 0;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  animation: christmas-snowfall 26s linear infinite;
-  box-shadow:
-    8vw 31vh 1px #fffaf0, 16vw 54vh 1px #fff9f0, 25vw 90vh 1px #fff9f0,
-    39vw 70vh 1px #fff9f0, 54vw 37vh 1px #fff9f0, 66vw 100vh 1px #fff9f0,
-    78vw 53vh 1px #fff9f0, 87vw 93vh 1px #fff9f0, 95vw 69vh 1px #fff9f0,
-    6vw 76vh 1px #cbbda594, 18vw 110vh 1px #cbbda594, 29vw 45vh 1px #cbbda594,
-    43vw 26vh 1px #cbbda594, 49vw 93vh 1px #cbbda594, 64vw 63vh 1px #cbbda594,
-    72vw 34vh 1px #cbbda594, 81vw 79vh 1px #cbbda594, 92vw 46vh 1px #cbbda594;
+  inset: calc(-1 * var(--snow-tile)) -20px 0;
+  background: url('./art/christmas-snow.png') 0 0 / var(--snow-tile) var(--snow-tile) repeat;
+  opacity: .81;
+  animation: christmas-snowfall 26s linear -7s infinite;
 }
 .christmas-snow::after {
-  left: 3vw;
-  width: 2px;
-  height: 2px;
-  animation-duration: 39s;
-  animation-delay: -18s;
+  --snow-tile: 336px;
+  --snow-drift: -14px;
+  background-position: 90px 44px;
+  opacity: .52;
+  animation-duration: 40s;
+  animation-delay: -22s;
 }
 @keyframes christmas-snowfall {
-  0% { transform: translate3d(0, 0, 0); opacity: 0; }
-  18%, 76% { opacity: .78; }
-  100% { transform: translate3d(12px, 34vh, 0); opacity: 0; }
+  0% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(var(--snow-drift), calc(var(--snow-tile) / 2), 0); }
+  100% { transform: translate3d(0, var(--snow-tile), 0); }
 }
 
 .christmas-room .sidebar {
