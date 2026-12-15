@@ -34,6 +34,56 @@
   background: radial-gradient(circle at 8% 61%, #fffbef 0 8%, #d7c3a7 8.5% 10%, transparent 10.5%);
 }
 
+.christmas-room .topbar {
+  background: radial-gradient(ellipse at 50% 55%, #fff5df 0, transparent 44%),
+    linear-gradient(100deg, #f5ece0, #fbf4e8 52%, #f3e6d9) !important;
+  border-bottom-color: #c5a977 !important;
+}
+.christmas-top-ornament {
+  position: relative;
+  height: 46px;
+  pointer-events: none;
+  background: radial-gradient(ellipse, #f5db9f70, transparent 70%) center / min(100%, 230px) 100% no-repeat;
+}
+.christmas-top-ornament::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: url('./art/christmas-bells.webp') center / contain no-repeat;
+}
+@media (min-width: 1071px) {
+  .christmas-room .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(110px, 12vw, 190px) minmax(0, 1fr);
+  }
+  .christmas-room .topbar-search {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
+  }
+  .christmas-room .topbar-search .nav-toggle { flex-shrink: 0; }
+  .christmas-room .top-actions { justify-self: end; max-width: 100%; }
+  .christmas-room .account-button { min-width: 0; }
+  .christmas-room .account-desktop-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 1070px) {
+  .christmas-top-ornament {
+    position: absolute;
+    z-index: 1;
+    left: 50%;
+    bottom: -26px;
+    width: 98px;
+    height: 32px;
+    transform: translateX(-50%);
+    background-size: 100% 100%;
+  }
+}
+
 /* Three colours share an evergreen wire. Only the glow layer animates. */
 .christmas-lights {
   position: absolute;
@@ -41,9 +91,9 @@
   height: 17px;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 2.6px 3.8px at 11px 8px, #ffe9a8 45%, #dca64f 68%, transparent 100%),
-    radial-gradient(ellipse 2.6px 3.8px at 29px 11px, #f5a69b 40%, #a43339 72%, transparent 100%),
-    radial-gradient(ellipse 2.6px 3.8px at 48px 8px, #dcf3bf 44%, #618956 76%, transparent 100%),
+    radial-gradient(ellipse 2.6px 3.8px at 11px 8px, #fff1bd 45%, #dca64f 70%, transparent 100%),
+    radial-gradient(ellipse 2.6px 3.8px at 29px 11px, #ffc2aa 40%, #b44045 72%, transparent 100%),
+    radial-gradient(ellipse 2.6px 3.8px at 48px 8px, #e4f6bf 44%, #63834c 76%, transparent 100%),
     radial-gradient(ellipse 28.5px 8px at 28.5px 0, transparent 82%, #3c5240 86% 96%, transparent 100%);
   background-size: 57px 17px;
 }
@@ -103,13 +153,34 @@
   50% { transform: translate3d(14px, 116px, 0); }
   to { transform: translate3d(0, 232px, 0); }
 }
+.christmas-room .sidebar {
+  background: linear-gradient(158deg, #fff9ed 6%, #f5eee0 64%, #e6ebda) !important;
+  border-right-color: #d2bea1;
+}
+.christmas-room .sidebar::after {
+  content: "";
+  flex: 0 1 52px;
+  min-height: 0;
+  margin: auto 11px 12px;
+  background: var(--christmas-garland) center / contain no-repeat;
+  pointer-events: none;
+}
 .christmas-room .sidebar nav button.active {
-  background: #eee4d8 !important;
+  background: #eae7d6 !important;
   box-shadow: inset 3px 0 0 var(--christmas-cranberry) !important;
 }
 .christmas-room .public-media-command.dotted {
-  background-color: #faf3e6;
-  border-color: #d7c4a5 !important;
+  background: linear-gradient(122deg, #fbefd5, #fbf3e8 48%, #eef0df);
+  border-color: #d4bb91 !important;
+}
+.christmas-room .media-command-heading { border-bottom-color: #d7bd8b; }
+.christmas-room :is(.account-dialog, .media-drawer, .search-modal, .item-social-drawer) {
+  --popup-accent-background: #6a3039;
+  --popup-accent-dot: #edca8c;
+}
+.app-shell.tv-shell.christmas-room {
+  --tv-rail: #f7efdc;
+  --tv-active: #e9e7d3;
 }
 
 .media-shelf.christmas-shelf {
