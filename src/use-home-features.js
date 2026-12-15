@@ -4,12 +4,6 @@ import { supabaseRequest, supabaseRpc } from './supabase.js';
 
 const EMPTY = Object.freeze({});
 const NO_ITEMS = Object.freeze([]);
-const DEVICE_DECORATIONS = 'media-room:seasonal-decorations';
-
-function readDecorations() {
-  try { return localStorage.getItem(DEVICE_DECORATIONS) !== 'off'; }
-  catch { return true; }
-}
 
 function previewStorageKey(account) {
   if (!account?.profile || account.profile.role !== 'admin') return null;
@@ -31,7 +25,6 @@ export function useHomeFeatures(account, available) {
   const storageKey = useMemo(() => previewStorageKey(account), [token, account?.profile?.id, account?.profile?.role]);
   const previewScope = storageKey || token || null;
   const [local, setLocal] = useState(() => ({ key: previewScope, value: storedPreview(storageKey) }));
-  const [decorations, setDecorations] = useState(readDecorations);
   const [day, setDay] = useState(sydneyCalendarDay);
   const requestVersion = useRef(0);
   const currentToken = useRef(token);
@@ -111,15 +104,9 @@ export function useHomeFeatures(account, available) {
     }
   };
 
-  const changeDecorations = (value) => {
-    setDecorations(value);
-    try { localStorage.setItem(DEVICE_DECORATIONS, value ? 'on' : 'off'); } catch { /* Device setting remains available until reload. */ }
-  };
-
   return {
     admin, day, live, preview, previewDay, setPreview, clearPreview, saveLive,
-    decorations, changeDecorations, home, theme, shelf, christmasPreview,
-    showPreference: enabled('christmas_theme') || enabled('christmas_shelf'),
+    home, theme, shelf, christmasPreview,
   };
 }
 

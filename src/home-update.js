@@ -58,7 +58,7 @@ export function rotatedMemberShelfOrder(shelves, memberIds, day) {
     || (rank.get(a.sourceOwnerId) ?? rotated.length) - (rank.get(b.sourceOwnerId) ?? rotated.length));
 }
 
-export function presentClubHome(snapshot, { clubName, memberIds, day, christmasItems, decorations }) {
+export function presentClubHome(snapshot, { clubName, memberIds, day, christmasItems }) {
   const mediaShelves = rotatedMemberShelfOrder(snapshot.mediaShelves, memberIds, day).map((shelf) => {
     if (shelf.shelf_id === 'main-priority-watchlist') return { ...shelf, ownerName: null, name: clubName + ' Watchlist' };
     if (!shelf.ownerName) return shelf;
@@ -70,7 +70,7 @@ export function presentClubHome(snapshot, { clubName, memberIds, day, christmasI
   if (!christmasItems.length) return { ...snapshot, mediaShelves };
   const seasonalShelf = {
     shelf_id: CHRISTMAS.id, name: CHRISTMAS.title, subtitle: CHRISTMAS.subtitle,
-    section: 'screen', virtual: true, seasonal: true, decorated: decorations,
+    section: 'screen', virtual: true, seasonal: true,
   };
   const itemById = new Map(snapshot.media.map((item) => [item.database_id, item]));
   const seasonalCopies = new Map(christmasItems.map((row, index) => {

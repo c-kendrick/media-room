@@ -11,6 +11,7 @@ import { itemFocusId, moveShelfItem } from './navigation.js';
 import { focusControl, useRemote, visibleControls } from './use-remote.js';
 import { prepareShelfPoster, TvShelfPoster } from './TvShelfPoster.jsx';
 import { TvSearch } from './TvSearch.jsx';
+import { ChristmasHat } from '../ChristmasDecorations.jsx';
 import './tv.css';
 
 const shelfFocusId = (shelf) => `shelf:${shelf.shelf_id}`;
@@ -710,7 +711,7 @@ export default function TvRoom({
   return <div ref={root} className="tv-room" onFocusCapture={rememberFocus}>
     <div className="tv-browse" inert={search || Boolean(panel) || modalOpen} hidden={search}>
       <aside className="tv-left" aria-label="Collection navigation">
-        <div className="brand tv-brand"><span className="brand-mark">KM{christmasRoom && <span className="christmas-hat" aria-hidden="true" />}</span><span><strong>Kit’s Media<br />Room</strong></span></div>
+        <div className="brand tv-brand"><span className="brand-mark">KM{christmasRoom && <ChristmasHat />}</span><span><strong>Kit’s Media<br />Room</strong></span></div>
         <nav ref={left} aria-label="Collections and library" className="tv-left-nav">
           <button className="tv-rail-button tv-search-trigger" data-tv-focus="left:search" onClick={openSearch}><Search />Search</button>
           <button className="tv-rail-button" data-tv-focus="left:pick" aria-disabled={loading || picking || !libraryItems.length} onClick={libraryPick}><Shuffle />{picking ? 'Picking…' : 'Pick from library'}</button>
@@ -729,7 +730,7 @@ export default function TvRoom({
       </aside>
       <main className="tv-centre" aria-busy={loading}>
         <section className="tv-active-shelf" aria-labelledby="tv-shelf-title">
-          <header className={'tv-shelf-header' + (shelf?.decorated ? ' christmas-shelf' : '')}>
+          <header className={'tv-shelf-header' + (shelf?.seasonal ? ' christmas-shelf' : '')}>
             <div className="tv-shelf-heading">
               {!data.mainWatchlist && shelf?.ownerName && <span className="tv-nav-label">{shelf.ownerName}</span>}
               <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
@@ -779,7 +780,7 @@ export default function TvRoom({
                 {previews.slice(0, count).map((preview, index) => {
                   const pages = shelfPages.get(preview.shelf_id);
                   const page = shelfPage(pages, position.shelves?.[preview.shelf_id]?.page);
-                  return <section className={'tv-lower-shelf' + (preview.decorated ? ' christmas-shelf' : '')} key={preview.shelf_id} hidden={visible && index >= lowerShelfCapacity}>
+                  return <section className={'tv-lower-shelf' + (preview.seasonal ? ' christmas-shelf' : '')} key={preview.shelf_id} hidden={visible && index >= lowerShelfCapacity}>
                     {preview.ownerName && <span className="tv-nav-label">{preview.ownerName}</span>}
                     <h2>{preview.name}</h2>
                     {pages[page] && <div className="tv-poster-grid">{renderShelfRows(preview, pages[page], page, false)}</div>}

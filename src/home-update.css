@@ -21,7 +21,7 @@
 .home-feature-state.is-live { color: #27523e; }
 .home-feature-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .home-feature-actions > label { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; }
-.home-feature-actions input[type="checkbox"], .seasonal-preference input { accent-color: #315b49; }
+.home-feature-actions input[type="checkbox"] { accent-color: #315b49; }
 .home-feature-date { display: grid; gap: 4px; width: min(100%, 220px); }
 .home-feature-date input { padding: 7px 9px; border: 1px solid #bca58c; border-radius: 5px; background: #fff9ee; color: #38251e; }
 .home-features-dialog :focus-visible { outline: 2px solid #2c5a45; outline-offset: 3px; }
@@ -32,7 +32,6 @@
   margin-bottom: 10px;
   background: radial-gradient(circle, #956752 1px, transparent 1.6px) 0 center / 12px 6px repeat-x, #f0e3d0;
 }
-.seasonal-preference { margin-block: 12px; }
 
 .media-card-meta:has(.media-watchlist-tag) .media-owned-tag.is-placeholder { display: none; }
 .media-card-meta .media-watchlist-tag { color: #59453c; }
