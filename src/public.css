@@ -1322,8 +1322,12 @@
 .sidebar nav button.collection-nav-sublink.is-current{color:var(--brand-brown);font-weight:600;background:rgba(237,227,213,.55)}
 @media(max-width:760px){
   .collection-nav-sublinks.desktop-only{display:none}
-  .collection-nav-sublinks{margin:2px 0 6px 16px;gap:2px}
-  .sidebar nav button.collection-nav-sublink{min-height:36px;padding:7px 8px!important;font-size:10.5px!important}
+  .sidebar nav{gap:3px!important}
+  .collection-nav-group{gap:0}
+  .sidebar nav .collection-nav-entry>button{min-height:32px;padding:5px 10px 4px!important}
+  .collection-nav-sublinks{margin:0 0 4px 16px;padding:0 0 0 8px;gap:0}
+  .collection-nav-group:last-child .collection-nav-sublinks{margin-bottom:0}
+  .sidebar nav button.collection-nav-sublink{min-height:25px;padding:4px 8px 4px 7px!important;font-size:10px!important;line-height:1.2}
 }
 
 .media-card-meta>.media-logged-date{flex:0 0 100%;color:#735442;font-weight:700;font-size:clamp(8px,1vw,10px)}
