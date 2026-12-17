@@ -29,7 +29,7 @@ function shiftMonth(value, months) {
   return normalizeLoggedDate(date.toISOString().split('T')[0]) || value;
 }
 
-export function LoggedDateField({ value, onChange, label = 'Date logged', optional = true, todayValue = todayLoggedDate }) {
+export function LoggedDateField({ value, onChange, label = 'Date logged', optional = true, showOptional = optional, todayValue = todayLoggedDate }) {
   const inputId = useId();
   const calendarId = useId();
   const yearInputId = useId();
@@ -121,7 +121,7 @@ export function LoggedDateField({ value, onChange, label = 'Date logged', option
 
   return (
     <div className="date-logged-field">
-      <label className="date-logged-label" htmlFor={inputId}>{label} {optional && <span className="field-hint">Optional</span>}</label>
+      <label className="date-logged-label" htmlFor={inputId}>{label} {showOptional && <span className="field-hint">Optional</span>}</label>
       <div className="date-logged-controls">
         <div className="date-logged-entry">
           <input id={inputId} value={text} required={!optional} placeholder="DD/MM/YYYY" autoComplete="off" spellCheck={false} onChange={(event) => {

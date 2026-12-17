@@ -1,0 +1,19 @@
+# Update 2.9 — The Final Polish Update
+
+## Apply the forward migration in Supabase
+
+1. After reviewing the draft PR, open the Media Room project in Supabase and choose **SQL Editor → New query**.
+2. Open the [Update 2.9 migration](../supabase/migrations/20261217070000_log_media_item_and_archive_availability.sql), copy the complete SQL file into the editor, and run it as one query. Wait for the transaction to succeed before merging the PR. The default branch deploys the web app after merge.
+3. Keep the existing feature release settings. Published Media Activity becomes usable at midnight on 1 January 2027 in Australia/Sydney. Published Wrapped Archive appears on a club’s Home once the signed-in member can open a completed edition.
+
+The migration uses the existing recording boundary and archived editions. The [read-only Wrapped readiness query](../supabase/operations/wrapped-2026-verify.sql) remains available for checking the scheduled preservation job and its captured boundary.
+
+## Preview and logging
+
+Before the recording boundary, an active administrator can enable **Preview on this device** for Media Activity under **Account → Features**. If Media Activity has already been fully published, use **Preview Media Activity** under **Account**. The preview lets the administrator explore Log Item on their own collection. Confirmation and shelf setup become available when recording opens.
+
+**Log Item** is next to **Social** in an owned item’s web drawer. The Bin confirmation also offers **Log instead** when the drawer came from one of the owner’s eligible shelves. The logging screen uses today in Sydney by default. Clearing the date still permits confirmation. Each account stores one destination per library type for Film & TV, Books and Video Games.
+
+## Use activity in future reports
+
+Use `recorded_at` in Australia/Sydney for reporting when logs were saved. Explicit consumption logs have a `request_id`, and they count toward that reporting year even if `occurred_on` is null. Use a known `occurred_on` for occurrence-year totals, dated activity timelines and streaks. `media_items.logged_on` stores the item’s last asserted Date Logged for shelf display and ordering. Its current value can differ from the occurrence dates on the append-only activity events.

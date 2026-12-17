@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, Clapperboard, Film, Gamepad2, Trophy } from 'lucide-react';
+import { BookOpen, Clapperboard, Film, Gamepad2, Trophy } from 'lucide-react';
 import { Coverage, Timeline } from './WrappedGraphics.jsx';
 import { distinctTitles } from './wrapped-programme.js';
 import { wrappedValue } from './wrapped-model.js';
@@ -122,27 +122,15 @@ function Scene({ scene, onSelect, posterProps, Shelf, viewerRatings, motion }) {
   return <>{heading}{preview(collection)}</>;
 }
 
-export function Presentation({ scenes, position, setPosition, onContinue, nextChapter, onSelect, posterProps, Shelf, viewerRatings }) {
+export function Presentation({ scene, position, onSelect, posterProps, Shelf, viewerRatings }) {
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const last = position === scenes.length - 1;
   useEffect(() => {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => setReducedMotion(query.matches);
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
-  const scene = scenes[position];
   return <div className="wrapped-presentation">
-    <div className="wrapped-scene-controls">
-      <button type="button" aria-disabled={!position} aria-label="Previous scene" onClick={() => position > 0 && setPosition(position - 1)}><ArrowLeft size={17} /><span>Previous</span></button>
-      <div className="wrapped-reel-progress" role="progressbar" aria-label="Scene progress" aria-valuenow={position + 1} aria-valuemin={1} aria-valuemax={scenes.length}>
-        {scenes.map((scene, index) => <i key={scene.kind + index} data-state={index === position ? 'current' : index < position ? 'seen' : 'later'} />)}
-      </div>
-      <span className="wrapped-progress-count">{position + 1} / {scenes.length}</span>
-      <button className="wrapped-gold" type="button" onClick={last ? onContinue : () => setPosition(position + 1)}>
-        {last ? nextChapter : 'Next'} <ArrowRight size={17} />
-      </button>
-    </div>
     <div aria-live="polite"><article key={position} className={'wrapped-scene scene-' + scene.kind} data-theme={scene.theme}>
       <Scene scene={scene} onSelect={onSelect} posterProps={posterProps} Shelf={Shelf} viewerRatings={viewerRatings} motion={!reducedMotion} />
     </article></div>

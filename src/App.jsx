@@ -64,11 +64,13 @@ import { AccountPreferences, useAccountPreferences } from './AccountPreferences.
 import LoggedDatePrompt from './LoggedDatePrompt.jsx';
 import { WrappedArchiveInvite, WrappedInvite } from './WrappedInvite.jsx';
 import { LoggedDateField } from './LoggedDateField.jsx';
+import MediaActivity, { containLogDialogFocus } from './MediaActivity.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
-import { mediaActivityActions } from './media-activity.js';
+import { mediaActivityActions, mediaActivityOriginShelf } from './media-activity.js';
 import { CHRISTMAS, presentClubHome } from './home-update.js';
 import { ChristmasHat, ChristmasLights } from './ChristmasDecorations.jsx';
-import { useChristmasItems, useHomeFeatures } from './use-home-features.js';
+import { useChristmasItems, useHomeFeatures, useMediaActivityAvailability, useWrappedArchiveAvailability } from './use-home-features.js';
+import { supabaseRpc } from './supabase.js';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
 import { observeNearbyPoster, openingPosterPreloadUrl, prefersReducedData } from './poster-observer.js';
 import { matchesMediaFacets } from './media-search.js';
@@ -151,7 +153,7 @@ function shouldAutoFocusTextField() {
   return !window.matchMedia('(max-width: 580px), (hover: none) and (pointer: coarse)').matches;
 }
 
-function useEscape(onClose, active = true, keepHistoryEntry = false) {
+function useEscape(onClose, active = true, keepHistoryEntry = false, replaceHistoryEntry = false) {
   const onCloseRef = useRef(onClose);
   const activeRef = useRef(active);
   const keepHistoryEntryRef = useRef(keepHistoryEntry);
@@ -178,7 +180,10 @@ function useEscape(onClose, active = true, keepHistoryEntry = false) {
     const marker = { ...(window.history.state || {}), mediaRoomDialogEntry: dialogEntryId };
     let closedByHistory = false;
     window.clearTimeout(historyCleanupRef.current);
-    if (window.history.state?.mediaRoomDialogEntry !== dialogEntryId) window.history.pushState(marker, '', window.location.href);
+    if (window.history.state?.mediaRoomDialogEntry !== dialogEntryId) {
+      if (replaceHistoryEntry && window.history.state?.mediaRoomDialogEntry) window.history.replaceState(marker, '', window.location.href);
+      else window.history.pushState(marker, '', window.location.href);
+    }
 
     const closeFromHistory = (event) => {
       if (event.state?.mediaRoomDialogEntry === dialogEntryId || !activeRef.current) return;
@@ -226,6 +231,17 @@ function mediaSection(item) {
   if (item.type === 'game') return 'game';
   if (item.type === 'other') return 'other';
   return 'screen';
+}
+
+function createShelfInLibrary(accessToken, collectionId, library, values, lastPosition) {
+  return createShelf(accessToken, {
+    collection_id: collectionId,
+    library_id: library.id,
+    section: library.type === 'other' ? 'screen' : library.type,
+    ...values,
+    show_in_main_watchlist: library.type === 'screen' ? values.show_in_main_watchlist : false,
+    position: (lastPosition || 0) + 1000,
+  });
 }
 
 function splitMediaValues(value) {
@@ -350,7 +366,6 @@ async function openRandomMedia(pool, originShelfId, { data, prepareDetails, open
 
 const TvRoom = lazy(() => import('./tv/TvRoom.jsx'));
 const WrappedRoom = lazy(() => import('./WrappedRoom.jsx'));
-const MediaActivity = lazy(() => import('./MediaActivity.jsx'));
 const HomeFeaturesDialog = lazy(() => import('./HomeFeaturesDialog.jsx'));
 const TvCardDetails = memo(MediaCardDetails);
 
@@ -591,6 +606,7 @@ export default function App({ tv = false } = {}) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMediaId, setSelectedMediaId] = useState(null);
   const [selectedMediaOriginShelfId, setSelectedMediaOriginShelfId] = useState(null);
+  const [logItem, setLogItem] = useState(null);
   const [account, setAccount] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [featuresOpen, setFeaturesOpen] = useState(false);
@@ -703,7 +719,18 @@ export default function App({ tv = false } = {}) {
   const preferences = useAccountPreferences(accessToken, homeFeatures.enabled('account_settings'), settingsPreview);
   const itemPlacement = homeFeatures.enabled('new_item_placement') ? preferences.value.new_item_placement : 'end';
   const wrappedAvailable = Boolean(!tv && showClubHome && selectedMainWatchlistClub && accessToken && homeFeatures.enabled('wrapped_2026'));
-  const archiveAvailable = Boolean(!tv && showClubHome && selectedMainWatchlistClub && accessToken && homeFeatures.enabled('wrapped_archive'));
+  const archiveAvailable = useWrappedArchiveAvailability({
+    clubId: selectedMainWatchlistClub?.id, token: accessToken,
+    enabled: Boolean(!tv && !sharedMode && showClubHome && selectedMainWatchlistClub && homeFeatures.enabled('wrapped_archive')),
+    preview: featurePreview('wrapped_archive'),
+  });
+  const activityPreview = Boolean(homeFeatures.admin && homeFeatures.preview.media_activity);
+  const activityAvailability = useMediaActivityAvailability({
+    token: accessToken, preview: activityPreview,
+    enabled: Boolean(!tv && !sharedMode && homeFeatures.enabled('media_activity') && account?.profile?.approved_at && !account.profile.deactivated_at),
+  });
+  const activityCanRecord = activityAvailability?.recording_active === true;
+  const activityAvailable = activityCanRecord || Boolean(activityPreview && activityAvailability);
   const wrappedVisible = !tv && (wrappedDemo ? homeFeatures.admin :
     (wrappedArchive ? archiveAvailable : wrappedAvailable) && wrappedClubId === selectedMainWatchlistClub?.id);
   const openWrapped = (archive) => {
@@ -717,7 +744,10 @@ export default function App({ tv = false } = {}) {
       return;
     }
     setWrappedClubId(null);
-    requestAnimationFrame(() => document.querySelector(wrappedArchive ? '[data-wrapped-archive]' : '[data-wrapped-invite]')?.focus());
+    requestAnimationFrame(() => {
+      const invites = document.querySelectorAll(wrappedArchive ? '[data-wrapped-archive]' : '[data-wrapped-invite]');
+      [...invites].find((invite) => invite.getClientRects().length)?.focus();
+    });
   };
   const answerDatePrompt = (answer) => {
     datePrompt?.resolve(answer);
@@ -1300,6 +1330,7 @@ export default function App({ tv = false } = {}) {
     setRandomizerSelectionId(null);
     setSelectedMediaId(null);
     setSelectedMediaOriginShelfId(null);
+    setLogItem(null);
     setError('');
     const immediate = cached || collectionShell(navigationCollection, rememberedSection.current);
     dataRef.current = immediate;
@@ -1655,6 +1686,7 @@ export default function App({ tv = false } = {}) {
         setRandomizerSelectionId(null);
         setSelectedMediaId(null);
         setSelectedMediaOriginShelfId(null);
+        setLogItem(null);
         setMobileNav(false);
       }
     };
@@ -1675,6 +1707,7 @@ export default function App({ tv = false } = {}) {
     ? { ...selectedSeasonalMedia, ...loadedSeasonalDetails } : selectedSeasonalMedia);
   const openMediaDrawer = (itemId, originShelfId = null, sequence = null, randomizerSelected = false) => {
     const version = ++drawerSequenceVersion.current;
+    setLogItem(null);
     setUnavailableDetailId(null);
     setRandomizerSelectionId(randomizerSelected ? itemId : null);
     setSelectedMediaOriginShelfId(originShelfId);
@@ -1815,6 +1848,7 @@ export default function App({ tv = false } = {}) {
 
   const closeSelectedMedia = () => {
     drawerSequenceVersion.current += 1;
+    setLogItem(null);
     setRandomizerSelectionId(null);
     setSelectedMediaId(null);
     setSelectedMediaOriginShelfId(null);
@@ -1952,6 +1986,107 @@ export default function App({ tv = false } = {}) {
   const isAdminAccount = account?.profile?.role === 'admin';
   const isAdmin = isAdminAccount && viewAsAdmin && !sharedMode;
   const canReact = Boolean(!sharedMode && account?.profile?.approved_at && !account.profile.deactivated_at);
+  const canOpenLogItem = Boolean(
+    !tv && activityAvailable && canReact && data.storage === 'supabase' && ownCollection?.id === selectedMediaCollectionId
+    && selectedMedia?.database_id && !selectedMedia.deleted_at && mediaActivityActions(selectedMedia.type).length,
+  );
+  const logSourceShelf = canOpenLogItem ? mediaActivityOriginShelf(
+    selectedMedia, data.mediaShelves, selectedMediaOriginShelfId, selectedMediaCollectionId, data.mainWatchlist,
+  ) : null;
+  const logVisible = canOpenLogItem && logItem?.itemId === selectedMedia.database_id && logItem?.accountId === accountScope;
+  const logCategory = canOpenLogItem ? mediaSection(selectedMedia) : null;
+
+  const loadLogLibraries = async (draft) => {
+    setLogItem((current) => current?.key === draft.key ? { ...current, librariesLoading: true } : current);
+    try {
+      const libraries = sortLibraries(await loadCollectionLibraries({ collectionId: selectedMediaCollectionId, fresh: true, accessToken }))
+        .filter((library) => library.type === logCategory && !library.deleted_at);
+      setLogItem((current) => current?.key === draft.key ? { ...current, libraries, librariesLoading: false } : current);
+    } catch {
+      setLogItem((current) => current?.key === draft.key ? { ...current, librariesLoading: false } : current);
+    }
+  };
+  const openLogItem = (fromConfirmation = false) => {
+    if (!canOpenLogItem) return;
+    const draft = {
+      key: crypto.randomUUID(), itemId: selectedMedia.database_id, accountId: accountScope, fromConfirmation,
+      libraries: data.collectionId === selectedMediaCollectionId
+        ? sortLibraries(active(data.libraries).filter((library) => library.type === logCategory)) : [],
+      librariesLoading: true,
+    };
+    setLogItem(draft);
+    void loadLogLibraries(draft);
+  };
+  const loadLogShelves = (libraryId) => loadCompatibleShelves(selectedMediaCollectionId, [libraryId], accessToken);
+  const createLoggedShelf = async (libraryId, values) => {
+    const library = logItem.libraries.find((entry) => entry.id === libraryId);
+    if (!activityCanRecord || !library) throw new Error('Choose an available library.');
+    const shelves = await loadLogShelves(libraryId);
+    const [shelf] = await createShelfInLibrary(accessToken, selectedMediaCollectionId, library, values, shelves.at(-1)?.position);
+    if (!shelf?.id) throw new Error('The shelf was not created.');
+    const current = dataRef.current;
+    invalidateLibrary(libraryId, selectedMediaCollectionId);
+    if (current?.selectedLibrary?.id === libraryId && current.collectionId === selectedMediaCollectionId) {
+      void loadLibrary(libraryId, { collection: selectedMediaCollectionId, fresh: true, select: false }).catch(() => undefined);
+    }
+    return shelf;
+  };
+  const assignLoggedShelf = (shelfId) => supabaseRpc('save_media_activity_destination', {
+    category: logCategory, target_shelf_id: shelfId, device_preview: activityPreview,
+  }, { accessToken });
+  const saveLogItem = async ({ activity, date, removeShelfId, destinationShelfId, requestId }) => {
+    const result = await supabaseRpc('log_media_item', {
+      target_media_item_id: selectedMedia.database_id,
+      activity_type: activity,
+      occurred_on: date,
+      request_id: requestId,
+      remove_from_shelf_id: removeShelfId,
+      add_to_shelf_id: destinationShelfId,
+      device_preview: activityPreview,
+      placement_preview: placementPreview,
+    }, { accessToken });
+
+    setToast('Item logged.');
+    snapshotCache.current.delete(MAIN_WATCHLIST_ID);
+    const current = dataRef.current;
+    const libraryIds = unique([selectedMedia.library_id, result?.destination_library_id]);
+    const visibleLibraries = new Set([current?.selectedLibrary?.id, ...(current?.loadedLibraries || [])]);
+    for (const libraryId of libraryIds) invalidateLibrary(libraryId, selectedMediaCollectionId);
+    void deleteCachedSection({ accountScope, collectionId: MAIN_WATCHLIST_ID, section: 'screen', scope: mainWatchlistCacheScope });
+    if (current?.mainWatchlist) void refresh({ fresh: true, targetCollectionId: MAIN_WATCHLIST_ID });
+    else if (current?.collectionId === selectedMediaCollectionId) {
+      const reloads = libraryIds.filter((id) => visibleLibraries.has(id))
+        .map((id) => loadLibrary(id, { collection: selectedMediaCollectionId, fresh: true, select: false }));
+      void Promise.all(reloads).catch(() => setToast('Item logged. Refresh to see the latest shelf changes.'));
+    }
+    return result;
+  };
+  const confirmDeleteSelectedMedia = () => setConfirmation({
+    title: 'Move item to Bin?',
+    message: `${cleanImportedMediaTitle(selectedMedia.title)} can be restored later from the Bin.`,
+    confirmLabel: 'Move to Bin', tone: 'danger', optimistic: true,
+    logInsteadItemId: selectedMedia.database_id,
+    onConfirm: async () => {
+      const previousData = data;
+      const deletedAt = new Date().toISOString();
+      const optimisticData = { ...data, media: data.media.map((item) => item.database_id === selectedMedia.database_id ? { ...item, deleted_at: deletedAt } : item) };
+      setData(optimisticData);
+      cacheSnapshot(optimisticData, data.collectionId);
+      setRandomizerSelectionId(null);
+      setSelectedMediaId(null);
+      try {
+        await setMediaDeleted(accessToken, selectedMedia.database_id, true);
+        snapshotCache.current.delete(MAIN_WATCHLIST_ID);
+        await refreshUserHub().catch(() => null);
+        setToast(successfulBinToast(selectedMedia));
+      } catch (error) {
+        setData((currentData) => currentData?.collectionId === previousData.collectionId ? previousData : currentData);
+        cacheSnapshot(previousData, previousData.collectionId);
+        setToast('The item could not be moved to Bin.');
+        throw error;
+      }
+    },
+  });
   const canShareCollection = Boolean(account?.profile?.approved_at && !account.profile.deactivated_at && ownCollection);
   const triggerFightClubEasterEgg = (item) => {
     fightClubSequence.current?.trigger({
@@ -2198,17 +2333,8 @@ export default function App({ tv = false } = {}) {
         <MediaDrawer
           item={selectedMedia}
           tv={tv}
-          activityAccessToken={!tv && canReact && data.storage === 'supabase' && ownCollection?.id === selectedMediaCollectionId &&
-            homeFeatures.enabled('media_activity') ? accessToken : null}
-          activityPreview={featurePreview('media_activity')}
-          onActivityShelfChange={async (shelves) => {
-            snapshotCache.current.delete(MAIN_WATCHLIST_ID);
-            for (const libraryId of new Set(shelves.map((shelf) => shelf.library_id))) {
-              invalidateLibrary(libraryId, selectedMediaCollectionId);
-            }
-            await deleteCachedSection({ accountScope, collectionId: MAIN_WATCHLIST_ID, section: 'screen', scope: mainWatchlistCacheScope });
-            if (dataRef.current?.collectionId === data.collectionId) await refresh({ fresh: true });
-          }}
+          onLogItem={canOpenLogItem ? () => openLogItem() : undefined}
+          blockingDialog={Boolean(confirmation || logVisible)}
           socialAccessToken={canReact && data.storage === 'supabase' ? accessToken : null}
           detailsPending={selectedMediaNeedsDetails && unavailableDetailId !== selectedMedia.database_id}
           randomizerSelected={selectedMedia.item_id === randomizerSelectionId}
@@ -2351,10 +2477,24 @@ export default function App({ tv = false } = {}) {
           sourceCollectionTitle={selectedSourceCollectionTitle}
           canImport={!tv && canImportSelectedMedia}
           onImport={beginMediaImport}
-          onDelete={() => setConfirmation({ title: 'Move item to Bin?', message: `${cleanImportedMediaTitle(selectedMedia.title)} can be restored later from the Bin.`, confirmLabel: 'Move to Bin', tone: 'danger', optimistic: true, onConfirm: async () => { const previousData = data; const deletedAt = new Date().toISOString(); const optimisticData = { ...data, media: data.media.map((item) => item.database_id === selectedMedia.database_id ? { ...item, deleted_at: deletedAt } : item) }; setData(optimisticData); cacheSnapshot(optimisticData, data.collectionId); setRandomizerSelectionId(null); setSelectedMediaId(null); try { await setMediaDeleted(account.session.access_token, selectedMedia.database_id, true); snapshotCache.current.delete(MAIN_WATCHLIST_ID); await refreshUserHub().catch(() => null); setToast(successfulBinToast(selectedMedia)); } catch (error) { setData((currentData) => currentData?.collectionId === previousData.collectionId ? previousData : currentData); cacheSnapshot(previousData, previousData.collectionId); setToast('The item could not be moved to Bin.'); throw error; } } })}
+          onDelete={confirmDeleteSelectedMedia}
           onRestore={async () => { await setMediaDeleted(account.session.access_token, selectedMedia.database_id, false); await refresh({ fresh: true }); setToast('Media restored.'); }}
         />
       )}
+      {logVisible &&
+        <MediaActivity key={logItem.key} item={selectedMedia} title={cleanImportedMediaTitle(selectedMedia.title)}
+          sourceShelf={logSourceShelf} library={logItem.libraries.find((entry) => entry.id === (logSourceShelf?.library_id || selectedMedia.library_id))}
+          libraries={logItem.libraries} librariesLoading={logItem.librariesLoading} onRetryLibraries={() => loadLogLibraries(logItem)}
+          canRecord={activityCanRecord} replaceHistoryEntry={logItem.fromConfirmation} useDialogEscape={useEscape}
+          onClose={() => setLogItem(null)}
+          onLoad={() => supabaseRpc('get_media_activity', { target_media_item_id: selectedMedia.database_id, device_preview: activityPreview }, { accessToken, fresh: true })}
+          onSave={saveLogItem} onAssign={assignLoggedShelf} onCreateShelf={createLoggedShelf} onLoadShelves={loadLogShelves}
+          renderCreateShelf={({ library, libraries, onChangeLibrary, librariesLoading, onRetryLibraries, canCreate, pendingAssignment, onClose, onCreate }) =>
+            <CreateShelfDialog section={library?.type} terminology={library} nested library={library} libraries={libraries}
+              onChangeLibrary={onChangeLibrary} librariesLoading={librariesLoading} onRetryLibraries={onRetryLibraries}
+              canCreate={canCreate} pendingAssignment={pendingAssignment} onClose={onClose} onSave={onCreate} />}
+        />
+      }
 
       {importDraft && <AddMediaDialog
         section={importDraft.destinationSection}
@@ -2381,6 +2521,7 @@ export default function App({ tv = false } = {}) {
             setRandomizerSelectionId(null);
             setSelectedMediaId(id);
             setSelectedMediaOriginShelfId(null);
+            setLogItem(null);
           }}
         />
       )}
@@ -2422,6 +2563,8 @@ export default function App({ tv = false } = {}) {
           }}
           onManageUsers={() => { setAccountOpen(false); setAdminOpen(true); }}
           onOpenFeatures={homeFeatures.admin ? () => { setAccountOpen(false); setFeaturesOpen('release'); } : null}
+          activityDevicePreview={!tv && homeFeatures.admin && homeFeatures.permanent.media_activity && !activityCanRecord
+            ? { checked: activityPreview, onChange: (checked) => homeFeatures.setPreview({ media_activity: checked }) } : null}
           onOpenChristmas={homeFeatures.admin && activeClub ? () => { setAccountOpen(false); setFeaturesOpen('catalogue'); } : null}
           onOpenPreferences={homeFeatures.enabled('account_settings') ? () => { setAccountOpen(false); setPreferencesOpen(true); } : null}
           watchlistRequests={tv ? [] : pendingWatchlistRequests}
@@ -2477,11 +2620,16 @@ export default function App({ tv = false } = {}) {
       {preferencesVisible && <AccountPreferences preferences={preferences} features={homeFeatures} Button={Button}
         onClose={() => { setPreferencesOpen(false); setAccountOpen(true); }} />}
       {featuresVisible && <FeaturesLayer settings={homeFeatures} club={activeClub} accessToken={accessToken} catalogue={featuresOpen === 'catalogue'}
-        confirming={Boolean(confirmation)} onConfirm={setConfirmation}
+        confirming={Boolean(confirmation)} allowPublishedActivityPreview={!tv && !activityCanRecord} onConfirm={setConfirmation}
         onOpenDemo={tv ? null : () => { setFeaturesOpen(false); setWrappedDemo(true); }}
         onMetadataChange={() => setMetadataRevision((current) => current + 1)}
         onClose={() => { setFeaturesOpen(false); setAccountOpen(true); }} />}
-      {confirmation && <ConfirmDialog {...confirmation} onClose={() => setConfirmation(null)} />}
+      {confirmation && <ConfirmDialog {...confirmation} onClose={() => setConfirmation(null)}
+        sourceShelfName={confirmation.logInsteadItemId === selectedMedia?.database_id ? logSourceShelf?.name : undefined}
+        onLogInstead={confirmation.logInsteadItemId === selectedMedia?.database_id && logSourceShelf ? () => {
+          setConfirmation(null);
+          openLogItem(true);
+        } : undefined} />}
       {fightClubPrompt && <FightClubDialog prompt={fightClubPrompt} onConfirm={() => fightClubSequence.current?.confirm()} />}
       {toast && <div className="toast"><Check size={16} />{toast}</div>}
     </div>
@@ -2953,6 +3101,7 @@ function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, p
         <div className="media-search-row">
           <label className="media-search"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${sectionLabel.toLowerCase()}…`} /></label>
           <button className={cls('advanced-search-trigger', advancedFilterCount > 0 && 'active')} type="button" onClick={() => { setAdvancedSearchOpen(true); onEnsureSectionDetails?.(section).catch(() => notify('Some detailed filters could not be loaded.')); }}><SlidersHorizontal size={15} /><span>Advanced Search</span>{advancedFilterCount > 0 && <b>{advancedFilterCount}</b>}</button>
+          {showClubHome && onOpenWrapped && <WrappedInvite onOpen={onOpenWrapped} compact />}
         </div>
 
         <div className="media-action-row public-actions">
@@ -3007,14 +3156,7 @@ function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, p
         if (creatingShelfRequestRef.current) return;
         creatingShelfRequestRef.current = true;
         try {
-          const created = await createShelf(accessToken, {
-            collection_id: data.collectionId,
-            library_id: currentLibrary.id,
-            section: currentLibrary.type === 'other' ? 'screen' : currentLibrary.type,
-            ...values,
-            show_in_main_watchlist: currentLibrary.type === 'screen' ? values.show_in_main_watchlist : false,
-            position: (shelves.at(-1)?.position || 0) + 1000,
-          });
+          const created = await createShelfInLibrary(accessToken, data.collectionId, currentLibrary, values, shelves.at(-1)?.position);
           const row = created?.[0];
           if (!row?.id) throw new Error('The shelf was not created.');
           const createdShelf = {
@@ -3751,7 +3893,7 @@ function MediaCard({ item, watchlisted, shelfRank = null, showLoggedDate = false
   );
 }
 
-function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProviders = false, socialAccessToken, activityAccessToken, activityPreview, onActivityShelfChange, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canSetOwned = canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
+function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProviders = false, socialAccessToken, onLogItem, blockingDialog, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canSetOwned = canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
   const [editing, setEditing] = useState(false);
   const [optimisticOwned, setOptimisticOwned] = useState(Boolean(item.owned));
   const [posterCandidates, setPosterCandidates] = useState(null);
@@ -3773,7 +3915,7 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
   const mobileSocialOpen = !tv && mobileDrawer && socialOpen;
   const inlineSocialOpen = socialOpen && !mobileSocialOpen;
   const tvSocialOpen = tv && inlineSocialOpen;
-  useEscape(tvSocialOpen ? closeSocial : onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen);
+  useEscape(tvSocialOpen ? closeSocial : onClose, !blockingDialog && !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen);
   useLayoutEffect(() => {
     if (inlineSocialOpen || !restoreTvSocialFocus.current) return;
     restoreTvSocialFocus.current = false;
@@ -3819,7 +3961,7 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
   />;
   return (
     <div className="drawer-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="media-drawer public-drawer" role={tv || wrappedSnapshot ? 'dialog' : undefined} aria-modal={tv || wrappedSnapshot || undefined} aria-label={tv || wrappedSnapshot ? title : undefined} inert={mobileSocialOpen} aria-hidden={mobileSocialOpen || undefined}>
+      <aside className="media-drawer public-drawer" role={tv || wrappedSnapshot ? 'dialog' : undefined} aria-modal={tv || wrappedSnapshot || undefined} aria-label={tv || wrappedSnapshot ? title : undefined} inert={mobileSocialOpen || blockingDialog} aria-hidden={mobileSocialOpen || undefined}>
         <button className="close" onClick={onClose} aria-label="Close media details"><X /></button>
         <div className={cls('drawer-layout', inlineSocialOpen && 'is-showing-social')}>
           <div className="drawer-poster">
@@ -3857,14 +3999,14 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
               {hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">{item.notes}</LightweightMarkdown>}
             </div>}
             <div className="genre-row">{item.genres?.map((genre) => <span key={genre}>{genre}</span>)}</div>
-            {canOpenSocial && <button className="drawer-social-trigger" ref={socialButtonRef} type="button" aria-haspopup={!tv && mobileDrawer ? 'dialog' : undefined} onClick={() => setOpenSocialKey(socialKey)}>
-              <Users size={17} aria-hidden="true" />Social<ChevronRight size={15} aria-hidden="true" />
-            </button>}
-            {activityAccessToken && item.database_id && !item.deleted_at && mediaActivityActions(item.type).length > 0 &&
-              <Suspense fallback={null}>
-                <MediaActivity key={socialKey} item={item} accessToken={activityAccessToken} preview={activityPreview}
-                  originShelfId={originShelfId} onShelfChange={onActivityShelfChange} />
-              </Suspense>}
+            {(canOpenSocial || (!tv && onLogItem)) && <div className="drawer-feature-actions">
+              {canOpenSocial && <button className="drawer-social-trigger" ref={socialButtonRef} type="button" aria-haspopup={!tv && mobileDrawer ? 'dialog' : undefined} onClick={() => setOpenSocialKey(socialKey)}>
+                <Users size={17} aria-hidden="true" />Social<ChevronRight size={15} aria-hidden="true" />
+              </button>}
+              {!tv && onLogItem && <button className="drawer-social-trigger" type="button" aria-haspopup="dialog" data-log-item onClick={onLogItem}>
+                <BookOpen size={17} aria-hidden="true" />Log Item<ChevronRight size={15} aria-hidden="true" />
+              </button>}
+            </div>}
             {isScreenMedia && !skipWatchProviders && <WhereToWatch key={item.item_id} item={item} title={title} detailsPending={detailsPending} />}
             <div className="drawer-item-actions">
               <span className="drawer-collection-name">{sourceCollectionTitle}</span>
@@ -4205,7 +4347,7 @@ function SearchModal({ data, query, setQuery, onClose, onOpen }) {
 }
 
 
-function ConfirmDialog({ title, message, confirmLabel = 'Confirm', tone = 'default', optimistic = false, onConfirm, onClose }) {
+function ConfirmDialog({ title, message, confirmLabel = 'Confirm', tone = 'default', optimistic = false, onLogInstead, sourceShelfName, onConfirm, onClose }) {
   useEscape(onClose);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -4213,7 +4355,13 @@ function ConfirmDialog({ title, message, confirmLabel = 'Confirm', tone = 'defau
     <button className="close" onClick={onClose} aria-label="Close confirmation"><X /></button>
     <span className="eyebrow">PLEASE CONFIRM</span><h2 id="confirm-title">{title}</h2><p className="dialog-intro">{message}</p>
     {error && <p className="auth-error">{error}</p>}
-    <div className="dialog-actions"><button className="text-button" onClick={onClose} disabled={busy}>Cancel</button><Button className={tone === 'danger' ? 'confirm-danger' : ''} disabled={busy} onClick={async () => { if (optimistic) { onClose(); Promise.resolve(onConfirm()).catch(() => null); return; } setBusy(true); setError(''); try { await onConfirm(); onClose(); } catch { setError('That change could not be completed. Please try again.'); setBusy(false); } }}>{busy ? 'Working…' : confirmLabel}</Button></div>
+    <div className={cls('dialog-actions', onLogInstead && 'dialog-actions-log-instead')}>
+      {onLogInstead && sourceShelfName && <div className="confirm-log-instead">
+        <button className="drawer-social-trigger" type="button" aria-haspopup="dialog" onClick={onLogInstead} disabled={busy}><BookOpen size={15} aria-hidden="true" />Log instead</button>
+        <small>This removes from {sourceShelfName}.</small>
+      </div>}
+      <button className="text-button" onClick={onClose} disabled={busy}>Cancel</button><Button className={tone === 'danger' ? 'confirm-danger' : ''} disabled={busy} onClick={async () => { if (optimistic) { onClose(); Promise.resolve(onConfirm()).catch(() => null); return; } setBusy(true); setError(''); try { await onConfirm(); onClose(); } catch { setError('That change could not be completed. Please try again.'); setBusy(false); } }}>{busy ? 'Working…' : confirmLabel}</Button>
+    </div>
   </section></div>;
 }
 
@@ -4833,18 +4981,26 @@ function LibraryEditorDialog({ library, initialType = 'other', libraries, hasHis
   </div>;
 }
 
-function CreateShelfDialog({ section, terminology, onClose, onSave }) {
-  useEscape(onClose);
+function CreateShelfDialog({ section, terminology, nested = false, library, libraries = [], onChangeLibrary,
+  librariesLoading, onRetryLibraries, canCreate = true, pendingAssignment = false, onClose, onSave }) {
   const [name, setName] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [mainWatchlist, setMainWatchlist] = useState(false);
   const [numbered, setNumbered] = useState(false);
   const [datedItems, setDatedItems] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [changingLibrary, setChangingLibrary] = useState(false);
+  const titleId = useId();
+  const libraryId = useId();
+  const inputsLocked = saving || pendingAssignment;
+  const close = () => { if (!saving) onClose(); };
+  useEscape(close, true, saving);
   const submit = async (event) => {
     event.preventDefault();
-    if (!name.trim() || saving) return;
+    if (!name.trim() || saving || !canCreate) return;
     setSaving(true);
+    setError('');
     try {
       await onSave({
         name: name.trim(),
@@ -4853,23 +5009,39 @@ function CreateShelfDialog({ section, terminology, onClose, onSave }) {
         ...(datedItems ? { is_dated: true } : {}),
         ...(section === 'screen' ? { show_in_main_watchlist: mainWatchlist } : {}),
       });
-    } catch {
+    } catch (error) {
+      if (nested) setError(error?.message || 'The shelf could not be saved.');
       setSaving(false);
     }
   };
-  return <div className="modal-layer editor-layer" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="media-edit-dialog shelf-edit-dialog create-shelf-dialog" onSubmit={submit}>
-    <button className="close" type="button" onClick={onClose} aria-label="Close create shelf"><X /></button>
-    <span className="eyebrow">NEW SHELF</span><h2>Create a Shelf</h2><p className="dialog-intro">Organise {terminology?.plural?.toLocaleLowerCase() || 'items'} within this library.</p>
-    <label>Shelf name<input autoFocus={shouldAutoFocusTextField()} value={name} maxLength="100" onChange={(event) => setName(event.target.value)} required /></label>
-    <label>Subtitle <span className="field-hint">Optional</span><input value={subtitle} maxLength="180" onChange={(event) => setSubtitle(event.target.value)} placeholder="Add a short note beneath this shelf title" /></label>
+  return <div className={cls('modal-layer editor-layer', nested && 'log-item-nested-layer')} onMouseDown={(event) => event.target === event.currentTarget && close()}><form className="media-edit-dialog shelf-edit-dialog create-shelf-dialog" role={nested ? 'dialog' : undefined} aria-modal={nested || undefined} aria-labelledby={titleId} onKeyDown={nested ? containLogDialogFocus : undefined} onSubmit={submit}>
+    <button className="close" type="button" onClick={close} disabled={saving} autoFocus={nested && !shouldAutoFocusTextField()} aria-label="Close create shelf"><X /></button>
+    <span className="eyebrow">NEW SHELF</span><h2 id={titleId}>Create a Shelf</h2><p className="dialog-intro">Organise {terminology?.plural?.toLocaleLowerCase() || 'items'} within this library.</p>
+    {nested && <div className="log-item-library">
+      {library ? changingLibrary ? <label htmlFor={libraryId}>Library<select autoFocus={shouldAutoFocusTextField()} id={libraryId} value={library.id} disabled={inputsLocked}
+        onChange={(event) => onChangeLibrary(event.target.value)}>
+        {libraries.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+      </select></label> : <>
+        <div><span>Library</span><strong>{library.name}</strong></div>
+        {libraries.length > 1 && <button className="text-button" type="button" onClick={() => setChangingLibrary(true)} disabled={inputsLocked}>Change Library</button>}
+      </> : <p className="shelf-picker-state" role="status">{librariesLoading ? 'Loading libraries…' : 'No compatible libraries could be loaded.'}
+        {!librariesLoading && onRetryLibraries && <button className="text-button" type="button" onClick={onRetryLibraries}>Try again</button>}
+      </p>}
+    </div>}
+    <label>Shelf name<input autoFocus={shouldAutoFocusTextField()} value={name} readOnly={inputsLocked} maxLength="100" onChange={(event) => setName(event.target.value)} required /></label>
+    <label>Subtitle <span className="field-hint">Optional</span><input value={subtitle} readOnly={inputsLocked} maxLength="180" onChange={(event) => setSubtitle(event.target.value)} placeholder="Add a short note beneath this shelf title" /></label>
     <ShelfOptions
       numbered={numbered} onNumberedChange={setNumbered}
       datedItems={datedItems} onDatedItemsChange={setDatedItems}
       mainWatchlist={mainWatchlist} onMainWatchlistChange={section === 'screen' ? setMainWatchlist : undefined}
-      disabled={saving}
+      disabled={inputsLocked}
     />
     <small className="character-count">{subtitle.length} / 180</small>
-    <div className="dialog-actions"><button className="text-button" type="button" onClick={onClose} disabled={saving}>Cancel</button><Button type="submit" icon={Plus} disabled={!name.trim() || saving}>{saving ? 'Creating…' : 'Create Shelf'}</Button></div>
+    {error && <p className="auth-error" role="alert">{error}</p>}
+    {nested && library && !canCreate && <p className="log-item-note">Shelf setup becomes available when logging opens.</p>}
+    <div className="dialog-actions"><button className="text-button" type="button" onClick={onClose} disabled={saving}>Cancel</button><Button type="submit" icon={pendingAssignment ? Check : Plus} disabled={!name.trim() || saving || !canCreate}>
+      {pendingAssignment ? saving ? 'Assigning…' : 'Assign Shelf' : saving ? 'Creating…' : 'Create Shelf'}
+    </Button></div>
   </form></div>;
 }
 
@@ -4922,7 +5094,7 @@ function FeaturesLayer(props) {
   return <Suspense fallback={null}><HomeFeaturesDialog {...props} Button={Button} /></Suspense>;
 }
 
-function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, onManageUsers, onOpenFeatures, onOpenChristmas, onOpenPreferences, watchlistRequests = [], collaborationNotifications = [], onOpenWatchlistRequest, onOpenCollaboration, viewAsAdmin, onViewAsAdminChange, onAccountUpdated, notify }) {
+function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, onManageUsers, onOpenFeatures, onOpenChristmas, onOpenPreferences, activityDevicePreview, watchlistRequests = [], collaborationNotifications = [], onOpenWatchlistRequest, onOpenCollaboration, viewAsAdmin, onViewAsAdminChange, onAccountUpdated, notify }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -5014,6 +5186,8 @@ function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, 
             {watchlistRequests.length > 0 && <AccountWatchlistRequests requests={watchlistRequests} openingRequestId={openingRequestId} onOpen={openAccountWatchlistRequest} />}
             {collaborationNotifications.length > 0 && <AccountShelfCollaborations notifications={collaborationNotifications} onOpen={onOpenCollaboration} />}
             {!tv && account.profile?.role === 'admin' && <label className="admin-view-toggle"><input type="checkbox" checked={viewAsAdmin} onChange={(event) => onViewAsAdminChange(event.target.checked)} /><span><b>View as Admin</b><small>Turn on administrator controls and the full collection view.</small></span></label>}
+            {activityDevicePreview && <label className="admin-view-toggle"><input type="checkbox" checked={activityDevicePreview.checked}
+              onChange={(event) => activityDevicePreview.onChange(event.target.checked)} /><span><b>Preview Media Activity</b><small>Open Log Item on this device before recording begins.</small></span></label>}
             <button className="account-settings-toggle" type="button" onClick={() => { setSettingsOpen((current) => !current); setError(''); }}>{settingsOpen ? 'Hide account settings' : 'Display name & password'}</button>
             {settingsOpen && <form className="account-settings" onSubmit={async (event) => { event.preventDefault(); setSubmitting(true); setError(''); try { let profile = account.profile; if (nextDisplayName.trim() !== account.profile.display_name) profile = await updateDisplayName(account.session.access_token, nextDisplayName.trim()); if (nextPassword) { if (nextPassword.length < 8) throw new Error('short-password'); await updatePassword(account.session.access_token, nextPassword); setNextPassword(''); } await onAccountUpdated(profile); } catch (settingsError) { setError(settingsError?.message === 'short-password' ? 'Use at least 8 characters for the new password.' : 'Those account settings could not be saved. Apply the latest Supabase migration and try again.'); } finally { setSubmitting(false); } }}>
               <label>Display name<input value={nextDisplayName} minLength="2" maxLength="80" onChange={(event) => setNextDisplayName(event.target.value)} required /></label>

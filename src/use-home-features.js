@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay } from './home-update.js';
 import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
+import { nextActivityAvailabilityCheck } from './media-activity.js';
 
 const EMPTY = Object.freeze({});
 const NO_ITEMS = Object.freeze([]);
@@ -124,6 +125,56 @@ export function useChristmasItems({ clubId, token, enabled, revision }) {
     return () => { active = false; };
   }, [key, clubId, token, enabled, revision]);
   return result?.key === key ? result.items : NO_ITEMS;
+}
+
+function useFeatureAvailability(rpc, { token, enabled, preview, clubId }, nextCheck) {
+  const [result, setResult] = useState(null);
+  const scope = useMemo(() => ({ token, preview, clubId, enabled }), [token, preview, clubId, enabled]);
+
+  useEffect(() => {
+    if (!enabled || !token) return;
+    let active = true;
+    let pending = false;
+    let timer;
+    const refresh = async () => {
+      clearTimeout(timer);
+      if (pending || document.hidden) return;
+      pending = true;
+      let value = null;
+      try {
+        value = await supabaseRpc(rpc, {
+          device_preview: preview,
+          ...(clubId ? { target_club_id: clubId } : {}),
+        }, { accessToken: token, fresh: true });
+      } catch { /* A feature without confirmed availability stays hidden. */ }
+      finally { pending = false; }
+      if (!active) return;
+      setResult({ scope, value });
+      const delay = nextCheck(value);
+      if (delay != null) timer = setTimeout(refresh, delay);
+    };
+    void refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [rpc, scope, token, enabled, preview, clubId, nextCheck]);
+
+  return result?.scope === scope ? result.value : null;
+}
+
+const nextArchiveCheck = () => 60_000;
+
+export function useWrappedArchiveAvailability(options) {
+  return useFeatureAvailability('has_accessible_wrapped_archive', options, nextArchiveCheck) === true;
+}
+
+export function useMediaActivityAvailability(options) {
+  return useFeatureAvailability('get_media_activity_availability', options, nextActivityAvailabilityCheck);
 }
 
 export function updateChristmasMetadata(token, clubId) {

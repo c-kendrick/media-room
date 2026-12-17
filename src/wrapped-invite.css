@@ -18,6 +18,7 @@
 .wrapped-invite:is(:hover, :focus-visible) { color: #fff3d5; border-color: #b77c51; box-shadow: inset 0 1px #ffffff3b, 0 4px 10px #4b2e2940; }
 .wrapped-invite:focus-visible { outline: 2px solid #884937; outline-offset: 3px; }
 .wrapped-invite strong { font: 700 21px/1.1 var(--brand-serif); white-space: nowrap; }
+.wrapped-invite-compact { display: none; }
 .wrapped-home-invites { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .wrapped-archive-invite {
   display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: .45rem .7rem;
@@ -32,7 +33,19 @@
 }
 @media (max-width: 720px) {
   .wrapped-home-heading { align-items: stretch; flex-direction: column; gap: .5rem; }
-  .wrapped-invite { align-self: flex-start; }
+  .main-watchlist-page .media-command-heading { margin-bottom: 8px; padding-bottom: 0; border-bottom: 0; }
+  .main-watchlist-page .wrapped-home-invites > .wrapped-invite,
+  .main-watchlist-page .wrapped-home-invites:not(:has(.wrapped-archive-invite)) { display: none; }
+  .main-watchlist-page .media-search-row { grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; }
+  .main-watchlist-page .media-search-row > .media-search { height: 44px !important; padding-inline: 8px; gap: 6px; }
+  .main-watchlist-page .media-search-row > .media-search input { padding-inline: 0; }
+  .main-watchlist-page .media-search-row > .advanced-search-trigger { width: 44px; height: 44px; }
+  .main-watchlist-page .media-search-row > .wrapped-invite-compact {
+    display: inline-flex;
+    grid-area: 1 / 3;
+    padding-inline: clamp(7px, 2.4vw, 12px);
+  }
+  .wrapped-invite-compact strong { font-size: clamp(13px, 4vw, 17px); }
 }
 .home-feature-row.preference-options { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: .4rem; border: 0; border-bottom: 1px solid #d9cebd; padding: .5rem 0 .85rem; margin: 0; }
 .preference-options legend { font-weight: 650; padding: 0; }
