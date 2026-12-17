@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ImageDown, Trophy } from 'lucide-react';
 import { wrappedValue } from './wrapped-model.js';
-import { awardEvidence, selectArtwork, viewMetric } from './wrapped-programme.js';
+import { awardEvidence, awardGroups, memberContributions, selectArtwork, viewMetric } from './wrapped-programme.js';
 
 export function Coverage({ coverage }) {
   if (!coverage) return null;
@@ -125,25 +125,42 @@ const yearbookPages = {
     art: ['history.fresh_films', 'history.films', 'club.viewing.unique'] },
   ratings: { title: 'Everyone’s a critic', ids: ['rating.count', 'rating.mean', 'rating.five_stars', 'rating.viewing', 'club.pooled_rating', 'club.member_rating'],
     art: ['rating.five_stars', 'rating.count'] },
-  worlds: { title: 'Beyond cinema', ids: ['catalogue.books', 'history.books', 'catalogue.games', 'history.games', 'catalogue.owned', 'club.books', 'club.games'],
-    art: ['history.books', 'history.games', 'catalogue.books', 'catalogue.games', 'club.books', 'club.games'] },
+  reading: { title: 'Between the covers', ids: ['catalogue.books', 'history.books', 'book.owned', 'book.five_stars', 'book.queue', 'club.books', 'club.read'],
+    art: ['book.five_stars', 'history.books', 'catalogue.books', 'club.read', 'club.books'], group: 'authors', comparison: ['history.books', 'catalogue.books'] },
+  gaming: { title: 'Press continue', ids: ['catalogue.games', 'history.games', 'game.owned', 'game.five_stars', 'game.queue', 'club.games', 'club.played'],
+    art: ['game.five_stars', 'history.games', 'catalogue.games', 'club.played', 'club.games'], group: 'platforms', comparison: ['history.games', 'catalogue.games'] },
   watchlist: { title: 'Unfinished business', ids: ['watchlist.unique', 'watchlist.runtime', 'watchlist.loved', 'watchlist.priority', 'watchlist.both', 'club.watchlist', 'club.watchlist.virtual', 'club.watchlist.explicit', 'club.watchlist.runtime'],
     art: ['watchlist.priority', 'watchlist.unique', 'club.watchlist'] },
-  awards: { title: 'Club awards', ids: [] },
+  ...Object.fromEntries(Object.entries(awardGroups).map(([group, title]) => ['awards-' + group, { title, awardGroup: group }])),
 };
 
 function getYearbook(model, subject, page) {
   const theme = yearbookPages[page];
-  if (page === 'awards') return { summary: [], rows: model.awards.slice(0, 6).map((award) => ({
+  const awards = model.awards.filter((award) => award.group === theme.awardGroup);
+  if (theme.awardGroup) return { summary: [], rows: awards.map((award) => ({
     id: award.name, label: award.name, text: award.winners.join(' / '), evidence: awardEvidence(award), titles: award.titles ?? [],
-  })), artwork: selectArtwork(model.awards.flatMap((award) => award.titles ?? []), 4) };
+  })), artwork: selectArtwork(awards.flatMap((award) => award.titles ?? []), 4) };
   const rows = theme.ids.map((id) => viewMetric(subject, id)).filter((row) => row?.value != null).slice(0, 7);
   const subjectAwards = subject === model ? model.awards.filter((award) => award.titles?.length)
-    : model.awards.filter((award) => !award.titles?.length && award.winners.includes(subject.name));
+    : model.awards.filter((award) => award.winnerIds?.includes(subject.id));
   const summary = page === 'overview' ? [
     { name: subject.personality?.[0] ?? 'The founding members', text: subject.personality?.[1] ?? model.people.map((person) => person.name).join(' · ') },
-    ...subjectAwards.slice(0, 1).map((award) => ({ name: award.name, text: subject === model ? award.winners.join(' / ') : awardEvidence(award) })),
+    ...subjectAwards.slice(0, 1).map((award) => ({ name: award.name,
+      text: subject === model ? award.winners.join(' / ') + ' · ' + awardEvidence(award) : awardEvidence(award) })),
   ] : [];
+  const group = subject[theme.group]?.[0];
+  if (group) summary.push({ name: group.label, text: wrappedValue(group.value) + (page === 'reading' ? ' books in the collection' : ' games on this platform') });
+  if (theme.comparison) {
+    const [logged, collected] = theme.comparison.map((id) => memberContributions(model, id));
+    const members = logged.length > 1 && logged[0].value > 0 ? logged : collected;
+    const member = subject === model ? members[0] : members.find((row) => row.memberId === subject.id);
+    if (members.length > 1 && member?.value > 0) {
+      summary.push({
+        name: subject === model ? members.filter((row) => row.rank === 1).map((row) => row.name).join(' / ') : (member.tied ? 'Tied ' : '') + '#' + member.rank + ' in the club',
+        text: member.label + ' · ' + Math.round(member.share) + '% of the eligible members’ total' + (subject === model && member.tied ? ' each' : ''),
+      });
+    }
+  }
   const artwork = theme.art?.flatMap((id) => selectArtwork(viewMetric(subject, id)?.titles ?? [], 3))
     ?? [...subjectAwards.flatMap((award) => award.titles ?? []), ...subject.types.flatMap((type) => selectArtwork(type.titles, 2))];
   const fallback = page === 'ratings' && subject === model ? model.shared.map(({ item }) => item) : [];
@@ -157,7 +174,7 @@ const coverageText = (row) => {
   return (eligible == null ? observed : observed + ' of ' + eligible) + ' ' + label;
 };
 
-async function renderYearbookImage({ layout, title, theme, year, rows, summary, artwork, mix, sample }) {
+async function renderYearbookImage({ layout, title, theme, isAwards, year, rows, summary, artwork, mix, sample }) {
   const canvas = document.createElement('canvas');
   canvas.width = layout === 'portrait' ? 1000 : 1440;
   canvas.height = layout === 'landscape' ? 940 : layout === 'square' ? 1440 : 1350;
@@ -170,7 +187,6 @@ async function renderYearbookImage({ layout, title, theme, year, rows, summary, 
   const cell = content / columns;
   const rowHeight = layout === 'landscape' ? 105 : 119;
   const headerHeight = layout === 'landscape' ? 210 : 250;
-  const isAwards = theme === yearbookPages.awards.title;
   const draw = (value, x, y, size, family, colour, measure = content) => {
     ctx.fillStyle = colour;
     ctx.font = size + 'px ' + family;
@@ -276,7 +292,8 @@ export function Yearbook({ model, club, onFinish, clean, setClean, sample, showT
   const [exporting, setExporting] = useState(false);
   const subject = subjects.find((entry) => entry.id === subjectId) || subjects[0];
   const { rows, summary, artwork } = getYearbook(model, subject.data, page);
-  const bookTitle = page === 'awards' || subject.data === model ? club.name : subject.data.name;
+  const isAwards = Boolean(yearbookPages[page].awardGroup);
+  const bookTitle = isAwards || subject.data === model ? club.name : subject.data.name;
   const theme = yearbookPages[page].title;
   const mix = page === 'overview' ? subject.data.types.map((entry, index) => ({ ...entry, colour: colours[index % colours.length] })) : [];
 
@@ -284,7 +301,7 @@ export function Yearbook({ model, club, onFinish, clean, setClean, sample, showT
     setExporting(true);
     setMessage('');
     try {
-      const { blob, missingArtwork } = await renderYearbookImage({ layout, title: bookTitle, theme, year: model.year, rows, summary, artwork, mix, sample });
+      const { blob, missingArtwork } = await renderYearbookImage({ layout, title: bookTitle, theme, isAwards, year: model.year, rows, summary, artwork, mix, sample });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -300,12 +317,13 @@ export function Yearbook({ model, club, onFinish, clean, setClean, sample, showT
   };
   return <div className={'wrapped-inner wrapped-yearbook' + (clean ? ' is-clean' : '')}>
     {!clean && <div className="wrapped-yearbook-tools">
-      <h2>The Yearbook</h2>
+      <h2 className="wrapped-sr-only">The Yearbook</h2>
       <div className="wrapped-yearbook-controls">
         <div className="wrapped-controls">
-          <label>Edition<select aria-label="Yearbook edition" value={subjectId} disabled={page === 'awards'} onChange={(event) => setSubjectId(event.target.value)}>{subjects.map((entry) =>
+          <label>Edition<select aria-label="Yearbook edition" value={isAwards ? 'club' : subjectId} disabled={isAwards} onChange={(event) => setSubjectId(event.target.value)}>{subjects.map((entry) =>
             <option key={entry.id} value={entry.id}>{entry.title}</option>)}</select></label>
-          <label>Page<select aria-label="Yearbook page" value={page} onChange={(event) => setPage(event.target.value)}>{Object.entries(yearbookPages).map(([id, entry]) =>
+          <label>Page<select aria-label="Yearbook page" value={page} onChange={(event) => setPage(event.target.value)}>{Object.entries(yearbookPages)
+            .filter(([, entry]) => !entry.awardGroup || model.awards.some((award) => award.group === entry.awardGroup)).map(([id, entry]) =>
             <option key={id} value={id}>{entry.title}</option>)}</select></label>
           <label>Layout<select aria-label="Yearbook layout" value={layout} onChange={(event) => setLayout(event.target.value)}>
             <option value="portrait">Portrait</option><option value="landscape">Landscape</option><option value="square">Square</option>
@@ -324,7 +342,7 @@ export function Yearbook({ model, club, onFinish, clean, setClean, sample, showT
       <header className="wrapped-book-cover"><p className="wrapped-kicker">Kit Media Room / Wrapped {model.year}</p>
         <h3>{bookTitle}</h3><p className="wrapped-book-subtitle">{theme}</p><span aria-hidden="true">{model.year}</span></header>
       <div className="wrapped-book-body">
-        <div className={'wrapped-book-metrics' + (page === 'awards' ? ' is-awards' : '')}>{rows.map((row) => {
+        <div className={'wrapped-book-metrics' + (isAwards ? ' is-awards' : '')}>{rows.map((row) => {
           const Metric = !clean && row.titles.length ? 'button' : 'div';
           const props = Metric === 'button' ? { type: 'button', onClick: (event) => showTitles(row.label, row.titles, event.currentTarget) } : {};
           return <Metric key={row.id} {...props}><strong>{rowValue(row)}</strong><span>{row.label}</span>
@@ -350,6 +368,6 @@ export function Yearbook({ model, club, onFinish, clean, setClean, sample, showT
       </div>
     </article>
     {clean ? <button ref={exitScreenshot} type="button" className="wrapped-clean-exit" onClick={() => setClean(false)}>Exit screenshot view</button>
-      : <div className="wrapped-explorer-end"><button type="button" onClick={onFinish}>Back to cover <ArrowRight size={16} /></button></div>}
+      : <div className="wrapped-explorer-end"><button type="button" onClick={onFinish}>Exit Wrapped <ArrowRight size={16} /></button></div>}
   </div>;
 }

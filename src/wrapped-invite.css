@@ -1,20 +1,15 @@
 .wrapped-home-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-width: 0; width: 100%; }
 .wrapped-invite {
-  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 11px;
+  display: flex; align-items: center; min-height: 44px; padding: 5px 11px;
   color: var(--brand-brown); background: #fffaf3; border: 1px solid #ccb5a1; border-radius: 5px;
   text-align: left; cursor: pointer;
 }
 .wrapped-invite:hover { background: #f1e6d8; border-color: #a67c60; }
 .wrapped-invite:focus-visible { outline: 2px solid var(--brand-brown); outline-offset: 2px; }
 .wrapped-invite strong { font: 700 21px/1 var(--brand-serif); white-space: nowrap; }
-.wrapped-invite-mark { display: grid; place-items: center; }
-.wrapped-invite-mark svg { width: 17px; height: 17px; stroke-width: 1.55; }
-.wrapped-invite-action { display: flex; align-items: center; gap: 4px; margin-left: .3rem; font: 600 11px/1.1 system-ui, sans-serif; white-space: nowrap; }
-.tv-wrapped-entry { border-inline-start: 2px solid #a67c60 !important; }
 @media (max-width: 720px) {
   .wrapped-home-heading { align-items: stretch; flex-direction: column; gap: .5rem; }
   .wrapped-invite { justify-content: flex-start; }
-  .wrapped-invite-action { margin-left: auto; }
 }
 .home-feature-row.preference-options { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: .4rem; border: 0; border-bottom: 1px solid #d9cebd; padding: .5rem 0 .85rem; margin: 0; }
 .preference-options legend { font-weight: 650; padding: 0; }

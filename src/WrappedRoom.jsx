@@ -1,19 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, ChartNoAxesCombined, Film, Play, Settings2, Trophy, UsersRound, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Play, Settings2, X } from 'lucide-react';
 import { supabaseRpc } from './supabase.js';
 import { buildWrappedModel, wrappedValue } from './wrapped-model.js';
-import { directionalTarget } from './tv/navigation.js';
 import { Bars, Columns, Coverage, Donut, GenreTiles, Leaderboard, RatingsHistogram, Timeline, Yearbook } from './WrappedGraphics.jsx';
-import { Poster, Presentation, ProgrammeHero, VirtualShelf } from './WrappedPresentation.jsx';
-import { awardEvidence, clubScenes, distinctTitles, personalScenes, selectArtwork, sharedShelves, viewMetric } from './wrapped-programme.js';
+import { Poster, Presentation, ProgrammeHero } from './WrappedPresentation.jsx';
+import { clubScenes, distinctTitles, personalScenes, selectArtwork, viewMetric } from './wrapped-programme.js';
 import WrappedConfiguration from './WrappedConfiguration.jsx';
 import './wrapped-room.css';
 
 const chapters = [
-  { id: 'personal', label: 'Your Year', icon: Film },
-  { id: 'club', label: 'The Club’s Year', icon: UsersRound },
-  { id: 'explorer', label: 'Behind the Numbers', icon: ChartNoAxesCombined },
-  { id: 'yearbook', label: 'The Yearbook', icon: BookOpen },
+  { id: 'personal', label: 'Your Year' },
+  { id: 'club', label: 'The Club’s Year' },
+  { id: 'explorer', label: 'Behind the Numbers' },
+  { id: 'yearbook', label: 'The Yearbook' },
 ];
 
 function TitleList({ selection, posterProps, onClose }) {
@@ -65,13 +64,15 @@ function ViewingCalendar({ rows, onSelect }) {
 }
 
 function metricScope(row, group) {
+  if (group === 'reading') return ['catalogue.books', 'history.books'].includes(row.id) || row.id.startsWith('book.');
+  if (group === 'gaming') return ['catalogue.games', 'history.games'].includes(row.id) || row.id.startsWith('game.');
   const prefixes = { cinema: ['history'], critics: ['rating'], watchlist: ['watchlist', 'reaction'], collection: ['catalogue'] };
   return (prefixes[group] || []).some((prefix) => row.id.startsWith(prefix + '.'));
 }
 
-function Explorer({ model, club, onContinue, showTitles, initialGroup, posterProps }) {
+function Explorer({ model, club, onContinue, showTitles }) {
   const [subjectId, setSubjectId] = useState('club');
-  const [group, setGroup] = useState(initialGroup);
+  const [group, setGroup] = useState('collection');
   const [sort, setSort] = useState('value');
   const [category, setCategory] = useState('all');
   const [comparisonId, setComparisonId] = useState('catalogue.unique');
@@ -83,30 +84,32 @@ function Explorer({ model, club, onContinue, showTitles, initialGroup, posterPro
     return { ...row, value: titles.length, titles };
   }).filter(visible);
   const metrics = subject ? subject.metrics.filter((row) => metricScope(row, group)) : model.metrics.filter((row) =>
-    ({ collection: ['unique', 'records', 'loves', 'explicit_stamps', 'books', 'games'], cinema: ['viewing', 'viewing.unique', 'runtime'],
+    ({ collection: ['unique', 'records', 'loves', 'explicit_stamps', 'books', 'games'], cinema: ['viewing', 'television', 'viewing.unique', 'runtime'],
+      reading: ['books', 'read'], gaming: ['games', 'played'],
       critics: ['pooled_rating', 'member_rating'], watchlist: ['watchlist', 'watchlist.runtime', 'watchlist.virtual', 'watchlist.explicit'] })[group]?.includes(row.id.slice(5)));
   const comparisons = model.people.map((person) => ({ ...viewMetric(person, comparisonId), label: person.name, source: person.id }))
     .sort((a, b) => sort === 'name' ? a.label.localeCompare(b.label) : (b.value ?? -1) - (a.value ?? -1) || a.label.localeCompare(b.label));
   const average = model.averages[comparisonId];
   const histories = (subject ? [subject] : model.people).filter((person) => person.history.length);
   return <div className="wrapped-inner wrapped-explorer">
-    <header className="wrapped-explorer-title"><h2>Behind the Numbers</h2>
-      <p>Compare the club’s collections, viewing logs and tastes. Select a statistic to see the works behind it.</p></header>
-    <div className="wrapped-explorer-topics" role="group" aria-label="Statistic categories">
-      {Object.entries({ collection: 'Collections', cinema: 'Viewing', critics: 'Ratings', watchlist: 'Watchlists',
-        comparisons: 'Member comparisons', awards: 'Awards' }).map(([id, label]) =>
-        <button key={id} type="button" aria-pressed={group === id} onClick={() => setGroup(id)}>{label}</button>)}
-    </div>
-    <div className="wrapped-controls">
-      {group !== 'awards' && group !== 'comparisons' && <label>Edition<select aria-label="Edition" value={subjectId} onChange={(event) => { setSubjectId(event.target.value); }}>
-        <option value="club">{club.name}</option>
-        {model.personal && <option value="personal">Your Year</option>}
-        {model.people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-      </select></label>}
-      {group === 'collection' && <label>Chart category<select aria-label="Chart category" value={category} onChange={(event) => setCategory(event.target.value)}>
-        <option value="all">All media</option><option value="film">Film</option><option value="television">Television</option>
-        <option value="book">Books</option><option value="game">Games</option><option value="other">Other</option>
-      </select></label>}
+    <h2 className="wrapped-sr-only">Behind the Numbers</h2>
+    <div className="wrapped-explorer-toolbar">
+      <div className="wrapped-explorer-topics" role="group" aria-label="Statistic categories">
+        {Object.entries({ collection: 'Collections', cinema: 'Film & TV', reading: 'Books', gaming: 'Games', critics: 'Ratings', watchlist: 'Watchlists',
+          comparisons: 'Member comparisons' }).map(([id, label]) =>
+          <button key={id} type="button" aria-pressed={group === id} onClick={() => setGroup(id)}>{label}</button>)}
+      </div>
+      {group !== 'comparisons' && <div className="wrapped-controls">
+        <label>Edition<select aria-label="Edition" value={subjectId} onChange={(event) => setSubjectId(event.target.value)}>
+          <option value="club">{club.name}</option>
+          {model.personal && <option value="personal">Your Year</option>}
+          {model.people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        </select></label>
+        {group === 'collection' && <label>Chart category<select aria-label="Chart category" value={category} onChange={(event) => setCategory(event.target.value)}>
+          <option value="all">All media</option><option value="film">Film</option><option value="television">Television</option>
+          <option value="book">Books</option><option value="game">Games</option><option value="other">Other</option>
+        </select></label>}
+      </div>}
     </div>
     {metrics?.length > 0 && <div className="wrapped-metric-list">{metrics.map((row) => {
       const details = <><span>{row.label}</span><strong>{wrappedValue(row.value, row.unit)}</strong><Coverage coverage={row.coverage} /></>;
@@ -140,8 +143,14 @@ function Explorer({ model, club, onContinue, showTitles, initialGroup, posterPro
       <section><h3>Shared ratings</h3><p>At least two members rated each work.</p><Bars rows={model.shared.map(({ item, average, sample }) =>
         ({ label: item.title, value: average, display: wrappedValue(average, 'stars') + ' · ' + sample, titles: [item] }))} onSelect={showTitles} /></section>
     </div>}
-    {group === 'critics' && sharedShelves(model).map((collection) => <VirtualShelf key={collection.label}
-      collection={collection} limit={6} posterProps={posterProps} onSelect={showTitles} />)}
+    {(group === 'reading' || group === 'gaming') && <div className="wrapped-chart-grid">
+      <section><h3>{group === 'reading' ? 'Authors' : 'Platforms'}</h3>
+        <Bars rows={(subject || model)[group === 'reading' ? 'authors' : 'platforms']} onSelect={showTitles} /></section>
+      <section><h3>{group === 'reading' ? 'Reading logs by member' : 'Play logs by member'}</h3>
+        <Leaderboard rows={(subject ? [subject] : model.people).map((person) => ({
+          ...viewMetric(person, group === 'reading' ? 'history.books' : 'history.games'), label: person.name, source: person.id,
+        }))} average={model.averages[group === 'reading' ? 'history.books' : 'history.games']} onSelect={showTitles} /></section>
+    </div>}
     {group === 'watchlist' && <section className="wrapped-watchlist"><h3>Most anticipated in the Topmost Watchlist</h3>
       <p>Interest counts each contributing member once. Priority Stamps are explicit. Virtual Stamps come from shared included watchlists.</p>
       <Bars rows={model.topmost.map((item) => ({ label: item.title, value: item.interest, titles: [item] }))} onSelect={showTitles} />
@@ -172,16 +181,11 @@ function Explorer({ model, club, onContinue, showTitles, initialGroup, posterPro
         </tr>)}</tbody>
       </table></div>
     </>}
-    {group === 'awards' && <div className="wrapped-awards">{model.awards.map((award) => <article key={award.name}>
-      {award.titles?.length ? <Poster item={award.titles[0]} {...posterProps} caption={false} /> : <Trophy size={28} />}
-      <h3>{award.name}</h3><strong>{award.winners.join(' / ')}</strong><p>{awardEvidence(award)}</p>
-      {award.titles?.length > 1 && <button type="button" onClick={(event) => showTitles(award.name, award.titles, event.currentTarget)}>All winning titles</button>}
-    </article>)}</div>}
     <div className="wrapped-explorer-end"><button className="wrapped-gold" type="button" onClick={onContinue}>The Yearbook <ArrowRight size={17} /></button></div>
   </div>;
 }
 
-export default function WrappedRoom({ club, viewerId, accessToken, preview, admin, tv, onClose, sample, PosterImage, renderDetails }) {
+export default function WrappedRoom({ club, viewerId, accessToken, preview, admin, onClose, sample, PosterImage, renderDetails }) {
   const root = useRef(null);
   const sampleRequest = useRef(null);
   const scope = useRef(null);
@@ -192,7 +196,6 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
   const [selection, setSelection] = useState(null);
   const [detail, setDetail] = useState(null);
   const [clean, setClean] = useState(false);
-  const [explorerGroup, setExplorerGroup] = useState('collection');
   const [result, setResult] = useState(null);
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -201,13 +204,10 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
   const displayClub = sample ? { name: result?.clubName || 'The Fictional Film Society' } : club;
   const chapter = chapters.find((entry) => entry.id === view);
   const scenes = useMemo(() => result && ({
-    personal: personalScenes(result.personal, result.year), club: clubScenes(result, displayClub.name),
+    personal: personalScenes(result.personal, result.year, result.shared), club: clubScenes(result, displayClub.name),
   }), [result, displayClub.name]);
   const cover = useMemo(() => selectArtwork(result?.works ?? [], 6), [result]);
-  const openChapter = (id, group = 'collection') => {
-    setExplorerGroup(group);
-    setView(id);
-  };
+  const openChapter = setView;
   const closeView = () => {
     if (view === 'landing') { onClose(); return; }
     if (configurationChanged) {
@@ -218,8 +218,7 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
     setView('landing');
   };
   const start = () => { setPositions({ personal: 0, club: 0 }); setView('personal'); };
-  const showTitles = (label, titles, trigger, group) => {
-    if (group) { openChapter('explorer', group); return; }
+  const showTitles = (label, titles, trigger) => {
     const works = distinctTitles(titles);
     if (!works.length) return;
     shelfTrigger.current = trigger || document.activeElement;
@@ -275,38 +274,22 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
     const handleKeys = (event) => {
       if (!node) return;
       const active = document.activeElement;
-      const back = ['Escape', 'BrowserBack', 'GoBack'].includes(event.key)
-        || (tv && event.key === 'Backspace' && !active?.matches('input, textarea')) || [461, 10009].includes(event.keyCode);
-      if (back) {
+      if (event.key === 'Escape') {
         if (detail) closeDetails();
         else if (selection) closeTitles();
         else if (clean) setClean(false);
-        else closeView();
+        else if (view === 'configuration') closeView();
+        else onClose();
         event.preventDefault();
         event.stopImmediatePropagation();
         return;
       }
-      const arrow = tv && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key);
-      if (event.key !== 'Tab' && !arrow) return;
-      if (arrow && ['SELECT', 'INPUT'].includes(active?.tagName)) return;
+      if (event.key !== 'Tab') return;
       const area = scope.current || node;
       const controls = [...area.querySelectorAll('button:not(:disabled), select, input, a[href]')]
         .filter((entry) => !entry.closest('[inert]') && entry.getClientRects().length);
       const current = controls.indexOf(active);
-      if (arrow) {
-        const point = (element) => {
-          const { x, y, width, height } = element.getBoundingClientRect();
-          return { element, x: x + width / 2, y: y + height / 2, width, height };
-        };
-        const next = current < 0 ? controls[0] : directionalTarget(point(active),
-          controls.filter((element) => element !== active).map(point), event.key.slice(5));
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        next?.focus();
-        if (!next) (area.querySelector('.media-drawer, .wrapped-title-list') || node).scrollBy({
-          top: event.key === 'ArrowDown' ? 140 : event.key === 'ArrowUp' ? -140 : 0,
-        });
-      } else if (current < 0 || (current === 0 && event.shiftKey) || (current === controls.length - 1 && !event.shiftKey)) {
+      if (current < 0 || (current === 0 && event.shiftKey) || (current === controls.length - 1 && !event.shiftKey)) {
         event.preventDefault();
         controls[event.shiftKey ? controls.length - 1 : 0]?.focus();
       }
@@ -314,7 +297,7 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
     window.addEventListener('keydown', handleKeys, true);
     return () => window.removeEventListener('keydown', handleKeys, true);
   });
-  return <section ref={root} className={'wrapped-room' + (tv ? ' is-tv' : '')} role="dialog" aria-modal="true" aria-label="Media Room Wrapped 2026">
+  return <section ref={root} className="wrapped-room" role="dialog" aria-modal="true" aria-label="Media Room Wrapped 2026">
     <div inert={Boolean(selection || detail)}>
       {view === 'landing' && <>
         <header className="wrapped-masthead">
@@ -334,26 +317,23 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
       </>}
       {view === 'configuration' && admin && <WrappedConfiguration clubId={club.id} accessToken={accessToken} onBack={closeView} onChange={() => setConfigurationChanged(true)} />}
       {chapter && !clean && <header className="wrapped-chapter-header">
-        <div className="wrapped-chapter-mast">
-          <button type="button" onClick={closeView}><ArrowLeft size={16} /> Cover</button>
-          <span className="wrapped-chapter-brand">Wrapped <em>2026</em></span>
-          <span className="wrapped-chapter-edition">{sample ? 'Sample edition' : displayClub.name}</span>
-        </div>
+        <div className="wrapped-chapter-brand">Wrapped <em>2026</em>{sample && <small>Sample edition</small>}</div>
         <nav className="wrapped-chapters" aria-label="Wrapped chapters">
-          {chapters.map(({ id, label, icon: Icon }) => <button key={id} type="button"
+          {chapters.map(({ id, label }) => <button key={id} type="button"
             aria-current={id === view ? 'step' : undefined} data-wrapped-focus={id === view ? '' : undefined}
-            onClick={() => openChapter(id)}><Icon size={18} aria-hidden="true" /><span>{label}</span></button>)}
+            onClick={() => openChapter(id)}>{label}</button>)}
         </nav>
+        <button className="wrapped-exit" type="button" aria-label="Exit Wrapped" onClick={onClose}><X size={19} /></button>
       </header>}
-      {scenes?.[view] && <Presentation key={view} scenes={scenes[view]} position={positions[view]} tv={tv}
-        setPosition={(index) => setPositions((all) => ({ ...all, [view]: index }))}
+      {scenes?.[view] && <Presentation key={view} scenes={scenes[view]} position={positions[view]}
+        setPosition={(index) => { setPositions((all) => ({ ...all, [view]: index })); root.current?.scrollTo(0, 0); }}
         onContinue={() => openChapter(view === 'personal' ? 'club' : 'explorer')}
         nextChapter={view === 'personal' ? 'The Club’s Year' : 'Behind the Numbers'}
-        onSelect={showTitles} posterProps={posterProps} paused={Boolean(detail || selection)} />}
-      {result && view === 'explorer' && <Explorer key={explorerGroup} initialGroup={explorerGroup} model={result} club={displayClub}
-        onContinue={() => openChapter('yearbook')} showTitles={showTitles} posterProps={posterProps} />}
+        onSelect={showTitles} posterProps={posterProps} />}
+      {result && view === 'explorer' && <Explorer model={result} club={displayClub}
+        onContinue={() => openChapter('yearbook')} showTitles={showTitles} />}
       {result && view === 'yearbook' && <Yearbook model={result} club={displayClub} sample={sample} clean={clean} setClean={setClean}
-        showTitles={showTitles} onFinish={closeView} />}
+        showTitles={showTitles} onFinish={onClose} />}
     </div>
     {selection && <div className="wrapped-shelf-layer" ref={detail ? null : scope} inert={Boolean(detail)}
       onClick={(event) => { if (event.target === event.currentTarget) closeTitles(); }}>

@@ -50,7 +50,7 @@ export default function HomeFeaturesDialog({ settings, club, accessToken, catalo
     onConfirm({ title: action + ' ' + feature.name + '?', message, confirmLabel: action,
       onConfirm: () => settings.saveRelease(feature.id, state) });
   };
-  const available = FEATURES.filter((feature) => !settings.permanent[feature.id]);
+  const available = FEATURES.filter((feature) => !settings.permanent[feature.id] && (onOpenDemo || feature.id !== 'wrapped_2026'));
 
   return <div className="modal-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
     <section ref={dialog} className="account-dialog home-features-dialog" role="dialog" aria-modal="true" aria-labelledby="home-features-title" inert={confirming}>
@@ -66,7 +66,7 @@ export default function HomeFeaturesDialog({ settings, club, accessToken, catalo
             onClick={refreshMatches}>{refreshing ? 'Checking…' : 'Refresh matches'}</Button></div>
           {status && <small role="status">{status}</small>}
         </section> : <div className="home-feature-list">
-          {!available.length && <p>All current features are fully published.</p>}
+          {!available.length && <p>No features to configure here.</p>}
           {available.map((feature) => {
             const live = settings.live[feature.id] === true;
             const preview = settings.preview[feature.id] === true;
@@ -90,11 +90,11 @@ export default function HomeFeaturesDialog({ settings, club, accessToken, catalo
               {live && !canDisable && <small>Disable the published preferences first.</small>}
             </section>;
           })}
-          <section className="home-settings-section" aria-labelledby="sample-wrapped-title">
+          {onOpenDemo && <section className="home-settings-section" aria-labelledby="sample-wrapped-title">
             <h3 id="sample-wrapped-title">Sample Wrapped</h3>
             <p>Explore a fresh fictional year as Admin with a made-up club, people and media.</p>
             <Button className="quiet-button" onClick={onOpenDemo}>Open Sample Wrapped</Button>
-          </section>
+          </section>}
         </div>}
       </div>
     </section>

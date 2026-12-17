@@ -1,31 +1,60 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Clapperboard, Film, Pause, Play, Star, Trophy } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, ChevronLeft, ChevronRight, Clapperboard, Film, Gamepad2, Star, Trophy } from 'lucide-react';
 import { Coverage, Timeline } from './WrappedGraphics.jsx';
-import { awardEvidence } from './wrapped-programme.js';
+import { distinctTitles } from './wrapped-programme.js';
 import { wrappedValue } from './wrapped-model.js';
 
 export function Poster({ item, PosterImage, eager = false, onOpen, caption = true }) {
+  const Icon = item.type === 'book' ? BookOpen : item.type === 'game' ? Gamepad2 : Film;
   return <button type="button" className="wrapped-poster" aria-label={'Open ' + item.title} onClick={(event) => onOpen(item, event.currentTarget)}>
     <span className="wrapped-poster-frame">
-      <span className="wrapped-poster-fallback" aria-hidden="true"><Film size={20} /><span>{item.title}</span></span>
+      <span className="wrapped-poster-fallback" aria-hidden="true"><Icon size={20} /><span>{item.title}</span></span>
       {item.poster_url && <PosterImage item={item} eager={eager} />}
     </span>
     {caption && <span className="wrapped-poster-caption">{item.title}</span>}
   </button>;
 }
 
-export function VirtualShelf({ collection, onSelect, posterProps, limit = 5, hideHeading = false }) {
-  const { label, titles } = collection;
-  const preview = [...titles.filter((item) => item.poster_url), ...titles.filter((item) => !item.poster_url)].slice(0, limit);
-  return <section className="wrapped-virtual-shelf" aria-label={label}>
+export function VirtualShelf({ collection, posterProps }) {
+  const { label } = collection;
+  const titles = distinctTitles(collection.titles);
+  const track = useRef(null);
+  const [edges, setEdges] = useState({ start: true, end: true });
+  useEffect(() => {
+    const node = track.current;
+    if (!node) return;
+    const sync = () => setEdges({
+      start: node.scrollLeft < 2,
+      end: node.scrollLeft + node.clientWidth >= node.scrollWidth - 2,
+    });
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    node.addEventListener('scroll', sync, { passive: true });
+    sync();
+    return () => {
+      observer.disconnect();
+      node.removeEventListener('scroll', sync);
+    };
+  }, [titles.length]);
+  const advance = (direction) => {
+    const node = track.current;
+    const gap = parseFloat(getComputedStyle(node).columnGap);
+    const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    node.scrollBy({ left: direction * (node.clientWidth + gap), behavior: motion ? 'smooth' : 'instant' });
+  };
+  if (!titles.length) return null;
+  return <section className={'wrapped-virtual-shelf' + (collection.filmstrip ? ' is-filmstrip' : '')} aria-label={label}>
     <div className="wrapped-shelf-heading">
-      {!hideHeading && <h3>{label}</h3>}
-      {titles.length > 3 && <button className={titles.length <= preview.length ? 'wrapped-mobile-all' : undefined} type="button" onClick={(event) => onSelect(label, titles, event.currentTarget)}>
-        All {wrappedValue(titles.length)} <ArrowRight size={15} />
-      </button>}
+      <h3>{label}{collection.filmstrip && <Star size={16} fill="currentColor" aria-hidden="true" />}</h3>
+      {!(edges.start && edges.end) && <div className="wrapped-shelf-arrows">
+        <button type="button" aria-label={'Previous posters · ' + label} aria-disabled={edges.start} onClick={() => !edges.start && advance(-1)}><ChevronLeft size={17} /></button>
+        <button type="button" aria-label={'Next posters · ' + label} aria-disabled={edges.end} onClick={() => !edges.end && advance(1)}><ChevronRight size={17} /></button>
+      </div>}
     </div>
-    <div className="wrapped-poster-row" style={{ '--poster-count': limit }}>
-      {preview.map((item) => <Poster key={item.id} item={item} {...posterProps} />)}
+    <div className="wrapped-film-frame">
+      <div className="wrapped-poster-row" ref={track}>
+        {titles.map((item) => <Poster key={item.id} item={item} {...posterProps} />)}
+      </div>
     </div>
   </section>;
 }
@@ -44,21 +73,20 @@ function Count({ value, unit, motion }) {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [value, motion]);
-  return <><span className="wrapped-sr-only">{wrappedValue(value, unit)}</span><span aria-hidden="true">{wrappedValue(visible, unit)}</span></>;
+  return <><span className="wrapped-sr-only">{wrappedValue(value, unit)}</span><span aria-hidden="true">{wrappedValue(motion ? visible : value, unit)}</span></>;
 }
 
-function Stat({ metric, onSelect, hero = false, motion }) {
-  const { label, titles, value, unit, coverage } = metric;
-  const content = <><strong>{hero ? <Count value={value} unit={unit} motion={motion} /> : wrappedValue(value, unit)}</strong>
-    <span>{label}{titles.length > 0 && <ArrowRight size={14} aria-hidden="true" />}</span><Coverage coverage={coverage} /></>;
-  return titles.length ? <button className="wrapped-scene-stat" type="button" onClick={(event) => onSelect(label, titles, event.currentTarget)}>{content}</button>
-    : <div className="wrapped-scene-stat">{content}</div>;
+function Stat({ metric, motion }) {
+  const { label, value, unit, coverage, display } = metric;
+  return <div className="wrapped-scene-stat">
+    <strong>{display ?? <Count value={value} unit={unit} motion={motion} />}</strong>
+    <span>{label}</span><Coverage coverage={coverage} />
+  </div>;
 }
 
 export function ProgrammeHero({ title, label, edition, copy, artwork = [], year, posterProps, children }) {
   return <div className="wrapped-programme-hero">
     <div className="wrapped-hero-copy">
-      <div className="home-accent-bar" aria-hidden="true" />
       <p className="wrapped-kicker">{label}</p>
       {children ? <h1>{title}</h1> : <h2 tabIndex={-1}>{title}</h2>}
       {edition && <p className="wrapped-hero-edition">{edition}</p>}
@@ -74,121 +102,83 @@ export function ProgrammeHero({ title, label, edition, copy, artwork = [], year,
 }
 
 function Scene({ scene, onSelect, posterProps, motion }) {
-  const { kind, title, label, copy, metrics = [], collection } = scene;
+  const { kind, title, label, copy, metrics = [], notes = [], collection } = scene;
   if (kind === 'opening') return <ProgrammeHero {...scene} posterProps={posterProps} />;
-  const heading = <header className="wrapped-scene-heading"><p className="wrapped-kicker">{label}</p><h2 tabIndex={-1}>{title}</h2>
-    {copy && <p>{copy}</p>}</header>;
-  const statLine = (rows) => rows.length > 0 && <div className="wrapped-scene-stats">{rows.map((metric) =>
-    <Stat key={metric.id} metric={metric} onSelect={onSelect} />)}</div>;
-  const preview = (entry, limit, hideHeading = false) => <VirtualShelf key={entry.label} collection={entry} limit={limit} hideHeading={hideHeading} posterProps={posterProps} onSelect={onSelect} />;
-  const [first, ...other] = metrics;
+  const heading = <header className="wrapped-scene-head">
+    <div className="wrapped-scene-heading"><p className="wrapped-kicker">{label}</p><h2 tabIndex={-1}>{title}</h2>
+      {copy && <p>{copy}</p>}
+      {notes.length > 0 && <p className="wrapped-taste-notes">{notes.map((note) =>
+        <span key={note.id}>{note.label} <b>{note.display}</b></span>)}</p>}</div>
+    {metrics.length > 0 && <div className="wrapped-scene-stats">{metrics.map((metric, index) =>
+      <Stat key={metric.id} metric={metric} motion={motion && kind === 'count' && index === 0} />)}</div>}
+    {kind === 'archives' && <Timeline rows={scene.timeline} onSelect={onSelect} />}
+  </header>;
+  const preview = (entry) => <VirtualShelf key={entry.label} collection={entry} posterProps={posterProps} />;
 
-  if (kind === 'count') return <>{heading}
-    <div className="wrapped-count-body">
-      {first && <div className="wrapped-count-hero"><Stat metric={first} hero motion={motion} onSelect={onSelect} /></div>}
-      {statLine(other)}
-    </div>
-    {collection.titles.length > 0 && <div className="wrapped-count-shelf">{preview(collection, 5)}</div>}
-  </>;
-
-  if (kind === 'spotlight') return <div className="wrapped-spotlight">
-    <div className="wrapped-spotlight-art"><Poster item={scene.item} {...posterProps} eager caption={false} /></div>
-    <div>{heading}<strong className="wrapped-spotlight-number">{scene.highlight}</strong>
-      {collection.titles.length > 1 && <button type="button" onClick={(event) => onSelect(collection.label, collection.titles, event.currentTarget)}>
-        {collection.label} <ArrowRight size={16} />
-      </button>}
-    </div>
-  </div>;
-
-  if (kind === 'double') return <>{heading}
-    <div className="wrapped-double-bill">{scene.collections.map((entry) => preview(entry, 3))}</div>
-    {statLine(metrics)}
+  if (kind === 'double' || kind === 'world') return <>{heading}
+    {scene.discoveries?.length > 0 && <ul className="wrapped-discoveries">{scene.discoveries.map(({ title, row, value, detail }) =>
+      <li key={title}><div><small>{title}</small><b>{row.first} &amp; {row.second}</b></div>
+        <div><strong>{wrappedValue(Math.round(value))}%</strong><span>{detail}</span></div></li>)}</ul>}
+    <div className="wrapped-double-bill" data-shelves={scene.collections.length}>{scene.collections.map(preview)}</div>
   </>;
 
   if (kind === 'members') return <>{heading}
-    <div className="wrapped-member-cards">{scene.members.map((metric) => <Stat key={metric.label} metric={metric} onSelect={onSelect} />)}</div>
-    {statLine(metrics)}
-    {preview(collection, 5)}
+    <div className="wrapped-comparison">
+      <header><h3>{scene.comparison}</h3><span>{scene.comparisonCount} eligible members · Share of their combined total</span></header>
+      <ol className="wrapped-member-cards">{scene.members.map((row) => {
+        const change = row.difference == null ? null : Math.round(row.difference);
+        return <li key={row.memberId}>
+          <div><b>{row.name}</b><small>{row.tied ? 'Tied ' : ''}#{row.rank}</small></div>
+          <div><strong>{wrappedValue(row.value, row.unit)}</strong><span>{wrappedValue(Math.round(row.share))}% of total</span></div>
+          <i aria-hidden="true" style={{ '--share': row.share + '%' }} />
+          {change != null && <small>{row.difference === 0 ? 'At the eligible average' : change === 0 ? 'Within 1% of eligible average'
+            : Math.abs(change) + '% ' + (change > 0 ? 'above' : 'below') + ' eligible average'}</small>}
+        </li>;
+      })}</ol>
+    </div>
+    {preview(collection)}
   </>;
-
-  if (kind === 'archives') return <>{heading}<Timeline rows={scene.timeline} onSelect={onSelect} /></>;
 
   if (kind === 'awards') return <>{heading}
     <div className="wrapped-award-reveal">{scene.awards.map((award) => <article key={award.name}>
       {award.titles?.length ? <Poster item={award.titles[0]} {...posterProps} caption={false} />
         : <Trophy className="wrapped-award-mark" aria-hidden="true" />}
-      <div><h3>{award.name}</h3><strong>{award.winners.join(' / ')}</strong><p>{awardEvidence(award)}</p></div>
+      <div><h3>{award.name}</h3><strong>{award.winners.join(' / ')}</strong><p>{award.subtitle}</p><small>{award.evidence}</small></div>
     </article>)}</div>
-    <button type="button" onClick={(event) => onSelect(collection.label, [], event.currentTarget, 'awards')}>{collection.label} <ArrowRight size={16} /></button>
   </>;
 
   if (kind === 'credits') return <>{heading}
-    {scene.credits && <ul className="wrapped-credits">{scene.credits.map(({ id, name, role }) =>
-      <li key={id}><b>{name}</b><span>{role}</span></li>)}</ul>}
-    {collection && <button type="button" onClick={(event) => onSelect(collection.label, collection.titles, event.currentTarget)}>
-      {collection.label} <ArrowRight size={16} />
-    </button>}
+    {scene.credits && <ul className="wrapped-credits">{scene.credits.map(({ id, name, role, detail }) =>
+      <li key={id}><b>{name}</b><span>{role}<small>{detail}</small></span></li>)}</ul>}
+    {collection && preview(collection)}
   </>;
 
-  return <>{heading}
-    {scene.stars && <div className="wrapped-ovation" aria-label="Five stars">{Array.from({ length: 5 }, (_, index) =>
-      <Star key={index} style={{ '--star-index': index }} fill="currentColor" aria-hidden="true" />)}</div>}
-    {statLine(metrics)}
-    {preview(collection, 5, kind === 'filmstrip')}
-  </>;
+  return <>{heading}{preview(collection)}</>;
 }
 
-export function Presentation({ scenes, position, setPosition, onContinue, nextChapter, onSelect, posterProps, paused, tv }) {
-  const [playing, setPlaying] = useState(false);
+export function Presentation({ scenes, position, setPosition, onContinue, nextChapter, onSelect, posterProps }) {
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const sceneRef = useRef(null);
   const last = position === scenes.length - 1;
-  const auto = playing && !last && !paused;
   useEffect(() => {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => setReducedMotion(query.matches);
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
-  useEffect(() => {
-    if (!auto) return;
-    const timer = setTimeout(() => {
-      if (document.hidden || sceneRef.current?.contains(document.activeElement)) {
-        setPlaying(false);
-        return;
-      }
-      setPosition(position + 1);
-    }, 11000);
-    return () => clearTimeout(timer);
-  }, [auto, position, setPosition]);
-  const go = (index, event) => {
-    setPlaying(false);
-    // Keep the TV remote on a usable control when Previous or Next reaches an endpoint.
-    const focused = event.currentTarget;
-    setPosition(index);
-    if (index === 0 && focused.dataset.direction === 'previous') {
-      requestAnimationFrame(() => focused.parentElement?.querySelector('[data-direction="next"]')?.focus({ preventScroll: true }));
-    }
-  };
-
+  const scene = scenes[position];
   return <div className="wrapped-presentation">
     <div className="wrapped-scene-controls">
+      <button type="button" aria-disabled={!position} aria-label="Previous scene" onClick={() => position > 0 && setPosition(position - 1)}><ArrowLeft size={17} /><span>Previous</span></button>
       <div className="wrapped-reel-progress" role="progressbar" aria-label="Scene progress" aria-valuenow={position + 1} aria-valuemin={1} aria-valuemax={scenes.length}>
         {scenes.map((scene, index) => <i key={scene.kind + index} data-state={index === position ? 'current' : index < position ? 'seen' : 'later'} />)}
       </div>
       <span className="wrapped-progress-count">{position + 1} / {scenes.length}</span>
-      <div className="wrapped-show-controls">
-        <button type="button" data-direction="previous" disabled={!position} aria-label="Previous scene" onClick={(event) => go(position - 1, event)}><ArrowLeft size={17} /><span>Previous</span></button>
-        <button type="button" aria-pressed={playing && !last} disabled={last} onClick={() => setPlaying((value) => !value)}>
-          {playing && !last ? <Pause size={16} /> : <Play size={16} />}{playing && !last ? 'Pause' : 'Autoplay'}
-        </button>
-        {last ? <button className="wrapped-gold" type="button" onClick={onContinue}>{nextChapter} <ArrowRight size={17} /></button>
-          : <button className="wrapped-gold" type="button" data-direction="next" onClick={(event) => go(position + 1, event)}>Next <ArrowRight size={17} /></button>}
-      </div>
+      <button className="wrapped-gold" type="button" onClick={last ? onContinue : () => setPosition(position + 1)}>
+        {last ? nextChapter : 'Next'} <ArrowRight size={17} />
+      </button>
     </div>
-    <article key={position} ref={sceneRef} className={'wrapped-scene scene-' + scenes[position].kind}
-      aria-live={auto ? 'off' : 'polite'} onPointerDown={() => playing && setPlaying(false)}>
-      <Scene scene={scenes[position]} onSelect={onSelect} posterProps={posterProps} motion={!tv && !reducedMotion} />
-    </article>
+    <div aria-live="polite"><article key={position} className={'wrapped-scene scene-' + scene.kind} data-theme={scene.theme}>
+      <Scene scene={scene} onSelect={onSelect} posterProps={posterProps} motion={!reducedMotion} />
+    </article></div>
   </div>;
 }

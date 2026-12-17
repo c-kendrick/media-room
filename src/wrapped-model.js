@@ -131,8 +131,9 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
   ].filter(([, item]) => item).map(([label, item, value, unit]) => ({ label, item, value, unit }));
   const books = works.filter((item) => item.type === 'book');
   const games = works.filter((item) => item.type === 'game');
-  const read = unique(sourceItems('read', year));
-  const played = unique(sourceItems('played', year));
+  const read = unique(sourceItems('read', year)).filter((item) => item.type === 'book').map(workFor);
+  const played = unique(sourceItems('played', year)).filter((item) => item.type === 'game').map(workFor);
+  const queue = unique(sourceItems('queue'));
   const fiveStars = rated.filter((item) => item.star_rating === 5);
   const genres = countGroups(works, (item) => item.genres);
   const decades = countGroups(works, decade, (value) => value + 's').sort((a, b) => a.key - b.key);
@@ -148,12 +149,28 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
     .map((entry) => ({ ...entry, value: entry.titles.length })).sort((a, b) => b.value - a.value);
   const librarySizes = libraries.map((library) => ({ label: library.name, titles: unique(records.filter((record) => record.library_id === library.id)) }))
     .map((entry) => ({ ...entry, value: entry.titles.length })).sort((a, b) => b.value - a.value);
-  const personality = films.length >= 15 ? ['The Cinema Regular', films.length + ' films in the recorded 2026 programme']
-    : played.length >= 10 ? ['The High-Score Hunter', played.length + ' games on the 2026 play log']
-      : books.length >= 20 ? ['The Stacks Keeper', books.length + ' books on the shelves']
-        : rated.length >= 10 ? ['The Needle-Drop Critic', rated.length + ' distinct personal ratings']
-          : genres[0] ? ['The Genre Scout', genres[0].label + ' leads the collection']
-            : ['The Founding Member', 'A seat in the first Media Room programme'];
+  const activity = [
+    [films.length, 15, 'The Cinema Regular', 'films logged as watched'],
+    [television.length, 8, 'The Serial Viewer', 'series in your viewing log'],
+    [read.length, 8, 'The Page Turner', 'books logged as read'],
+    [played.length, 10, 'The High-Score Hunter', 'games logged as played'],
+  ].filter(([count, threshold]) => count >= threshold).sort((a, b) => b[0] - a[0])[0];
+  const personality = activity ? [activity[2], wrappedValue(activity[0]) + ' ' + activity[3] + ' in ' + year]
+    : games.length >= 20 && games.length >= books.length ? ['The Game Curator', wrappedValue(games.length) + ' games in your collection']
+      : books.length >= 20 ? ['The Stacks Keeper', wrappedValue(books.length) + ' books in your collection']
+        : loves.size >= 10 && loves.size >= rated.length ? ['The Enthusiast', wrappedValue(loves.size) + ' titles you marked as Loved']
+          : rated.length >= 10 ? ['The Rating Regular', wrappedValue(rated.length) + ' unique titles you rated']
+            : genres[0] ? ['The Genre Scout', genres[0].label + ' is your most collected genre']
+              : ['The Founding Member', 'You have a seat in the first Media Room programme'];
+  const mediaMetrics = (type, label) => [
+    ['owned', label + ' owned', owned, hasCatalogue],
+    ['queue', label + ' queued', queue, queue.length > 0],
+    ['loved', label + ' you Loved', lovesByWork, hasCatalogue],
+    ['five_stars', 'Five-star ' + label.toLowerCase(), fiveStars, rated.some((item) => item.type === type)],
+  ].map(([id, description, list, eligible]) => {
+    const entries = list.filter((item) => item.type === type);
+    return metric(type + '.' + id, description, eligible ? entries.length : null, entries);
+  });
   return {
     ...person, works, rated, films, television, history, datedFilms, watchlist, watchKnown, recordedViewing, loves, priorities, hasWatchlist,
     genres, decades, shelfSizes, librarySizes, personality, extremes, records: records.length, owned, games, books, hasCatalogue, hasViewing,
@@ -168,51 +185,55 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
     ratingSpread: countGroups(rated, (item) => item.star_rating, (value) => value + ' ★').sort((a, b) => a.key - b.key),
     viewingRatingSpread: countGroups(filmRatings, (item) => item.star_rating, (value) => value + ' ★').sort((a, b) => a.key - b.key),
     metrics: [
-      metric('catalogue.unique', 'Unique catalogue works', hasCatalogue ? works.length : null, works),
+      metric('catalogue.unique', 'Unique titles collected', hasCatalogue ? works.length : null, works),
       metric('catalogue.records', 'Catalogue records', hasCatalogue ? records.length : null, [], 'records'),
       metric('catalogue.libraries', 'Libraries', hasCatalogue ? libraries.length : null, [], 'libraries'),
       metric('catalogue.shelves', 'Shelves', hasCatalogue ? shelves.length : null, [], 'shelves'),
       metric('catalogue.owned', 'Items owned', hasCatalogue ? owned.length : null, owned),
-      metric('catalogue.books', 'Books catalogued', hasCatalogue ? books.length : null, books),
-      metric('catalogue.games', 'Games catalogued', hasCatalogue ? games.length : null, games),
-      metric('history.films', 'Films in the 2026 viewing logs', hasViewing ? films.length : null, films),
-      metric('history.television', 'Series in the 2026 viewing logs', hasViewing ? television.length : null, television),
+      metric('catalogue.books', 'Books collected', hasCatalogue ? books.length : null, books),
+      metric('catalogue.games', 'Games collected', hasCatalogue ? games.length : null, games),
+      metric('history.films', 'Films logged as watched', hasViewing ? films.length : null, films),
+      metric('history.television', 'Series logged as watched', hasViewing ? television.length : null, television),
       metric('history.runtime', 'Known film runtime', hasViewing && filmRuntime.length ? totalRuntime(films) : null, filmRuntime, 'minutes', runtimeCoverage),
       metric('history.dated', 'Films with individual 2026 dates', hasViewing ? datedFilms.length : null, datedFilms, 'titles', { observed: datedFilms.length, eligible: films.length }),
       metric('history.books', 'Books logged as read', hasSource('read', year) ? read.length : null, read),
       metric('history.games', 'Games logged as played', hasSource('played', year) ? played.length : null, played),
       metric('history.retro', 'Earlier viewing catalogued in 2026', history.some((row) => row.year < year) ? retro.length : null, retro),
       metric('history.fresh_films', '2026 releases in the viewing logs', hasViewing ? films.filter((item) => item.year === year).length : null, films.filter((item) => item.year === year)),
-      metric('rating.count', 'Personally rated works', rated.length, rated, 'titles', ratingsCoverage),
+      metric('rating.count', 'Titles rated', rated.length, rated, 'titles', ratingsCoverage),
       metric('rating.mean', 'Mean personal rating', mean(rated.map((item) => item.star_rating)), rated, 'stars', ratingsCoverage),
-      metric('rating.five_stars', 'Five-star works', rated.length ? fiveStars.length : null, fiveStars, 'titles', ratingsCoverage),
+      metric('rating.five_stars', 'Five-star titles', rated.length ? fiveStars.length : null, fiveStars, 'titles', ratingsCoverage),
       metric('rating.viewing', 'Mean rating for logged films', mean(filmRatings.map((item) => item.star_rating)), filmRatings, 'stars', { observed: filmRatings.length, eligible: films.length }),
-      metric('reaction.love', 'Loves', hasCatalogue ? loves.size : null, lovesByWork),
+      metric('reaction.love', 'Titles marked as Loved', hasCatalogue ? loves.size : null, lovesByWork),
       metric('reaction.priority', 'Explicit Priority Stamps', hasCatalogue ? priorities.size : null, prioritiesByWork),
-      metric('watchlist.unique', 'Included watchlist works', hasWatchlist ? watchlist.length : null, watchlist),
+      metric('watchlist.unique', 'Watchlist titles', hasWatchlist ? watchlist.length : null, watchlist),
       metric('watchlist.runtime', 'Known watchlist film runtime', watchlist.some(knownRuntime) ? totalRuntime(watchlist) : null, watchlist.filter(knownRuntime), 'minutes', { observed: watchlist.filter(knownRuntime).length, eligible: watchlist.filter((item) => item.type === 'film').length }),
       metric('watchlist.loved', 'Loved and watchlisted', hasWatchlist ? outstandingLoves.length : null, outstandingLoves),
-      metric('watchlist.priority', 'Priority Stamped and watchlisted', hasWatchlist ? outstandingPriority.length : null, outstandingPriority),
+      metric('watchlist.priority', 'Outstanding Priority Stamps', hasWatchlist ? outstandingPriority.length : null, outstandingPriority),
       metric('watchlist.both', 'Loved and Priority Stamped', hasWatchlist ? both.length : null, both),
       metric('watchlist.previously_viewed', 'Watchlist works also in the viewing logs', history.length ? watchKnown.length : null, watchKnown),
-      metric('catalogue.queue', 'Items on configured queues', sourceItems('queue').length ? unique(sourceItems('queue')).length : null, unique(sourceItems('queue'))),
+      metric('catalogue.queue', 'Queued titles', queue.length || null, queue),
       metric('catalogue.favourites', 'Curated favourites', sourceItems('favourites').length ? unique(sourceItems('favourites')).length : null, unique(sourceItems('favourites'))),
+      ...mediaMetrics('book', 'Books'), ...mediaMetrics('game', 'Games'),
     ],
   };
 }
 
 function awardsFor(people, shared, reactions, byWork) {
-  const personAward = (name, id, minimum = 1) => {
-    const entries = people.map((person) => ({ person, value: person.metrics.find((row) => row.id === id)?.value }))
-      .filter((entry) => entry.value !== null && entry.value >= minimum).sort((a, b) => b.value - a.value);
-    const high = entries[0]?.value;
-    return high == null ? null : { name, winners: entries.filter((entry) => entry.value === high).map((entry) => entry.person.name), value: high };
+  const personAward = (group, name, subtitle, id, noun) => {
+    const entries = people.map((person) => ({ person, row: person.metrics.find((row) => row.id === id) }))
+      .filter(({ row }) => row?.value > 0).sort((a, b) => b.row.value - a.row.value);
+    const high = entries[0]?.row;
+    if (!high) return null;
+    const winners = entries.filter(({ row }) => row.value === high.value).map(({ person }) => person);
+    return { group, name, subtitle, winners: winners.map((person) => person.name), winnerIds: winners.map((person) => person.id),
+      value: high.value, evidence: [wrappedValue(high.value, high.unit), noun].filter(Boolean).join(' ') };
   };
-  const workAward = (name, entries, describe) => {
+  const workAward = (name, subtitle, entries, describe) => {
     if (!entries.length) return null;
     const [lead] = entries;
     const titles = entries.filter((entry) => entry.score === lead.score && entry.sample === lead.sample).map((entry) => entry.item);
-    return { name, winners: titles.map((item) => item.title), titles, evidence: describe(lead), poster: lead.item.poster_url };
+    return { group: 'titles', name, subtitle, winners: titles.map((item) => item.title), titles, evidence: describe(lead) };
   };
   const titleLoves = new Map();
   for (const { kind, work, user_id } of reactions) {
@@ -223,20 +244,25 @@ function awardsFor(people, shared, reactions, byWork) {
   const loved = [...titleLoves].filter(([, voters]) => voters.size >= 2)
     .map(([work, voters]) => ({ item: byWork.get(work), score: voters.size }));
   return [
-    workAward('The Golden Reel', shared.filter((entry) => entry.item.type === 'film').map((entry) =>
+    workAward('The Golden Reel', 'Highest-rated film with at least two member ratings', shared.filter((entry) => entry.item.type === 'film').map((entry) =>
       ({ ...entry, score: entry.average })).sort((a, b) => b.score - a.score || b.sample - a.sample), (entry) => entry.score.toFixed(2) + ' ★ from ' + entry.sample + ' members'),
-    workAward('The Hot Take', shared.filter((entry) => entry.spread >= 1).map((entry) =>
+    workAward('The Hot Take', 'Biggest gap between members’ ratings', shared.filter((entry) => entry.spread >= 1).map((entry) =>
       ({ ...entry, score: entry.spread })).sort((a, b) => b.score - a.score || b.sample - a.sample), (entry) => entry.spread + ' stars between the highest and lowest ratings'),
-    workAward('Universal Acclaim', shared.filter((entry) => entry.average >= 4 && entry.spread <= 0.5).map((entry) =>
+    workAward('Universal Acclaim', 'Closest agreement on a title averaging at least four stars', shared.filter((entry) => entry.average >= 4 && entry.spread <= 0.5).map((entry) =>
       ({ ...entry, score: -entry.spread })).sort((a, b) => b.score - a.score || b.sample - a.sample),
     (entry) => entry.sample + ' members rated it within ' + entry.spread + ' stars of each other'),
-    workAward('The People’s Champion', loved.sort((a, b) => b.score - a.score), (entry) => entry.score + ' members Loved this work'),
-    personAward('The Collector’s Crown', 'catalogue.unique'),
-    personAward('The Golden Critic', 'rating.count'),
-    personAward('The Marathon', 'history.runtime'),
-    personAward('The Bookworm', 'catalogue.books'),
-    personAward('The High Score', 'history.games'),
-    personAward('Unfinished Business', 'watchlist.unique'),
+    workAward('The People’s Champion', 'Title Loved by the most club members', loved.sort((a, b) => b.score - a.score), (entry) => entry.score + ' members marked it as Loved'),
+    personAward('screen', 'The Cinema Regular', 'Most films logged as watched in 2026', 'history.films', 'logged'),
+    personAward('screen', 'The Box Set Champion', 'Most series logged as watched in 2026', 'history.television', 'logged'),
+    personAward('screen', 'The Marathon', 'Most known film runtime in the 2026 logs', 'history.runtime', 'of known runtime'),
+    personAward('worlds', 'The Bookworm', 'Most books logged as read in 2026', 'history.books', 'logged'),
+    personAward('worlds', 'The High Score', 'Most games logged as played in 2026', 'history.games', 'logged'),
+    personAward('worlds', 'The Literary Collector', 'Largest book collection', 'catalogue.books', 'titles'),
+    personAward('worlds', 'The Game Archivist', 'Largest game collection', 'catalogue.games', 'titles'),
+    personAward('members', 'The Collector’s Crown', 'Largest collection of unique titles', 'catalogue.unique', 'titles'),
+    personAward('members', 'The Golden Critic', 'Most unique titles rated', 'rating.count', 'titles'),
+    personAward('members', 'The Golden Heart', 'Most titles marked as Loved', 'reaction.love', 'titles'),
+    personAward('members', 'Unfinished Business', 'Most titles on included watchlists', 'watchlist.unique', 'titles'),
   ].filter(Boolean);
 }
 
@@ -319,10 +345,17 @@ export function buildWrappedModel(payload, viewerId) {
     return [id, { value: mean(values), sample: values.length }];
   }) || []);
   const clubMetrics = [
-    metric('club.unique', 'Unique works across the club', works.length, works),
-    metric('club.records', 'Combined catalogue records', items.length, [], 'records'),
+    metric('club.unique', 'Unique club titles', works.length, works),
+    metric('club.records', 'Total catalogue entries', items.length, [], 'records'),
     metric('club.books', 'Unique books across the club', works.filter((item) => item.type === 'book').length, works.filter((item) => item.type === 'book')),
     metric('club.games', 'Unique games across the club', works.filter((item) => item.type === 'game').length, works.filter((item) => item.type === 'game')),
+    ...[['history.television', 'club.television', 'Series logged by members'], ['history.books', 'club.read', 'Books logged by members'],
+      ['history.games', 'club.played', 'Games logged by members']].map(([id, clubId, label]) => {
+      const rows = people.map((person) => person.metrics.find((row) => row.id === id)).filter((row) => row.value != null);
+      const titles = rows.flatMap((row) => row.titles);
+      return metric(clubId, label, rows.length ? titles.length : null, titles, 'member logs',
+        { observed: rows.length, eligible: people.length, label: 'members with logs' });
+    }),
     metric('club.viewing', 'Combined recorded film viewings', viewingPeople.length ? recordedFilms.length : null, recordedFilms, 'member viewings', { observed: viewingPeople.length, eligible: people.length, label: 'members with logs' }),
     metric('club.viewing.unique', 'Distinct films in the viewing logs', viewingPeople.length ? unique(recordedFilms).length : null, unique(recordedFilms)),
     metric('club.runtime', 'Combined known film runtime', recordedFilms.some(knownRuntime) ? totalRuntime(recordedFilms) : null, recordedFilms.filter(knownRuntime), 'minutes', { observed: recordedFilms.filter(knownRuntime).length, eligible: recordedFilms.length }),
@@ -330,7 +363,7 @@ export function buildWrappedModel(payload, viewerId) {
     metric('club.member_rating', 'Average member rating', averages['rating.mean']?.value ?? null, [], 'stars', { observed: averages['rating.mean']?.sample ?? 0, eligible: people.length, label: 'members with ratings' }),
     metric('club.loves', 'Combined Loves', new Set(reactions.filter((item) => item.kind === 'like').map((item) => item.user_id + '/' + item.work)).size, works.filter((work) => reactions.some((entry) => entry.kind === 'like' && entry.work === work.work)), 'member Loves'),
     metric('club.explicit_stamps', 'Combined explicit Priority Stamps', new Set(reactions.filter((item) => item.kind === 'priority').map((item) => item.user_id + '/' + item.work)).size, works.filter((work) => reactions.some((entry) => entry.kind === 'priority' && entry.work === work.work)), 'member stamps'),
-    metric('club.watchlist', 'Topmost Watchlist works', topmost.length, topmost),
+    metric('club.watchlist', 'Topmost Watchlist titles', topmost.length, topmost),
     metric('club.watchlist.virtual', 'Virtual Stamps on Topmost', topmost.reduce((sum, item) => sum + item.virtual.length, 0), topmost.filter((item) => item.virtual.length), 'member stamps'),
     metric('club.watchlist.explicit', 'Priority Stamps on Topmost', topmost.reduce((sum, item) => sum + item.explicit.length, 0), topmost.filter((item) => item.explicit.length), 'member stamps'),
     metric('club.watchlist.runtime', 'Known Topmost film runtime', topmost.some(knownRuntime) ? totalRuntime(topmost) : null, topmost.filter(knownRuntime), 'minutes', { observed: topmost.filter(knownRuntime).length, eligible: topmost.filter((item) => item.type === 'film').length }),
@@ -341,6 +374,8 @@ export function buildWrappedModel(payload, viewerId) {
     types: countGroups(works, (item) => item.type, names), genres: countGroups(works, (item) => item.genres),
     decades: countGroups(works, decade, (value) => value + 's').sort((a, b) => a.key - b.key),
     directors: countGroups(works.filter((item) => item.type === 'film'), (item) => item.director || item.creator),
+    authors: countGroups(works.filter((item) => item.type === 'book'), (item) => item.creator),
+    platforms: countGroups(works.filter((item) => item.type === 'game'), (item) => item.platforms),
   };
 }
 
@@ -349,6 +384,7 @@ export function wrappedValue(value, unit) {
   const number = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 2 }).format(value);
   if (unit === 'release year') return String(value);
   if (unit === 'stars') return number + ' ★';
+  if (unit === 'minutes' && value >= 60) return wrappedValue(Math.floor(value / 60)) + ' h' + (value % 60 ? ' ' + wrappedValue(value % 60) + ' min' : '');
   if (unit === 'minutes') return number + ' min';
   return number;
 }
