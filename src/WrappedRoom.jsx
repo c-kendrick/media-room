@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Play, Settings2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Play, Settings2, X } from 'lucide-react';
 import { supabaseRpc } from './supabase.js';
 import { buildWrappedModel, wrappedValue } from './wrapped-model.js';
 import { Bars, Columns, Coverage, Donut, GenreTiles, Leaderboard, RatingsHistogram, Timeline, Yearbook } from './WrappedGraphics.jsx';
@@ -197,10 +197,18 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
   const scenes = useMemo(() => result && ({
     personal: personalScenes(result.personal, result.year, result.shared), club: clubScenes(result, displayClub.name),
   }), [result, displayClub.name]);
+  const currentScenes = scenes?.[view];
+  const position = positions[view];
+  const lastScene = position === currentScenes?.length - 1;
+  const nextChapter = view === 'personal' ? 'club' : 'explorer';
   const viewerRatings = useMemo(() => new Map(result?.people.find((person) => person.id === result.personal?.id)
     ?.rated.map((item) => [item.work, item.star_rating])), [result]);
   const cover = useMemo(() => selectArtwork(result?.works ?? [], 6), [result]);
   const openChapter = setView;
+  const changeScene = (index) => {
+    setPositions((all) => ({ ...all, [view]: index }));
+    root.current?.scrollTo(0, 0);
+  };
   const selectEdition = (nextYear) => {
     setError(false);
     setFinalizing(false);
@@ -367,18 +375,28 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
       </>}
       {view === 'configuration' && admin && <WrappedConfiguration clubId={club.id} accessToken={accessToken} onBack={closeView} onChange={() => setConfigurationChanged(true)} />}
       {chapter && !clean && <header className="wrapped-chapter-header">
-        <div className="wrapped-chapter-brand">Wrapped <em>{year}</em>{sample && <small>Sample edition</small>}</div>
+        <button className="wrapped-exit" type="button" aria-label="Exit Wrapped" onClick={onClose}><X size={19} /></button>
         <nav className="wrapped-chapters" aria-label="Wrapped chapters">
           {chapters.map(({ id, label }) => <button key={id} type="button"
             aria-current={id === view ? 'step' : undefined} data-wrapped-focus={id === view ? '' : undefined}
             onClick={() => openChapter(id)}>{label}</button>)}
         </nav>
-        <button className="wrapped-exit" type="button" aria-label="Exit Wrapped" onClick={onClose}><X size={19} /></button>
+        <div className="wrapped-chapter-end">
+          {currentScenes && <nav className="wrapped-scene-nav" aria-label="Wrapped scenes">
+            <button type="button" aria-disabled={position === 0} aria-label="Previous scene"
+              onClick={() => position > 0 && changeScene(position - 1)}><ChevronLeft size={18} /></button>
+            <span className="wrapped-progress-count" role="progressbar" aria-label="Scene progress"
+              aria-valuenow={position + 1} aria-valuemin={1} aria-valuemax={currentScenes.length}
+              aria-valuetext={`Scene ${position + 1} of ${currentScenes.length}`}>
+              {position + 1}/{currentScenes.length}
+            </span>
+            <button type="button" aria-label={lastScene ? chapters.find(({ id }) => id === nextChapter).label : 'Next scene'}
+              onClick={() => lastScene ? openChapter(nextChapter) : changeScene(position + 1)}><ChevronRight size={18} /></button>
+          </nav>}
+          <div className="wrapped-chapter-brand">Wrapped <em>{year}</em>{sample && <small>Sample edition</small>}</div>
+        </div>
       </header>}
-      {scenes?.[view] && <Presentation key={view} scenes={scenes[view]} position={positions[view]}
-        setPosition={(index) => { setPositions((all) => ({ ...all, [view]: index })); root.current?.scrollTo(0, 0); }}
-        onContinue={() => openChapter(view === 'personal' ? 'club' : 'explorer')}
-        nextChapter={view === 'personal' ? 'The Club’s Year' : 'Behind the Numbers'}
+      {currentScenes && <Presentation key={view} scene={currentScenes[position]} position={position}
         onSelect={showTitles} posterProps={posterProps} Shelf={Shelf} viewerRatings={view === 'club' ? viewerRatings : null} />}
       {result && view === 'explorer' && <Explorer model={result} club={displayClub}
         onContinue={() => openChapter('yearbook')} showTitles={showTitles} />}

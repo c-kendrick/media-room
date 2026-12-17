@@ -10,7 +10,7 @@ import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from '../src/ownership-fil
 import { parseCollectionBackup, validateCollectionBackup } from '../src/backup-import.js';
 import { supabaseRequest } from '../src/supabase.js';
 import { loadMediaSocial } from '../src/social.js';
-import { mediaActivityActions, mediaActivityDate, mediaActivityShelfChoices } from '../src/media-activity.js';
+import { mediaActivityActions, mediaActivityDate, mediaActivityOriginShelf, nextActivityAvailabilityCheck } from '../src/media-activity.js';
 import { matchesMediaFacets } from '../src/media-search.js';
 import { directionalTarget, moveShelfItem } from '../src/tv/navigation.js';
 import { libraryPosterPages, railPosterPages } from '../src/tv/poster-order.js';
@@ -1079,7 +1079,7 @@ test('shelf creation remains cache-authoritative after reload failures and stale
   assert.match(app, /mediaShelves: \[\.\.\.\(data\.mediaShelves \|\| \[\]\)\.filter[\s\S]*createdShelf\]/);
   assert.match(app, /Shelf created and kept visible\. The latest library data could not be reloaded yet\./);
   assert.match(app, /creatingShelfRequestRef\.current/);
-  assert.match(app, /disabled=\{!name\.trim\(\) \|\| saving\}/);
+  assert.match(app, /disabled=\{!name\.trim\(\) \|\| saving \|\| !canCreate\}/);
 });
 
 test('add and edit share contextual media details while only shelf placement is additionally required', async () => {
@@ -1236,7 +1236,7 @@ test('Add Item and Move to Bin use immediate optimistic state with rollback', as
   assert.match(app, /temporaryId = `optimistic-/);
   assert.match(app, /setOptimisticMediaItems\(\(rows\) => \[\.\.\.rows, temporaryItem\]\)/);
   assert.match(app, /optimistic: true, onConfirm: async \(\) => \{ const previousData = data/);
-  assert.match(app, /setSelectedMediaId\(null\); try \{ await setMediaDeleted/);
+  assert.match(app, /setSelectedMediaId\(null\);\s+try \{\s+await setMediaDeleted/);
   assert.match(app, /if \(optimistic\) \{ onClose\(\); Promise\.resolve\(onConfirm\(\)\)/);
 });
 
@@ -3248,7 +3248,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(app, /window\.history\.pushState\(marker, '', window\.location\.href\)/);
   assert.match(app, /window\.addEventListener\('popstate', closeFromHistory\)/);
   assert.match(app, /mediaRoomDialogEntry/);
-  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(tvSocialOpen \? closeSocial : onClose, !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen\)/);
+  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(tvSocialOpen \? closeSocial : onClose, !blockingDialog && !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen\)/);
   assert.match(app, /<LightweightMarkdown className="drawer-description">\{hasDescription \? item\.description : 'No description has been added yet\.'\}<\/LightweightMarkdown>[\s\S]*hasDescription && hasNotes && <hr className="drawer-notes-divider" \/>[\s\S]*hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">/);
   assert.match(app, /className="drawer-item-actions"[\s\S]*drawer-collection-name[\s\S]*>Shelves<[\s\S]*Enrich poster[\s\S]*Enrich details[\s\S]*Move to Bin/);
   assert.match(app, /aria-label="Shelves"[\s\S]*<ListOrdered size=\{14\} \/>Shelves/);
@@ -3734,21 +3734,26 @@ test('personal media activity uses the Sydney date and permits historical loggin
   assert.equal(mediaActivityDate('2026-02-29', newYear), null);
 });
 
-test('media activity offers only applicable unlinked destinations matching the occurrence year', () => {
-  const shelves = [
-    { id: 'annual', kind: 'watched', year: 2026 },
-    { id: 'different', kind: 'watched', year: 2027 },
-    { id: 'existing', kind: 'watched', year: 2026, contains_item: true },
-    { id: 'always', kind: 'previous', year: 0 },
-    { id: 'ownership', kind: 'owned', year: 0 },
-    { id: 'reading', kind: 'current', year: 0 },
-    { id: 'finished', kind: 'read', year: 2026 },
-  ];
-  const [, rewatch] = mediaActivityActions('television');
-  const [start, finish] = mediaActivityActions('book');
-  assert.deepEqual(mediaActivityShelfChoices(shelves, rewatch, '2026-08-01').map(({ id }) => id), ['annual', 'always']);
-  assert.deepEqual(mediaActivityShelfChoices(shelves, start, '2026-08-01').map(({ id }) => id), ['reading']);
-  assert.deepEqual(mediaActivityShelfChoices(shelves, finish, '2026-08-01').map(({ id }) => id), ['finished']);
-  assert.deepEqual(mediaActivityShelfChoices(shelves, rewatch, null), []);
+test('media activity checks at the server-reported Sydney boundary with a bounded retry', () => {
+  const recording_starts_at = '2026-12-31T13:00:00Z';
+  assert.equal(nextActivityAvailabilityCheck({ recording_starts_at, checked_at: '2026-12-31T12:59:59Z' }), 1000);
+  assert.equal(nextActivityAvailabilityCheck({ recording_starts_at, checked_at: '2026-12-30T13:00:00Z' }), 60_000);
+  assert.equal(nextActivityAvailabilityCheck(null), 60_000);
+  assert.equal(nextActivityAvailabilityCheck({ recording_starts_at, checked_at: recording_starts_at, recording_active: true }), null);
+});
+
+test('Log Item only offers to remove the actual active membership', () => {
+  const item = { type: 'book', library_id: 'books', lists: ['current', 'unrelated'] };
+  const origin = { shelf_id: 'current', library_id: 'second-book-library', section: 'book', sourceCollectionId: 'own' };
+  const unrelated = { ...origin, shelf_id: 'unrelated' };
+  assert.equal(mediaActivityOriginShelf(item, [unrelated, origin], 'current', 'own', false), origin);
+  assert.equal(mediaActivityOriginShelf(item, [origin], 'current', 'own', true), origin);
+  assert.equal(mediaActivityOriginShelf(item, [origin], 'current', 'other', true), null);
+  assert.equal(mediaActivityOriginShelf(item, [{ ...origin, virtual: true }], 'current', 'own', false), null);
+  assert.equal(mediaActivityOriginShelf(item, [{ ...origin, deleted_at: '2026-12-31' }], 'current', 'own', false), null);
+  assert.equal(mediaActivityOriginShelf(item, [origin], null, 'own', false), null);
+  assert.ok(mediaActivityActions('television').some(([action]) => action === 'rewatched'));
+  assert.ok(mediaActivityActions('book').some(([action]) => action === 'reread'));
+  assert.ok(mediaActivityActions('game').some(([action]) => action === 'replayed'));
   assert.deepEqual(mediaActivityActions('other'), []);
 });

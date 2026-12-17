@@ -1,3 +1,10 @@
+.drawer-feature-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-self: start;
+}
+
 .drawer-social-trigger {
   justify-self: start;
   display: inline-flex;
@@ -14,6 +21,28 @@
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
+}
+
+.dialog-actions-log-instead {
+  flex-wrap: wrap;
+  align-items: start;
+}
+
+.confirm-log-instead {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  margin-inline-end: auto;
+  max-width: 100%;
+}
+
+.confirm-log-instead small {
+  color: #66574d;
+  line-height: 1.35;
+}
+
+.confirm-log-instead .drawer-social-trigger {
+  margin-top: 0;
 }
 
 .drawer-social-trigger:hover,

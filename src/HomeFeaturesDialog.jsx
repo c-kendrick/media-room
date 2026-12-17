@@ -3,7 +3,7 @@ import { RotateCw, X } from 'lucide-react';
 import { FEATURES } from './feature-releases.js';
 import { updateChristmasMetadata } from './use-home-features.js';
 
-export default function HomeFeaturesDialog({ settings, club, accessToken, catalogue, confirming, onConfirm, onMetadataChange, onOpenDemo, onClose, Button }) {
+export default function HomeFeaturesDialog({ settings, club, accessToken, catalogue, confirming, allowPublishedActivityPreview, onConfirm, onMetadataChange, onOpenDemo, onClose, Button }) {
   const [refreshing, setRefreshing] = useState(false);
   const [status, setStatus] = useState('');
   const refreshVersion = useRef(0);
@@ -78,7 +78,7 @@ export default function HomeFeaturesDialog({ settings, club, accessToken, catalo
               <span className="home-feature-copy"><b>{feature.name}</b><small>{feature.description}</small></span>
               <b className={live ? 'home-feature-state is-live' : 'home-feature-state'}>{live ? 'Published' : preview && canPreview ? 'Admin Preview' : 'Disabled'}</b>
               <div className="home-feature-actions">
-                {!live && <label><input type="checkbox" checked={preview && canPreview} disabled={!canPreview}
+                {(!live || (feature.id === 'media_activity' && allowPublishedActivityPreview)) && <label><input type="checkbox" checked={preview && canPreview} disabled={!canPreview}
                   onChange={(event) => settings.setPreview({ [feature.id]: event.target.checked })}
                   aria-label={'Preview ' + feature.name} />Preview on this device</label>}
                 <Button className="quiet-button" disabled={live ? !canDisable : !canPublish} onClick={() => requestRelease(feature, live ? 'disabled' : 'published')}
