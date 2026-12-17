@@ -2448,7 +2448,9 @@ export default function App({ tv = false } = {}) {
       {wrappedVisible && <Suspense fallback={<div className="wrapped-loading-layer" role="status">Opening Wrapped…</div>}>
         <WrappedRoom key={wrappedDemo ? 'sample' : wrappedClubId} sample={wrappedDemo} club={wrappedDemo ? null : selectedMainWatchlistClub}
           viewerId={wrappedDemo ? null : viewerId} accessToken={wrappedDemo ? null : accessToken}
-          preview={featurePreview('wrapped_2026')} admin={homeFeatures.admin} tv={tv} onClose={closeWrapped} />
+          preview={featurePreview('wrapped_2026')} admin={homeFeatures.admin} tv={tv} onClose={closeWrapped} PosterImage={WrappedPosterImage}
+          renderDetails={(item, close) => <MediaDrawer key={item.id} item={item} tv={tv} onClose={close}
+            wrappedSnapshot skipWatchProviders={wrappedDemo} sourceCollectionTitle={wrappedDemo ? 'Sample Wrapped' : 'Wrapped 2026'} />} />
       </Suspense>}
       {datePrompt && <LoggedDatePrompt item={datePrompt.item} shelf={datePrompt.shelf} Button={Button} onAnswer={answerDatePrompt} />}
       {preferencesVisible && <AccountPreferences preferences={preferences} features={homeFeatures} Button={Button}
@@ -3626,7 +3628,7 @@ function ReactionControls({ item, canReact, currentUserId, onReaction, labelled 
   </span>;
 }
 
-function ProgressivePoster({ src, alt, eager = false }) {
+function ProgressivePoster({ src, alt, eager = false, onError }) {
   const imageRef = useRef(null);
   const [shouldLoad, setShouldLoad] = useState(eager);
   useEffect(() => {
@@ -3644,7 +3646,12 @@ function ProgressivePoster({ src, alt, eager = false }) {
     if (!stopObserving) setShouldLoad(true);
     return stopObserving || undefined;
   }, [eager, shouldLoad]);
-  return <img ref={imageRef} src={shouldLoad ? src : undefined} alt={alt} loading={eager ? 'eager' : 'lazy'} fetchPriority={eager ? 'high' : 'auto'} decoding="async" />;
+  return <img ref={imageRef} src={shouldLoad ? src : undefined} alt={alt} loading={eager ? 'eager' : 'lazy'} fetchPriority={eager ? 'high' : 'auto'} decoding="async" onError={onError} />;
+}
+
+function WrappedPosterImage({ item, eager }) {
+  return <ProgressivePoster src={cardPosterUrl(item.poster_url)} alt="" eager={eager}
+    onError={(event) => { event.currentTarget.hidden = true; }} />;
 }
 
 // Non-interactive TV cards only need two clipped halves for a fractional star.
@@ -3703,7 +3710,7 @@ function MediaCard({ item, watchlisted, shelfRank = null, showLoggedDate = false
   );
 }
 
-function MediaDrawer({ item, tv = false, socialAccessToken, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canSetOwned = canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
+function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProviders = false, socialAccessToken, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canSetOwned = canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
   const [editing, setEditing] = useState(false);
   const [optimisticOwned, setOptimisticOwned] = useState(Boolean(item.owned));
   const [posterCandidates, setPosterCandidates] = useState(null);
@@ -3771,7 +3778,7 @@ function MediaDrawer({ item, tv = false, socialAccessToken, detailsPending, rand
   />;
   return (
     <div className="drawer-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="media-drawer public-drawer" role={tv ? 'dialog' : undefined} aria-modal={tv || undefined} aria-label={tv ? title : undefined} inert={mobileSocialOpen} aria-hidden={mobileSocialOpen || undefined}>
+      <aside className="media-drawer public-drawer" role={tv || wrappedSnapshot ? 'dialog' : undefined} aria-modal={tv || wrappedSnapshot || undefined} aria-label={tv || wrappedSnapshot ? title : undefined} inert={mobileSocialOpen} aria-hidden={mobileSocialOpen || undefined}>
         <button className="close" onClick={onClose} aria-label="Close media details"><X /></button>
         <div className={cls('drawer-layout', inlineSocialOpen && 'is-showing-social')}>
           <div className="drawer-poster">
@@ -3803,20 +3810,20 @@ function MediaDrawer({ item, tv = false, socialAccessToken, detailsPending, rand
                 <OwnershipLabel owned={optimisticOwned} />
               </button>}
             </div>
-            <div className="drawer-writing">
+            {(!wrappedSnapshot || hasDescription || hasNotes) && <div className="drawer-writing">
               <LightweightMarkdown className="drawer-description">{hasDescription ? item.description : 'No description has been added yet.'}</LightweightMarkdown>
               {hasDescription && hasNotes && <hr className="drawer-notes-divider" />}
               {hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">{item.notes}</LightweightMarkdown>}
-            </div>
+            </div>}
             <div className="genre-row">{item.genres?.map((genre) => <span key={genre}>{genre}</span>)}</div>
             {canOpenSocial && <button className="drawer-social-trigger" ref={socialButtonRef} type="button" aria-haspopup={!tv && mobileDrawer ? 'dialog' : undefined} onClick={() => setOpenSocialKey(socialKey)}>
               <Users size={17} aria-hidden="true" />Social<ChevronRight size={15} aria-hidden="true" />
             </button>}
-            {isScreenMedia && <WhereToWatch key={item.item_id} item={item} title={title} detailsPending={detailsPending} />}
+            {isScreenMedia && !skipWatchProviders && <WhereToWatch key={item.item_id} item={item} title={title} detailsPending={detailsPending} />}
             <div className="drawer-item-actions">
               <span className="drawer-collection-name">{sourceCollectionTitle}</span>
               {item.contributor && item.contributedShelfId && <span className="drawer-contributor"><UserRound size={13} />{personDisplayName(item.contributor)} added</span>}
-              {!tv && <button type="button" aria-label="Shelves" onClick={() => setShelvesOpen(true)}><ListOrdered size={14} />Shelves</button>}
+              {!tv && !wrappedSnapshot && <button type="button" aria-label="Shelves" onClick={() => setShelvesOpen(true)}><ListOrdered size={14} />Shelves</button>}
               {canEdit && !item.poster_url && canReviewPoster && <button aria-label="Enrich poster" onClick={() => setPosterReviewOpen(true)}><Search size={14} />Enrich poster</button>}
               {canEdit && canReviewPoster && <button aria-label="Enrich details" onClick={() => setDetailReviewOpen(true)}><Search size={14} />Enrich details</button>}
               {canEdit && (item.deleted_at ? <button aria-label="Restore from Bin" onClick={onRestore}>Restore from Bin</button> : <button aria-label="Move to Bin" onClick={onDelete}><Trash2 size={14} />Move to Bin</button>)}

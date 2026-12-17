@@ -1,17 +1,7 @@
-import { useState } from 'react';
-import { Clapperboard, ImageDown } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRight, ImageDown, Trophy } from 'lucide-react';
 import { wrappedValue } from './wrapped-model.js';
-
-export function Artwork({ titles = [], limit = 6, className = '', decorative = false }) {
-  const distinct = [...new Map(titles.filter((item) => item.poster_url).map((item) => [item.poster_url, item])).values()];
-  const count = Math.min(limit, distinct.length);
-  const posters = Array.from({ length: count }, (_, index) => distinct[Math.floor(index * distinct.length / count)]);
-  return <div className={'wrapped-artwork ' + className} aria-hidden={decorative || undefined}>
-    {posters.length ? posters.map((item) => <img key={item.poster_url} src={item.poster_url} alt={decorative ? '' : item.title}
-      decoding="async" loading={decorative ? 'eager' : 'lazy'} onError={(event) => { event.currentTarget.hidden = true; }} />)
-      : <div className="wrapped-artwork-mark" aria-hidden="true"><Clapperboard /></div>}
-  </div>;
-}
+import { awardEvidence, selectArtwork, viewMetric } from './wrapped-programme.js';
 
 export function Coverage({ coverage }) {
   if (!coverage) return null;
@@ -27,13 +17,13 @@ export function Bars({ rows, onSelect, limit = 10, chronological = false }) {
     {visible.map((row) => {
       const body = <><span>{row.label ?? row.year}</span><i aria-hidden="true" style={{ '--share': (row.value ?? 0) / max }} /><b>{row.display ?? wrappedValue(row.value)}</b></>;
       return onSelect && row.titles?.length
-        ? <button type="button" className="wrapped-bar" key={row.label ?? row.year} onClick={() => onSelect(row.label ?? String(row.year), row.titles)}>{body}</button>
+        ? <button type="button" className="wrapped-bar" key={row.label ?? row.year} onClick={(event) => onSelect(row.label ?? String(row.year), row.titles, event.currentTarget)}>{body}</button>
         : <div className="wrapped-bar" key={row.label ?? row.year}>{body}</div>;
     })}
   </div>;
 }
 
-const colours = ['#6f432f', '#a16c50', '#c59b7c', '#897665', '#d9c4ad'];
+const colours = ['#794935', '#688064', '#94575e', '#bf8d55', '#766254'];
 
 export function Donut({ rows, onSelect }) {
   const total = rows.reduce((sum, entry) => sum + entry.value, 0);
@@ -47,7 +37,7 @@ export function Donut({ rows, onSelect }) {
   return <div className="wrapped-donut">
     <div className="wrapped-donut-chart" aria-hidden="true" style={{ background: 'conic-gradient(' + stops.join(', ') + ')' }}><b>{wrappedValue(total)}</b></div>
     <div className="wrapped-donut-labels">{rows.map((row, index) =>
-      <button key={row.key} type="button" onClick={() => onSelect(row.label, row.titles)}><i style={{ background: colours[index % colours.length] }} />{row.label}<b>{row.value}</b></button>)}</div>
+      <button key={row.key} type="button" onClick={(event) => onSelect(row.label, row.titles, event.currentTarget)}><i style={{ background: colours[index % colours.length] }} />{row.label}<b>{row.value}</b></button>)}</div>
   </div>;
 }
 
@@ -56,8 +46,65 @@ export function Timeline({ rows, onSelect }) {
   if (!rows.length) return null;
   return <div className="wrapped-timeline" aria-label="Recorded film viewings by year">
     {rows.map((row) => <button key={row.year} type="button" disabled={!row.titles.length}
-      onClick={() => onSelect(String(row.year), row.titles)}><b>{row.value}</b><i aria-hidden="true" style={{ '--height': row.value / max }} /><span>{row.year}</span></button>)}
+      onClick={(event) => onSelect(String(row.year), row.titles, event.currentTarget)}><b>{row.value}</b><i aria-hidden="true" style={{ '--height': row.value / max }} /><span>{row.year}</span></button>)}
   </div>;
+}
+
+export function Columns({ rows, onSelect, limit = 16 }) {
+  if (!rows.length) return <p className="wrapped-muted">There is no recorded data for this view.</p>;
+  const visible = rows.slice(-limit);
+  const max = Math.max(1, ...visible.map((row) => row.value));
+  return <div className="wrapped-columns-scroll">
+    <div className="wrapped-columns" style={{ '--columns': visible.length }}>{visible.map((row) => {
+      const GraphColumn = row.titles.length ? 'button' : 'div';
+      return <GraphColumn key={row.key} className="wrapped-column"
+        {...(row.titles.length ? { type: 'button', onClick: (event) => onSelect(row.label, row.titles, event.currentTarget) } : {})}
+        aria-label={row.label + ', ' + row.value + (row.value === 1 ? ' title' : ' titles')}>
+        <strong>{wrappedValue(row.value)}</strong><i style={{ '--height': row.value / max }} aria-hidden="true" />
+        <span>{row.label}</span>
+      </GraphColumn>;
+    })}</div>
+  </div>;
+}
+
+export function RatingsHistogram({ rows, onSelect }) {
+  if (!rows.length) return <p className="wrapped-muted">There are no ratings for this view.</p>;
+  const bins = Array.from({ length: 10 }, (_, index) => {
+    const key = (index + 1) / 2;
+    return rows.find((row) => row.key === key) || { key, label: key + ' ★', value: 0, titles: [] };
+  });
+  return <Columns rows={bins} onSelect={onSelect} />;
+}
+
+export function GenreTiles({ rows, onSelect }) {
+  if (!rows.length) return <p className="wrapped-muted">There are no recorded genres for this view.</p>;
+  return <div className="wrapped-genre-tiles">{rows.slice(0, 10).map((row, index) => <button key={row.key}
+    data-primary={index < 2} type="button" onClick={(event) => onSelect(row.label, row.titles, event.currentTarget)}>
+    <strong>{wrappedValue(row.value)}</strong><span>{row.label}</span><ArrowRight size={15} aria-hidden="true" />
+  </button>)}</div>;
+}
+
+export function Leaderboard({ rows, average, onSelect }) {
+  const unit = rows[0]?.unit;
+  const max = Math.max(1, average?.value ?? 0, ...rows.map((row) => row.value ?? 0));
+  return <section className="wrapped-leaderboard">
+    <header><div><p className="wrapped-kicker">Club average</p><h3>{wrappedValue(average?.value, unit)}</h3></div>
+      <span>{average?.sample ?? 0} eligible members</span></header>
+    <div className="wrapped-leaderboard-rows">{rows.map((row) => {
+      const Member = row.titles?.length ? 'button' : 'div';
+      const props = row.titles?.length ? { type: 'button', onClick: (event) => onSelect(row.label, row.titles, event.currentTarget) } : {};
+      return <Member key={row.source} className="wrapped-leaderboard-row" {...props}>
+        <b>{row.label}</b>
+        <span className="wrapped-leaderboard-track" aria-hidden="true">
+          {row.value != null && <i style={{ width: row.value / max * 100 + '%' }} />}
+          {average?.value != null && <em style={{ left: average.value / max * 100 + '%' }} />}
+        </span>
+        <strong>{wrappedValue(row.value, unit)}</strong>
+        <Coverage coverage={row.coverage} />
+      </Member>;
+    })}</div>
+    {average?.value != null && <p className="wrapped-leaderboard-key">Vertical rule marks the eligible club average.</p>}
+  </section>;
 }
 
 function loadPoster(url) {
@@ -71,136 +118,238 @@ function loadPoster(url) {
   });
 }
 
-export function Yearbook({ model, club, onBack, onFinish, sample }) {
+const yearbookPages = {
+  overview: { title: 'The founding year', ids: ['catalogue.unique', 'history.films', 'rating.count', 'catalogue.books', 'catalogue.games', 'watchlist.unique',
+    'club.unique', 'club.viewing', 'club.loves', 'club.watchlist', 'club.books', 'club.games'] },
+  cinema: { title: 'At the movies', ids: ['history.films', 'history.television', 'history.runtime', 'history.dated', 'history.fresh_films', 'club.viewing', 'club.viewing.unique', 'club.runtime'],
+    art: ['history.fresh_films', 'history.films', 'club.viewing.unique'] },
+  ratings: { title: 'Everyone’s a critic', ids: ['rating.count', 'rating.mean', 'rating.five_stars', 'rating.viewing', 'club.pooled_rating', 'club.member_rating'],
+    art: ['rating.five_stars', 'rating.count'] },
+  worlds: { title: 'Beyond cinema', ids: ['catalogue.books', 'history.books', 'catalogue.games', 'history.games', 'catalogue.owned', 'club.books', 'club.games'],
+    art: ['history.books', 'history.games', 'catalogue.books', 'catalogue.games', 'club.books', 'club.games'] },
+  watchlist: { title: 'Unfinished business', ids: ['watchlist.unique', 'watchlist.runtime', 'watchlist.loved', 'watchlist.priority', 'watchlist.both', 'club.watchlist', 'club.watchlist.virtual', 'club.watchlist.explicit', 'club.watchlist.runtime'],
+    art: ['watchlist.priority', 'watchlist.unique', 'club.watchlist'] },
+  awards: { title: 'Club awards', ids: [] },
+};
+
+function getYearbook(model, subject, page) {
+  const theme = yearbookPages[page];
+  if (page === 'awards') return { summary: [], rows: model.awards.slice(0, 6).map((award) => ({
+    id: award.name, label: award.name, text: award.winners.join(' / '), evidence: awardEvidence(award), titles: award.titles ?? [],
+  })), artwork: selectArtwork(model.awards.flatMap((award) => award.titles ?? []), 4) };
+  const rows = theme.ids.map((id) => viewMetric(subject, id)).filter((row) => row?.value != null).slice(0, 7);
+  const subjectAwards = subject === model ? model.awards.filter((award) => award.titles?.length)
+    : model.awards.filter((award) => !award.titles?.length && award.winners.includes(subject.name));
+  const summary = page === 'overview' ? [
+    { name: subject.personality?.[0] ?? 'The founding members', text: subject.personality?.[1] ?? model.people.map((person) => person.name).join(' · ') },
+    ...subjectAwards.slice(0, 1).map((award) => ({ name: award.name, text: subject === model ? award.winners.join(' / ') : awardEvidence(award) })),
+  ] : [];
+  const artwork = theme.art?.flatMap((id) => selectArtwork(viewMetric(subject, id)?.titles ?? [], 3))
+    ?? [...subjectAwards.flatMap((award) => award.titles ?? []), ...subject.types.flatMap((type) => selectArtwork(type.titles, 2))];
+  const fallback = page === 'ratings' && subject === model ? model.shared.map(({ item }) => item) : [];
+  return { rows, summary, artwork: selectArtwork(artwork.length ? artwork : fallback, 4) };
+}
+
+const rowValue = (row) => row.text || wrappedValue(row.value, row.unit);
+const coverageText = (row) => {
+  if (!row.coverage) return row.evidence || '';
+  const { observed, eligible, label = 'with data' } = row.coverage;
+  return (eligible == null ? observed : observed + ' of ' + eligible) + ' ' + label;
+};
+
+async function renderYearbookImage({ layout, title, theme, year, rows, summary, artwork, mix, sample }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = layout === 'portrait' ? 1000 : 1440;
+  canvas.height = layout === 'landscape' ? 940 : layout === 'square' ? 1440 : 1350;
+  const { width, height } = canvas;
+  const ctx = canvas.getContext('2d');
+  const colours = { paper: '#fff7e6', ink: '#492f27', dark: '#332224', gold: '#ebbb80', edge: '#dec9af' };
+  const margin = 65;
+  const content = width - 2 * margin;
+  const columns = layout === 'portrait' ? 3 : 4;
+  const cell = content / columns;
+  const rowHeight = layout === 'landscape' ? 105 : 119;
+  const headerHeight = layout === 'landscape' ? 210 : 250;
+  const isAwards = theme === yearbookPages.awards.title;
+  const draw = (value, x, y, size, family, colour, measure = content) => {
+    ctx.fillStyle = colour;
+    ctx.font = size + 'px ' + family;
+    ctx.fillText(value, x, y, measure);
+  };
+  ctx.fillStyle = colours.paper;
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = colours.dark;
+  ctx.fillRect(0, 0, width, headerHeight);
+  ctx.strokeStyle = colours.edge;
+  ctx.strokeRect(28, 28, width - 56, height - 56);
+  draw('KIT MEDIA ROOM   /   WRAPPED ' + year, margin, 76, 23, 'system-ui', colours.gold);
+  draw(title, margin, 151, layout === 'landscape' ? 67 : 74, 'Georgia', colours.paper);
+  draw(theme, margin, 190, 27, 'Georgia', colours.gold);
+  rows.forEach((row, index) => {
+    const x = margin + index % columns * cell;
+    const y = headerHeight + 66 + Math.floor(index / columns) * rowHeight;
+    draw(rowValue(row), x, y, isAwards ? 28 : 48, 'Georgia', colours.ink, cell - 22);
+    draw(row.label, x, y + 27, 18, 'system-ui', colours.ink, cell - 22);
+    draw(coverageText(row), x, y + 48, 14, 'system-ui', colours.ink, cell - 22);
+  });
+  const summaryY = headerHeight + 54 + Math.ceil(rows.length / columns) * rowHeight;
+  summary.forEach((entry, index) => {
+    const x = margin + index * content / 2;
+    draw(entry.name, x, summaryY, 26, 'Georgia', colours.ink, content / 2 - 20);
+    draw(entry.text, x, summaryY + 28, 17, 'system-ui', colours.ink, content / 2 - 20);
+  });
+
+  const posters = await Promise.all(artwork.map((item) => loadPoster(item.poster_url)));
+  const stripTop = Math.max(summaryY + (summary.length ? 63 : 4), height - 415);
+  const stripHeight = Math.min(height - stripTop - (mix.length && layout === 'portrait' ? 157 : 112), 300);
+  const artWidth = mix.length && layout !== 'portrait' ? content * .62 : content;
+  const posterWidth = Math.min(stripHeight * 2 / 3, (artWidth - 36) / 4);
+  if (posterWidth > 0) {
+    artwork.forEach((item, index) => {
+      const x = margin + index * (posterWidth + 12);
+      const poster = posters[index];
+      ctx.fillStyle = colours.edge;
+      ctx.fillRect(x, stripTop, posterWidth, stripHeight);
+      if (poster) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, stripTop, posterWidth, stripHeight);
+        ctx.clip();
+        const scale = Math.max(posterWidth / poster.width, stripHeight / poster.height);
+        ctx.drawImage(poster, x + (posterWidth - poster.width * scale) / 2,
+          stripTop + (stripHeight - poster.height * scale) / 2, poster.width * scale, poster.height * scale);
+        ctx.restore();
+      }
+      draw(item.title, x, stripTop + stripHeight + 20, 14, 'system-ui', colours.ink, posterWidth);
+    });
+  }
+  if (mix.length) {
+    const sideBySide = layout !== 'portrait';
+    const x = sideBySide ? margin + content * .67 : margin;
+    const y = sideBySide ? stripTop : height - 115;
+    const w = sideBySide ? content * .33 : content;
+    const total = mix.reduce((sum, entry) => sum + entry.value, 0);
+    draw('Media mix', x, y + 20, 22, 'Georgia', colours.ink, w);
+    let left = x;
+    mix.forEach((entry, index) => {
+      const segment = w * entry.value / total;
+      ctx.fillStyle = entry.colour;
+      ctx.fillRect(left, y + 28, Math.max(0, segment - 2), 8);
+      left += segment;
+      const labelWidth = sideBySide ? w / 2 : w / mix.length;
+      const labelX = x + (sideBySide ? index % 2 : index) * labelWidth;
+      const labelY = y + 58 + (sideBySide ? Math.floor(index / 2) : 0) * 24;
+      draw(entry.label + ' ' + wrappedValue(entry.value), labelX, labelY, 16, 'system-ui', colours.ink, labelWidth - 6);
+    });
+  }
+  draw(sample ? 'SAMPLE EDITION  •  FICTIONAL DATA' : 'FOUNDING YEAR  •  LIVE EDITION', margin, height - 53, 17, 'system-ui', colours.ink);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('Image encoding failed');
+  return { blob, missingArtwork: posters.some((poster) => !poster) };
+}
+
+export function Yearbook({ model, club, onFinish, clean, setClean, sample, showTitles }) {
   const subjects = [
-    { id: 'club', title: club.name, metrics: model.metrics },
-    ...model.people.filter((person) => person.hasCatalogue).map((person) => ({ id: person.id, title: person.name, metrics: person.metrics })),
+    { id: 'club', title: club.name, data: model },
+    ...model.people.filter((person) => person.hasCatalogue)
+      .map((person) => ({ id: person.id === model.personal?.id ? 'your-year' : person.id,
+        title: person.name + (person.id === model.personal?.id ? ' (you)' : ''), data: person })),
   ];
   const [subjectId, setSubjectId] = useState('club');
   const [page, setPage] = useState('overview');
-  const [layout, setLayout] = useState('portrait');
-  const [clean, setClean] = useState(false);
+  const [layout, setLayout] = useState('landscape');
   const [message, setMessage] = useState('');
+  const screenshotButton = useRef(null);
+  const exitScreenshot = useRef(null);
+  const enteredScreenshot = useRef(false);
+  useLayoutEffect(() => {
+    if (clean) {
+      enteredScreenshot.current = true;
+      exitScreenshot.current?.focus({ preventScroll: true });
+      exitScreenshot.current?.closest('.wrapped-room')?.scrollTo(0, 0);
+    } else if (enteredScreenshot.current) {
+      enteredScreenshot.current = false;
+      screenshotButton.current?.focus({ preventScroll: true });
+    }
+  }, [clean]);
+
   const [exporting, setExporting] = useState(false);
   const subject = subjects.find((entry) => entry.id === subjectId) || subjects[0];
-  const sections = {
-    overview: ['catalogue.unique', 'history.films', 'rating.count', 'catalogue.books', 'catalogue.games', 'watchlist.unique', 'club.unique', 'club.viewing', 'club.loves', 'club.watchlist'],
-    cinema: ['history.films', 'history.television', 'history.runtime', 'history.dated', 'history.fresh_films', 'club.viewing', 'club.viewing.unique', 'club.runtime'],
-    ratings: ['rating.count', 'rating.mean', 'rating.five_stars', 'rating.viewing', 'club.pooled_rating', 'club.member_rating'],
-    worlds: ['catalogue.books', 'history.books', 'catalogue.games', 'history.games', 'catalogue.owned', 'club.books', 'club.games'],
-    watchlist: ['watchlist.unique', 'watchlist.runtime', 'watchlist.loved', 'watchlist.priority', 'watchlist.both', 'club.watchlist', 'club.watchlist.virtual', 'club.watchlist.explicit', 'club.watchlist.runtime'],
-    awards: [],
-  };
-  const sectionNames = { overview: 'The founding year', cinema: 'At the movies', ratings: 'Everyone’s a critic', worlds: 'Beyond cinema', watchlist: 'Unfinished business', awards: 'Club awards' };
-  const metrics = page === 'awards' ? model.awards.slice(0, 6).map((award) => ({
-    id: award.name, label: award.name, text: award.winners.join(' / '), titles: [{ poster_url: award.poster, title: award.name }],
-  })) : subject.metrics.filter((row) => sections[page].includes(row.id) && row.value !== null).slice(0, 6);
-  const titles = metrics.flatMap((row) => row.titles || []);
-  const bookTitle = page === 'awards' ? club.name : subject.title;
-  const escapeClean = (event) => { if (event.key === 'Escape' && clean) { event.stopPropagation(); setClean(false); } };
+  const { rows, summary, artwork } = getYearbook(model, subject.data, page);
+  const bookTitle = page === 'awards' || subject.data === model ? club.name : subject.data.name;
+  const theme = yearbookPages[page].title;
+  const mix = page === 'overview' ? subject.data.types.map((entry, index) => ({ ...entry, colour: colours[index % colours.length] })) : [];
 
   const save = async () => {
     setExporting(true);
     setMessage('');
     try {
-      const canvas = document.createElement('canvas');
-      canvas.width = layout === 'portrait' ? 900 : 1440;
-      canvas.height = layout === 'landscape' ? 960 : layout === 'square' ? 1440 : 1300;
-      const ctx = canvas.getContext('2d');
-      const { width, height } = canvas;
-      ctx.fillStyle = '#f7f1e7';
-      ctx.fillRect(0, 0, width, height);
-      ctx.strokeStyle = '#c8ad95';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(30, 30, width - 60, height - 60);
-      ctx.fillStyle = '#6f432f';
-      ctx.font = 'bold 20px system-ui';
-      ctx.fillText('KIT MEDIA ROOM  /  WRAPPED 2026', 66, 90, width - 132);
-      ctx.fillStyle = '#6f432f';
-      ctx.font = '72px Georgia';
-      ctx.fillText(bookTitle, 66, 180, width - 132);
-      ctx.font = '34px Georgia';
-      ctx.fillText(sectionNames[page], 66, 234, width - 132);
-      const artworks = [...new Set(titles.map((item) => item.poster_url).filter(Boolean))].slice(0, 5);
-      const posters = (await Promise.all(artworks.map(loadPoster))).filter(Boolean);
-      const columns = layout === 'portrait' ? 2 : 3;
-      const columnWidth = (width - 132) / columns;
-      const rowHeight = height > 1000 ? 145 : 105;
-      metrics.forEach((row, index) => {
-        const x = 66 + index % columns * columnWidth;
-        const y = 340 + Math.floor(index / columns) * rowHeight;
-        ctx.fillStyle = '#6f432f';
-        ctx.font = '50px Georgia';
-        ctx.fillText(row.text || wrappedValue(row.value, row.unit), x, y, columnWidth - 24);
-        ctx.fillStyle = '#352a22';
-        ctx.font = '22px system-ui';
-        ctx.fillText(row.label, x, y + 38, columnWidth - 24);
-        if (row.coverage) {
-          const { observed, eligible, label = 'with data' } = row.coverage;
-          ctx.font = '17px system-ui';
-          ctx.fillText((eligible == null ? observed : observed + ' of ' + eligible) + ' ' + label, x, y + 65, columnWidth - 24);
-        }
-      });
-      const stripHeight = Math.min(300, height * .26);
-      const posterWidth = Math.min(stripHeight * .68, (width - 150) / Math.max(1, posters.length));
-      posters.forEach((poster, index) => {
-        const x = 66 + index * (posterWidth + 12);
-        const y = height - 95 - stripHeight;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(x, y, posterWidth, stripHeight);
-        ctx.clip();
-        const scale = Math.max(posterWidth / poster.width, stripHeight / poster.height);
-        ctx.drawImage(poster, x + (posterWidth - poster.width * scale) / 2, y + (stripHeight - poster.height * scale) / 2, poster.width * scale, poster.height * scale);
-        ctx.restore();
-      });
-      ctx.fillStyle = '#6f432f';
-      ctx.font = '18px system-ui';
-      ctx.fillText(sample ? 'SAMPLE EDITION  •  FICTIONAL DATA' : 'FOUNDING YEAR  •  LIVE EDITION', 66, height - 55);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-      if (!blob) throw new Error('Image encoding failed');
+      const { blob, missingArtwork } = await renderYearbookImage({ layout, title: bookTitle, theme, year: model.year, rows, summary, artwork, mix, sample });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.download = 'media-room-wrapped-2026-' + (sample ? 'sample-' : '') + page + '.png';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setMessage(posters.length < artworks.length ? 'Image saved. Some poster hosts did not permit image export.' : 'Image saved.');
+      setMessage(missingArtwork ? 'Image saved. Some poster hosts restricted export, so their title captions were used.' : 'Image saved.');
     } catch {
       setMessage('Image export was unavailable. Screenshot view is ready to capture.');
     } finally {
       setExporting(false);
     }
   };
-
-  return <div className={'wrapped-inner wrapped-yearbook' + (clean ? ' is-clean' : '')} onKeyDown={escapeClean}>
-    <div className="wrapped-yearbook-tools">
-      <div className="wrapped-section-nav"><button data-wrapped-focus type="button" onClick={onBack}>← Behind the Numbers</button><button className="wrapped-gold" type="button" onClick={onFinish}>Finish Wrapped</button></div>
+  return <div className={'wrapped-inner wrapped-yearbook' + (clean ? ' is-clean' : '')}>
+    {!clean && <div className="wrapped-yearbook-tools">
       <h2>The Yearbook</h2>
-      <div className="wrapped-controls">
-        <label>Edition<select aria-label="Edition" value={subjectId} onChange={(event) => setSubjectId(event.target.value)}>{subjects.map((entry) =>
-          <option key={entry.id} value={entry.id}>{entry.title}</option>)}</select></label>
-        <label>Page<select aria-label="Page" value={page} onChange={(event) => setPage(event.target.value)}>{Object.entries(sectionNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
-        <label>Layout<select aria-label="Layout" value={layout} onChange={(event) => setLayout(event.target.value)}>
-          <option value="portrait">Portrait</option><option value="landscape">Landscape</option><option value="square">Square</option>
-        </select></label>
-      </div>
-      <div className="wrapped-controls">
-        <button type="button" className="wrapped-gold" onClick={() => void save()} disabled={exporting || !metrics.length}><ImageDown size={16} /> {exporting ? 'Preparing image…' : 'Save as Image'}</button>
-        <button type="button" onClick={() => setClean(true)}>Screenshot view</button>
+      <div className="wrapped-yearbook-controls">
+        <div className="wrapped-controls">
+          <label>Edition<select aria-label="Yearbook edition" value={subjectId} disabled={page === 'awards'} onChange={(event) => setSubjectId(event.target.value)}>{subjects.map((entry) =>
+            <option key={entry.id} value={entry.id}>{entry.title}</option>)}</select></label>
+          <label>Page<select aria-label="Yearbook page" value={page} onChange={(event) => setPage(event.target.value)}>{Object.entries(yearbookPages).map(([id, entry]) =>
+            <option key={id} value={id}>{entry.title}</option>)}</select></label>
+          <label>Layout<select aria-label="Yearbook layout" value={layout} onChange={(event) => setLayout(event.target.value)}>
+            <option value="portrait">Portrait</option><option value="landscape">Landscape</option><option value="square">Square</option>
+          </select></label>
+        </div>
+        <div className="wrapped-controls">
+          <button ref={screenshotButton} type="button" onClick={() => setClean(true)}>Screenshot view</button>
+          <button type="button" className="wrapped-gold" onClick={() => void save()} disabled={exporting || !rows.length}>
+            <ImageDown size={16} /> {exporting ? 'Preparing image…' : 'Save as Image'}
+          </button>
+        </div>
       </div>
       {message && <p role="status">{message}</p>}
-    </div>
-    <article className={'wrapped-yearbook-sheet ' + layout}>
-      <p className="wrapped-kicker">Kit Media Room / Wrapped 2026</p>
-      <h3>{bookTitle}</h3>
-      <p className="wrapped-book-subtitle">{sectionNames[page]}</p>
-      <div className="wrapped-book-metrics">{metrics.map((row) =>
-        <div key={row.id}><strong>{row.text || wrappedValue(row.value, row.unit)}</strong><span>{row.label}</span><Coverage coverage={row.coverage} /></div>)}</div>
-      {!metrics.length && <p>There are no recorded statistics for this edition and page.</p>}
-      <Artwork titles={titles} limit={5} decorative />
-      <footer>Founding year <span>2026 / {sample ? 'Sample edition' : 'Live edition'}</span></footer>
+    </div>}
+    <article className={'wrapped-yearbook-sheet ' + layout} aria-label={bookTitle + ' · ' + theme}>
+      <header className="wrapped-book-cover"><p className="wrapped-kicker">Kit Media Room / Wrapped {model.year}</p>
+        <h3>{bookTitle}</h3><p className="wrapped-book-subtitle">{theme}</p><span aria-hidden="true">{model.year}</span></header>
+      <div className="wrapped-book-body">
+        <div className={'wrapped-book-metrics' + (page === 'awards' ? ' is-awards' : '')}>{rows.map((row) => {
+          const Metric = !clean && row.titles.length ? 'button' : 'div';
+          const props = Metric === 'button' ? { type: 'button', onClick: (event) => showTitles(row.label, row.titles, event.currentTarget) } : {};
+          return <Metric key={row.id} {...props}><strong>{rowValue(row)}</strong><span>{row.label}</span>
+            {coverageText(row) && <small>{coverageText(row)}</small>}</Metric>;
+        })}</div>
+        {!rows.length && <p>There are no recorded statistics for this edition and page.</p>}
+        {summary.length > 0 && <div className="wrapped-book-notes">{summary.map((entry, index) =>
+          <div key={entry.name}>{index === 1 && <Trophy size={16} aria-hidden="true" />}<b>{entry.name}</b><span>{entry.text}</span></div>)}</div>}
+        <div className="wrapped-book-features">
+        {artwork.length > 0 && <div className="wrapped-book-art">{artwork.map((item) => <figure key={item.poster_url}>
+          <img src={item.poster_url} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.hidden = true; }} />
+          <figcaption>{item.title}</figcaption>
+        </figure>)}</div>}
+        {mix.length > 0 && <section className="wrapped-book-mix"><h4>Media mix</h4>
+          <div className="wrapped-book-mix-chart" aria-hidden="true">{mix.map((entry) =>
+            <span key={entry.key} style={{ flexGrow: entry.value, background: entry.colour }} />)}</div>
+          <ul className="wrapped-book-mix-labels">{mix.map((entry) => <li key={entry.key}>
+            <i style={{ background: entry.colour }} aria-hidden="true" />{entry.label} <b>{wrappedValue(entry.value)}</b>
+          </li>)}</ul>
+        </section>}
+        </div>
+        <footer>Founding year <span>{sample ? 'Sample edition' : 'Live edition'}</span></footer>
+      </div>
     </article>
-    {clean && <button autoFocus type="button" className="wrapped-clean-exit" onClick={() => setClean(false)}>Exit screenshot view</button>}
+    {clean ? <button ref={exitScreenshot} type="button" className="wrapped-clean-exit" onClick={() => setClean(false)}>Exit screenshot view</button>
+      : <div className="wrapped-explorer-end"><button type="button" onClick={onFinish}>Back to cover <ArrowRight size={16} /></button></div>}
   </div>;
 }

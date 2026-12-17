@@ -172,7 +172,7 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
       metric('catalogue.records', 'Catalogue records', hasCatalogue ? records.length : null, [], 'records'),
       metric('catalogue.libraries', 'Libraries', hasCatalogue ? libraries.length : null, [], 'libraries'),
       metric('catalogue.shelves', 'Shelves', hasCatalogue ? shelves.length : null, [], 'shelves'),
-      metric('catalogue.owned', 'Owned or declared owned', hasCatalogue ? owned.length : null, owned),
+      metric('catalogue.owned', 'Items owned', hasCatalogue ? owned.length : null, owned),
       metric('catalogue.books', 'Books catalogued', hasCatalogue ? books.length : null, books),
       metric('catalogue.games', 'Games catalogued', hasCatalogue ? games.length : null, games),
       metric('history.films', 'Films in the 2026 viewing logs', hasViewing ? films.length : null, films),
@@ -208,10 +208,12 @@ function awardsFor(people, shared, reactions, byWork) {
     const high = entries[0]?.value;
     return high == null ? null : { name, winners: entries.filter((entry) => entry.value === high).map((entry) => entry.person.name), value: high };
   };
-  const workAward = (name, entries, describe) => entries.length ? {
-    name, winners: entries.filter((entry) => entry.score === entries[0].score && entry.sample === entries[0].sample).map((entry) => entry.item.title),
-    evidence: describe(entries[0]), poster: entries[0].item.poster_url,
-  } : null;
+  const workAward = (name, entries, describe) => {
+    if (!entries.length) return null;
+    const [lead] = entries;
+    const titles = entries.filter((entry) => entry.score === lead.score && entry.sample === lead.sample).map((entry) => entry.item);
+    return { name, winners: titles.map((item) => item.title), titles, evidence: describe(lead), poster: lead.item.poster_url };
+  };
   const titleLoves = new Map();
   for (const { kind, work, user_id } of reactions) {
     if (kind !== 'like' || !byWork.has(work)) continue;
