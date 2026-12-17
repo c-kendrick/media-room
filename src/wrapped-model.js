@@ -2,6 +2,8 @@ import { buildPriorityStampInterests, buildTopmostWatchlistItems } from './supab
 import { buildWatchGroupIdentities } from './watch-demand.js';
 import { mediaReactionIdentity } from './media-reactions.js';
 
+// The 2026 archive replays this model for presentation version 1.
+// Retain its metric definitions when introducing a later version.
 const names = (key) => ({ film: 'Films', television: 'Television', book: 'Books', game: 'Games', other: 'Other' })[key] || key;
 const mean = (values) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 const byTitle = (a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
@@ -11,6 +13,12 @@ const countOverlap = (a, b) => [...a].filter((key) => b.has(key));
 const groupKey = (id, other) => id < other ? id + '/' + other : other + '/' + id;
 const mediaKeys = (items) => new Set(items.map((item) => item.work));
 const metric = (id, label, value, titles = [], unit = 'titles', coverage = null) => ({ id, label, value, titles, unit, coverage });
+export const declaredGamePlatforms = {
+  ownership_switch: ['switch', 'Nintendo Switch'],
+  ownership_switch_2: ['switch_2', 'Nintendo Switch 2'],
+  ownership_ps5: ['ps5', 'PlayStation 5'],
+  ownership_pc: ['pc', 'PC'],
+};
 
 function workGroups(items, matches) {
   const eligible = new Set(items.map((item) => item.id));
@@ -102,7 +110,13 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
   const films = viewing.filter((item) => item.type === 'film').map(workFor);
   const television = viewing.filter((item) => item.type === 'television').map(workFor);
   const hasViewing = hasSource('watched', year);
-  const owned = unique([...works.filter((item) => item.owned), ...sourceItems('ownership')]);
+  const platformOwnership = Object.entries(declaredGamePlatforms).map(([classification, [id, label]]) => {
+    const titles = unique(sourceItems(classification).filter((item) => item.type === 'game'));
+    return metric('game.owned.' + id, 'Games owned on ' + label,
+      hasSource(classification, 0) ? titles.length : null, titles);
+  });
+  const owned = unique([...works.filter((item) => item.owned), ...sourceItems('ownership'),
+    ...platformOwnership.flatMap((row) => row.titles)]);
   const watchlist = unique(shelves.filter((shelf) => shelf.included).flatMap((shelf) => shelfTitles(shelf, itemsByShelf)));
   const hasWatchlist = shelves.some((shelf) => shelf.included);
   const reacted = (kind) => new Set(reactions.filter((reaction) => reaction.user_id === person.id && reaction.kind === kind)
@@ -119,7 +133,7 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
   });
   const datedFilms = unique(sourceItems('watched', year).filter((item) =>
     item.type === 'film' && item.logged_on?.startsWith(year + '-')));
-  const recordedViewing = mediaKeys(unique([...sourceItems('watched'), ...sourceItems('previous')]));
+  const recordedViewing = mediaKeys(unique([...sourceItems('watched'), ...sourceItems('previous'), ...sourceItems('watched_history')]));
   const filmRuntime = films.filter(knownRuntime);
   const filmRatings = films.filter(validRating);
   const knownReleases = films.filter((item) => item.year).sort((a, b) => a.year - b.year || byTitle(a, b));
@@ -135,6 +149,12 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
   const read = unique(sourceItems('read', year)).filter((item) => item.type === 'book').map(workFor);
   const played = unique(sourceItems('played', year)).filter((item) => item.type === 'game').map(workFor);
   const queue = unique(sourceItems('queue'));
+  const current = unique(sourceItems('current'));
+  const curated = unique(sourceItems('favourites'));
+  const recommendationShelves = sources.filter((source) => source.classification === 'recommendations' && shelfById.has(source.shelf_id))
+    .map((source) => shelfById.get(source.shelf_id))
+    .map((shelf) => ({ label: shelf.name, titles: shelfTitles(shelf, itemsByShelf) }));
+  const recommendations = unique(recommendationShelves.flatMap((shelf) => shelf.titles));
   const fiveStars = rated.filter((item) => item.star_rating === 5);
   const genres = countGroups(works, (item) => item.genres);
   const decades = countGroups(works, decade, (value) => value + 's').sort((a, b) => a.key - b.key);
@@ -166,6 +186,7 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
   const mediaMetrics = (type, label) => [
     ['owned', label + ' owned', owned, hasCatalogue],
     ['queue', label + ' queued', queue, queue.length > 0],
+    ['current', type === 'book' ? 'Currently reading' : 'Currently playing', current, current.some((item) => item.type === type)],
     ['loved', label + ' you Loved', lovesByWork, hasCatalogue],
     ['five_stars', 'Five-star ' + label.toLowerCase(), fiveStars, rated.some((item) => item.type === type)],
   ].map(([id, description, list, eligible]) => {
@@ -175,6 +196,7 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
   return {
     ...person, works, rated, lowestRated, films, television, history, datedFilms, watchlist, watchKnown, recordedViewing, loves, priorities, hasWatchlist,
     genres, decades, shelfSizes, librarySizes, personality, extremes, records: records.length, owned, games, books, hasCatalogue, hasViewing,
+    recommendationShelves,
     months: countGroups(datedFilms, (item) => item.logged_on.slice(0, 7), (value) =>
       new Intl.DateTimeFormat('en-AU', { month: 'long', timeZone: 'UTC' }).format(new Date(value + '-01T00:00:00Z'))).sort((a, b) => a.key.localeCompare(b.key)),
     types: countGroups(works, (item) => item.type, names),
@@ -212,10 +234,13 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
       metric('watchlist.loved', 'Loved and watchlisted', hasWatchlist ? outstandingLoves.length : null, outstandingLoves),
       metric('watchlist.priority', 'Outstanding Priority Stamps', hasWatchlist ? outstandingPriority.length : null, outstandingPriority),
       metric('watchlist.both', 'Loved and Priority Stamped', hasWatchlist ? both.length : null, both),
-      metric('watchlist.previously_viewed', 'Watchlist works also in the viewing logs', history.length ? watchKnown.length : null, watchKnown),
+      metric('watchlist.previously_viewed', 'Watchlist works also in the viewing logs',
+        history.length || hasSource('previous', 0) || hasSource('watched_history', 0) ? watchKnown.length : null, watchKnown),
       metric('catalogue.queue', 'Queued titles', queue.length || null, queue),
-      metric('catalogue.favourites', 'Curated favourites', sourceItems('favourites').length ? unique(sourceItems('favourites')).length : null, unique(sourceItems('favourites'))),
+      metric('catalogue.favourites', 'Curated favourites', hasSource('favourites', 0) ? curated.length : null, curated),
+      metric('catalogue.recommendations', 'Recommended titles', hasSource('recommendations', 0) ? recommendations.length : null, recommendations),
       ...mediaMetrics('book', 'Books'), ...mediaMetrics('game', 'Games'),
+      ...platformOwnership,
     ],
   };
 }

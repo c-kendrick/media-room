@@ -18,6 +18,14 @@
 .wrapped-invite:is(:hover, :focus-visible) { color: #fff3d5; border-color: #b77c51; box-shadow: inset 0 1px #ffffff3b, 0 4px 10px #4b2e2940; }
 .wrapped-invite:focus-visible { outline: 2px solid #884937; outline-offset: 3px; }
 .wrapped-invite strong { font: 700 21px/1.1 var(--brand-serif); white-space: nowrap; }
+.wrapped-home-invites { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.wrapped-archive-invite {
+  display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: .45rem .7rem;
+  border: 1px solid #bd9a80; border-radius: 5px; background: #faf1e4; color: #664533;
+  font: 650 .9rem var(--brand-serif); cursor: pointer;
+}
+.wrapped-archive-invite:hover { background: #efe0d1; }
+.wrapped-archive-invite:focus-visible { outline: 2px solid #884937; outline-offset: 3px; }
 @media (prefers-reduced-motion: no-preference) {
   .wrapped-invite:is(:hover, :focus-visible)::after { animation: wrapped-invite-shimmer .8s ease-out both; }
   @keyframes wrapped-invite-shimmer { to { background-position: 0 0; } }

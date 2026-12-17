@@ -1,0 +1,115 @@
+.media-activity {
+  min-width: 0;
+  margin-block: 8px;
+}
+
+.media-activity [aria-expanded="true"] .media-activity-chevron {
+  transform: rotate(180deg);
+}
+
+.media-activity-page {
+  margin-top: 10px;
+  padding: clamp(12px, 2vw, 18px);
+  border: 1px solid #c9b5a1;
+  border-left: 3px solid #a37354;
+  border-radius: 6px;
+  background: #f4ebde;
+  color: #4d3328;
+  font-size: .875rem;
+}
+
+.media-activity-page fieldset {
+  display: grid;
+  gap: 7px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.media-activity-page fieldset > label {
+  margin-top: 4px;
+  font-weight: 600;
+}
+
+.media-activity-page .date-logged-field {
+  margin-block: 6px;
+}
+
+.media-activity-page .date-logged-label {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 600;
+}
+
+.media-activity-page .date-logged-entry input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 0 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.media-activity-page select {
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 12px;
+  border: 1px solid #c9b5a1;
+  border-radius: 6px;
+  background: #fffaf2;
+  color: inherit;
+  font: inherit;
+}
+
+.media-activity-page :focus-visible {
+  outline: 2px solid #905d48;
+  outline-offset: 3px;
+}
+
+.media-activity-save {
+  justify-self: start;
+  min-height: 40px;
+  margin-top: 5px;
+}
+
+.media-activity-save:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.media-activity-page h2 {
+  margin: 16px 0 6px;
+  padding-top: 12px;
+  border-top: 1px solid #c9b5a1;
+  font-size: 1rem;
+}
+
+.media-activity-page p { margin: 0; }
+.media-activity-page .media-activity-note { color: #664b3d; margin-bottom: 8px; }
+.media-activity-page .media-activity-error { color: #8a3027; }
+.media-activity-notice:not(:empty), .media-activity-error { padding-top: 7px; }
+
+.media-activity-page ul {
+  display: grid;
+  gap: 0;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.media-activity-page li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 7px;
+  padding: 8px 0;
+  border-bottom: 1px solid #dac6b3;
+}
+
+.media-activity-page li small {
+  grid-column: 1 / -1;
+  color: #664b3d;
+}

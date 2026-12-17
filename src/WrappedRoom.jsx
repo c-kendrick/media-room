@@ -171,23 +171,28 @@ function Explorer({ model, club, onContinue, showTitles }) {
   </div>;
 }
 
-export default function WrappedRoom({ club, viewerId, accessToken, preview, admin, onClose, sample, PosterImage, Shelf, renderDetails }) {
+export default function WrappedRoom({ club, viewerId, accessToken, preview, admin, onClose, sample, archive, PosterImage, Shelf, renderDetails }) {
   const root = useRef(null);
   const sampleRequest = useRef(null);
   const scope = useRef(null);
   const shelfTrigger = useRef(null);
   const detailTrigger = useRef(null);
-  const [view, setView] = useState('landing');
+  const [view, setView] = useState(archive ? 'archive' : 'landing');
+  const [editionYear, setEditionYear] = useState(null);
+  const [archiveEditions, setArchiveEditions] = useState(null);
   const [positions, setPositions] = useState({ personal: 0, club: 0 });
   const [selection, setSelection] = useState(null);
   const [detail, setDetail] = useState(null);
   const [clean, setClean] = useState(false);
   const [result, setResult] = useState(null);
+  const [finalizing, setFinalizing] = useState(false);
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [configurationChanged, setConfigurationChanged] = useState(false);
-  const goBack = sample ? 'Features' : 'Home';
-  const displayClub = sample ? { name: result?.clubName || 'The Fictional Film Society' } : club;
+  const year = result?.year || editionYear || 2026;
+  const historical = result?.historical === true;
+  const goBack = sample ? 'Features' : archive ? 'Wrapped Archive' : 'Home';
+  const displayClub = { name: result?.clubName || club?.name || 'The Fictional Film Society' };
   const chapter = chapters.find((entry) => entry.id === view);
   const scenes = useMemo(() => result && ({
     personal: personalScenes(result.personal, result.year, result.shared), club: clubScenes(result, displayClub.name),
@@ -196,8 +201,19 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
     ?.rated.map((item) => [item.work, item.star_rating])), [result]);
   const cover = useMemo(() => selectArtwork(result?.works ?? [], 6), [result]);
   const openChapter = setView;
+  const selectEdition = (nextYear) => {
+    setError(false);
+    setFinalizing(false);
+    setResult(null);
+    setEditionYear(nextYear);
+    setView(nextYear == null ? 'archive' : 'landing');
+  };
   const closeView = () => {
-    if (view === 'landing') { onClose(); return; }
+    if (view === 'landing') {
+      if (archive) selectEdition(null);
+      else onClose();
+      return;
+    }
     if (configurationChanged) {
       setConfigurationChanged(false);
       setResult(null);
@@ -216,23 +232,43 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
   const closeDetails = () => setDetail(null);
   const openDetails = (item, trigger) => {
     detailTrigger.current = trigger;
-    setDetail({ ...item, reactionControl: { currentUserId: result?.personal?.id } });
+    setDetail({ ...item, archived: historical, editionYear: year, reactionControl: { currentUserId: result?.personal?.id } });
   };
   const posterProps = { PosterImage, onOpen: openDetails, viewerId: result?.personal?.id };
 
   useEffect(() => {
+    if (!archive || editionYear != null) return;
+    let active = true;
+    supabaseRpc('list_wrapped_archive', { target_club_id: club.id, device_preview: preview }, { accessToken, fresh: true })
+      .then((editions) => { if (active) setArchiveEditions(editions); })
+      .catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [archive, editionYear, club?.id, accessToken, preview, revision]);
+
+  useEffect(() => {
+    if (archive && editionYear == null) return;
     let active = true;
     setError(false);
+    const input = { target_club_id: club?.id, device_preview: preview };
     const request = sample
       ? (sampleRequest.current ??= import('./wrapped-sample.js').then(({ sampleWrapped, SAMPLE_VIEWER_ID, SAMPLE_CLUB }) => {
         return { ...buildWrappedModel(sampleWrapped(), SAMPLE_VIEWER_ID), clubName: SAMPLE_CLUB.name };
       }))
-      : supabaseRpc('load_wrapped_2026', { target_club_id: club.id, device_preview: preview }, { accessToken, fresh: true })
-        .then((payload) => buildWrappedModel(payload, viewerId));
-    request.then((model) => { if (active) setResult(model); })
+      : supabaseRpc(archive ? 'load_wrapped_archive' : 'load_wrapped_2026',
+        archive ? { ...input, edition_year: editionYear } : input, { accessToken, fresh: true })
+        .then((payload) => {
+          if (payload?.finalizing) return payload;
+          if (!payload || (payload.historical && payload.presentationVersion !== 1)) throw new Error('Wrapped edition unavailable');
+          return { ...buildWrappedModel(payload, viewerId), historical: payload.historical === true, clubName: payload.clubName };
+        });
+    request.then((model) => {
+      if (!active) return;
+      setFinalizing(model.finalizing === true);
+      setResult(model.finalizing ? null : model);
+    })
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [club?.id, accessToken, viewerId, preview, revision, sample]);
+  }, [club?.id, accessToken, viewerId, preview, revision, sample, archive, editionYear]);
   useEffect(() => {
     const node = root.current;
     const siblings = [...(node?.parentElement?.children || [])].filter((element) => element !== node && !element.inert);
@@ -266,7 +302,7 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
         if (detail) closeDetails();
         else if (selection) closeTitles();
         else if (clean) setClean(false);
-        else if (view === 'configuration') closeView();
+        else if (view === 'configuration' || (archive && view === 'landing')) closeView();
         else onClose();
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -285,27 +321,53 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
     window.addEventListener('keydown', handleKeys, true);
     return () => window.removeEventListener('keydown', handleKeys, true);
   });
-  return <section ref={root} className="wrapped-room" role="dialog" aria-modal="true" aria-label="Media Room Wrapped 2026">
+  const retry = () => {
+    sampleRequest.current = null;
+    setError(false);
+    setRevision((value) => value + 1);
+  };
+  return <section ref={root} className="wrapped-room" role="dialog" aria-modal="true" aria-label={view === 'archive' ? 'Wrapped Archive' : 'Media Room Wrapped ' + year}>
     <div inert={Boolean(selection || detail)}>
+      {view === 'archive' && <>
+        <header className="wrapped-masthead">
+          <button data-wrapped-focus type="button" onClick={onClose}><ArrowLeft size={17} /> Home</button>
+          <span><b>Kit’s Media Room</b><span>{club.name}</span></span>
+        </header>
+        <div className="wrapped-inner wrapped-archive">
+          <h2>Wrapped Archive</h2>
+          {error && <div role="alert"><p>The archive could not be loaded.</p><button type="button" onClick={retry}>Try again</button></div>}
+          {!archiveEditions && !error && <p role="status">Loading editions…</p>}
+          {archiveEditions?.length === 0 && <p>Completed annual editions will appear here.</p>}
+          {archiveEditions?.length > 0 && <ul className="wrapped-archive-editions">
+            {archiveEditions.map((edition) => <li key={edition.year}>
+              <button type="button" onClick={() => selectEdition(edition.year)}>
+                <strong>Wrapped {edition.year}</strong><span>{edition.year === 2026 ? 'The Founding Year' : edition.clubName}</span><ArrowRight size={18} />
+              </button>
+            </li>)}
+          </ul>}
+        </div>
+      </>}
       {view === 'landing' && <>
         <header className="wrapped-masthead">
-          <button data-wrapped-focus type="button" onClick={onClose}><ArrowLeft size={17} /> {goBack}</button>
+          <button data-wrapped-focus type="button" onClick={closeView}><ArrowLeft size={17} /> {goBack}</button>
           <span><b>{sample ? 'Sample Wrapped' : 'Kit’s Media Room'}</b><span>{displayClub.name}</span></span>
-          {admin && !sample && <button type="button" onClick={() => setView('configuration')}><Settings2 size={16} /> Configuration</button>}
+          {admin && !sample && !archive && !historical && !finalizing && <button type="button" onClick={() => setView('configuration')}><Settings2 size={16} /> Configuration</button>}
         </header>
         <div className="wrapped-cover">
-          <ProgrammeHero title="Wrapped 2026" label="The Founding Year" year={2026} artwork={cover} posterProps={posterProps}
+          <ProgrammeHero title={'Wrapped ' + year} label={year === 2026 ? 'The Founding Year' : displayClub.name} year={year} artwork={cover} posterProps={posterProps}
             copy="Your screenings, shelves and shared favourites, collected in one programme.">
             {result && <button className="wrapped-gold" type="button" onClick={start}><Play size={16} /> Start Wrapped</button>}
-            {error && <div role="alert"><p>Wrapped could not be loaded.</p><button type="button" onClick={() => { sampleRequest.current = null; setRevision((value) => value + 1); }}>Try again</button></div>}
-            {!result && !error && <p role="status">Loading Wrapped…</p>}
+            {error && <div role="alert"><p>Wrapped could not be loaded.</p><button type="button" onClick={retry}>Try again</button></div>}
+            {!error && finalizing && <div role="status"><p>The year-end edition is being preserved.</p><button type="button" onClick={retry}>Check again</button></div>}
+            {!result && !error && !finalizing && <p role="status">Loading Wrapped…</p>}
           </ProgrammeHero>
-          <footer className="wrapped-edition-note">{sample ? 'Sample edition · All people, media and statistics are fictional.' : displayClub.name + ' · Live edition'}</footer>
+          <footer className="wrapped-edition-note">{sample ? 'Sample edition · All people, media and statistics are fictional.' :
+            displayClub.name + (historical || archive ? ' · Archived edition' : finalizing ? ' · Year-end preservation' : ' · Live edition')}</footer>
         </div>
       </>}
       {view === 'configuration' && admin && <WrappedConfiguration clubId={club.id} accessToken={accessToken} onBack={closeView} onChange={() => setConfigurationChanged(true)} />}
       {chapter && !clean && <header className="wrapped-chapter-header">
-        <div className="wrapped-chapter-brand">Wrapped <em>2026</em>{sample && <small>Sample edition</small>}</div>
+        <div className="wrapped-chapter-brand">Wrapped <em>{year}</em>{sample && <small>Sample edition</small>}</div>
         <nav className="wrapped-chapters" aria-label="Wrapped chapters">
           {chapters.map(({ id, label }) => <button key={id} type="button"
             aria-current={id === view ? 'step' : undefined} data-wrapped-focus={id === view ? '' : undefined}

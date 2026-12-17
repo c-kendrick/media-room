@@ -1,5 +1,6 @@
 import { wrappedValue } from './wrapped-model.js';
 
+// These scenes and narratives are part of the archived version 1 programme.
 export const viewMetric = (subject, id) => subject?.metrics.find((entry) => entry.id === id);
 const metrics = (subject, ids) => ids.map((id) => viewMetric(subject, id)).filter((row) => row?.value != null);
 const titles = (subject, id) => viewMetric(subject, id)?.titles ?? [];
@@ -67,7 +68,7 @@ function lowestRatedScene(items) {
       : highest >= 3.5 ? 'The reviews get kinder as you go.' : 'Some of these may be staying in the vault.';
   return { kind: 'rough-cuts', label: 'Your collection, by rating', title,
     copy: joke + ' ' + (items.length === 1 ? 'Here’s the lowest rating you gave across your collection.'
-      : 'These are your lowest personal ratings across your collection, starting at ' + wrappedValue(lowest, 'stars') + '.'),
+      : 'These are your lowest personal ratings across your collection.'),
     collection: shelf(items.length === 1 ? 'Lowest-rated title' : 'Lowest-rated titles', items) };
 }
 
@@ -83,8 +84,9 @@ export function personalScenes(person, year, shared = []) {
   const favourites = shelves(
     { ...shelf('Five-star films', titles(person, 'rating.five_stars').filter((item) => item.type === 'film')), filmstrip: true },
     shelf('Titles you Loved', titles(person, 'reaction.love')),
-    sharedFavourites.length ? shelf('Favourites you share with the club', sharedFavourites)
-      : shelf('Curated favourites', titles(person, 'catalogue.favourites')),
+    shelf('Curated favourites', titles(person, 'catalogue.favourites')),
+    shelf('Favourites you share with the club', sharedFavourites),
+    ...(person.recommendationShelves ?? []),
   );
   const worlds = [
     { activity: films.length + person.television.length, size: screen.length,
@@ -124,19 +126,24 @@ export function personalScenes(person, year, shared = []) {
 function personalWorld(person, type, label, title, historyId, group, groupLabel) {
   const key = type === 'book' ? 'books' : 'games';
   const activity = titles(person, historyId);
-  const favourites = distinctTitles([
-    ...titles(person, type + '.five_stars'), ...titles(person, type + '.loved'),
-    ...titles(person, 'catalogue.favourites').filter((item) => item.type === type),
-  ]);
+  const platformOwnership = type === 'game'
+    ? person.metrics.filter((row) => row.id.startsWith('game.owned.') && row.value > 0)
+    : [];
+  const favourites = distinctTitles([...titles(person, type + '.five_stars'), ...titles(person, type + '.loved')]);
   const collections = shelves(
     shelf(activity.length ? 'Your ' + (type === 'book' ? 'reading log' : 'play log') : 'From your collection', activity.length ? activity : person[key]),
-    shelf('Favourites', favourites),
+    shelf(type === 'book' ? 'Currently reading' : 'Currently playing', titles(person, type + '.current')),
+    shelf('Five-star and Loved titles', favourites),
     shelf('In your queue', titles(person, type + '.queue')),
+    ...platformOwnership.map((row) => shelf(row.label, row.titles)),
   );
   return {
     kind: 'world', theme: type, label, title, collections,
     metrics: positive(person, [historyId, 'catalogue.' + key, type + '.owned']),
-    notes: [groupStat(group, groupLabel)].filter(Boolean),
+    copy: platformOwnership.length ? 'A game can appear in more than one platform collection. Games owned counts each title once.' : undefined,
+    notes: platformOwnership.length
+      ? platformOwnership.map((row) => ({ ...row, display: wrappedValue(row.value) }))
+      : [groupStat(group, groupLabel)].filter(Boolean),
   };
 }
 

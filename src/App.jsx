@@ -62,9 +62,10 @@ import { canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pa
 import { formatLoggedDate, normalizeLoggedDate } from './logged-date.js';
 import { AccountPreferences, useAccountPreferences } from './AccountPreferences.jsx';
 import LoggedDatePrompt from './LoggedDatePrompt.jsx';
-import { WrappedInvite } from './WrappedInvite.jsx';
+import { WrappedArchiveInvite, WrappedInvite } from './WrappedInvite.jsx';
 import { LoggedDateField } from './LoggedDateField.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
+import { mediaActivityActions } from './media-activity.js';
 import { CHRISTMAS, presentClubHome } from './home-update.js';
 import { ChristmasHat, ChristmasLights } from './ChristmasDecorations.jsx';
 import { useChristmasItems, useHomeFeatures } from './use-home-features.js';
@@ -349,6 +350,7 @@ async function openRandomMedia(pool, originShelfId, { data, prepareDetails, open
 
 const TvRoom = lazy(() => import('./tv/TvRoom.jsx'));
 const WrappedRoom = lazy(() => import('./WrappedRoom.jsx'));
+const MediaActivity = lazy(() => import('./MediaActivity.jsx'));
 const HomeFeaturesDialog = lazy(() => import('./HomeFeaturesDialog.jsx'));
 const TvCardDetails = memo(MediaCardDetails);
 
@@ -595,6 +597,7 @@ export default function App({ tv = false } = {}) {
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [datePrompt, setDatePrompt] = useState(null);
   const [wrappedClubId, setWrappedClubId] = useState(null);
+  const [wrappedArchive, setWrappedArchive] = useState(false);
   const [wrappedDemo, setWrappedDemo] = useState(false);
   const [metadataRevision, setMetadataRevision] = useState(0);
   const [seasonalDetails, setSeasonalDetails] = useState(null);
@@ -700,8 +703,13 @@ export default function App({ tv = false } = {}) {
   const preferences = useAccountPreferences(accessToken, homeFeatures.enabled('account_settings'), settingsPreview);
   const itemPlacement = homeFeatures.enabled('new_item_placement') ? preferences.value.new_item_placement : 'end';
   const wrappedAvailable = Boolean(!tv && showClubHome && selectedMainWatchlistClub && accessToken && homeFeatures.enabled('wrapped_2026'));
-  const wrappedVisible = !tv && (wrappedDemo ? homeFeatures.admin : wrappedAvailable && wrappedClubId === selectedMainWatchlistClub.id);
-  const openWrapped = () => setWrappedClubId(selectedMainWatchlistClub.id);
+  const archiveAvailable = Boolean(!tv && showClubHome && selectedMainWatchlistClub && accessToken && homeFeatures.enabled('wrapped_archive'));
+  const wrappedVisible = !tv && (wrappedDemo ? homeFeatures.admin :
+    (wrappedArchive ? archiveAvailable : wrappedAvailable) && wrappedClubId === selectedMainWatchlistClub?.id);
+  const openWrapped = (archive) => {
+    setWrappedArchive(archive);
+    setWrappedClubId(selectedMainWatchlistClub.id);
+  };
   const closeWrapped = () => {
     if (wrappedDemo) {
       setWrappedDemo(false);
@@ -709,7 +717,7 @@ export default function App({ tv = false } = {}) {
       return;
     }
     setWrappedClubId(null);
-    requestAnimationFrame(() => document.querySelector('[data-wrapped-invite]')?.focus());
+    requestAnimationFrame(() => document.querySelector(wrappedArchive ? '[data-wrapped-archive]' : '[data-wrapped-invite]')?.focus());
   };
   const answerDatePrompt = (answer) => {
     datePrompt?.resolve(answer);
@@ -2180,7 +2188,7 @@ export default function App({ tv = false } = {}) {
         {error && <div className="error-banner">{sharedMode ? 'The shared collection could not refresh. Access may have been closed or revoked.' : `The public collection could not refresh: ${error}`}</div>}
 
         <main className={cls(collectionLoading && 'collection-loading')} aria-busy={collectionLoading}>
-          <MediaView key={data.collectionId} data={viewData} onOpenWrapped={wrappedAvailable ? openWrapped : null} itemPlacement={itemPlacement} placementPreview={placementPreview} showClubHome={showClubHome} homeNavLabel={homeNavLabel} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} onCreatedStarRating={syncCreatedStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
+          <MediaView key={data.collectionId} data={viewData} onOpenWrapped={wrappedAvailable ? () => openWrapped(false) : null} onOpenWrappedArchive={archiveAvailable ? () => openWrapped(true) : null} itemPlacement={itemPlacement} placementPreview={placementPreview} showClubHome={showClubHome} homeNavLabel={homeNavLabel} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} onCreatedStarRating={syncCreatedStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
         </main>
         <footer><span>Published from Kit’s Local Media Room.</span><ProviderCredits /></footer>
       </div>
@@ -2190,6 +2198,17 @@ export default function App({ tv = false } = {}) {
         <MediaDrawer
           item={selectedMedia}
           tv={tv}
+          activityAccessToken={!tv && canReact && data.storage === 'supabase' && ownCollection?.id === selectedMediaCollectionId &&
+            homeFeatures.enabled('media_activity') ? accessToken : null}
+          activityPreview={featurePreview('media_activity')}
+          onActivityShelfChange={async (shelves) => {
+            snapshotCache.current.delete(MAIN_WATCHLIST_ID);
+            for (const libraryId of new Set(shelves.map((shelf) => shelf.library_id))) {
+              invalidateLibrary(libraryId, selectedMediaCollectionId);
+            }
+            await deleteCachedSection({ accountScope, collectionId: MAIN_WATCHLIST_ID, section: 'screen', scope: mainWatchlistCacheScope });
+            if (dataRef.current?.collectionId === data.collectionId) await refresh({ fresh: true });
+          }}
           socialAccessToken={canReact && data.storage === 'supabase' ? accessToken : null}
           detailsPending={selectedMediaNeedsDetails && unavailableDetailId !== selectedMedia.database_id}
           randomizerSelected={selectedMedia.item_id === randomizerSelectionId}
@@ -2445,11 +2464,14 @@ export default function App({ tv = false } = {}) {
         }
       }} />}
       {wrappedVisible && <Suspense fallback={<div className="wrapped-loading-layer" role="status">Opening Wrapped…</div>}>
-        <WrappedRoom key={wrappedDemo ? 'sample' : wrappedClubId} sample={wrappedDemo} club={wrappedDemo ? null : selectedMainWatchlistClub}
+        <WrappedRoom key={wrappedDemo ? 'sample' : wrappedClubId + (wrappedArchive ? '-archive' : '')}
+          sample={wrappedDemo} archive={!wrappedDemo && wrappedArchive} club={wrappedDemo ? null : selectedMainWatchlistClub}
           viewerId={wrappedDemo ? null : viewerId} accessToken={wrappedDemo ? null : accessToken}
-          preview={featurePreview('wrapped_2026')} admin={homeFeatures.admin} onClose={closeWrapped} PosterImage={WrappedPosterImage} Shelf={WrappedShelf}
+          preview={featurePreview(wrappedArchive && !wrappedDemo ? 'wrapped_archive' : 'wrapped_2026')} admin={homeFeatures.admin}
+          onClose={closeWrapped} PosterImage={WrappedPosterImage} Shelf={WrappedShelf}
           renderDetails={(item, close) => <MediaDrawer key={item.id} item={item} onClose={close}
-            wrappedSnapshot currentUserId={item.reactionControl?.currentUserId} skipWatchProviders={wrappedDemo} sourceCollectionTitle={wrappedDemo ? 'Sample Wrapped' : 'Wrapped 2026'} />} />
+            wrappedSnapshot currentUserId={item.reactionControl?.currentUserId} skipWatchProviders={wrappedDemo || item.archived}
+            sourceCollectionTitle={wrappedDemo ? 'Sample Wrapped' : 'Wrapped ' + (item.editionYear || 2026)} />} />
       </Suspense>}
       {datePrompt && <LoggedDatePrompt item={datePrompt.item} shelf={datePrompt.shelf} Button={Button} onAnswer={answerDatePrompt} />}
       {preferencesVisible && <AccountPreferences preferences={preferences} features={homeFeatures} Button={Button}
@@ -2506,7 +2528,7 @@ function StarRating({ value, editable = false, pending = false, onChange, label 
   </span>;
 }
 
-function MediaView({ data, onOpenWrapped, itemPlacement, placementPreview, showClubHome, homeNavLabel, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onSaveLibraryOrder, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, onCreatedStarRating, isStarRatingPending, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
+function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, placementPreview, showClubHome, homeNavLabel, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onSaveLibraryOrder, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, onCreatedStarRating, isStarRatingPending, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
   const [section, setSection] = useState(() => data.selectedLibrary?.type || (MEDIA_SECTIONS.has(initialSection) ? initialSection : 'screen'));
   const [query, setQuery] = useState('');
   const [listFilters, setListFilters] = useState([]);
@@ -2917,7 +2939,7 @@ function MediaView({ data, onOpenWrapped, itemPlacement, placementPreview, showC
         <div className={cls('media-command-heading', !data.mainWatchlist && 'collection-library-heading')}>
           {data.shared && <span className="eyebrow">SHARED COLLECTION · READ ONLY</span>}
           {data.mainWatchlist
-            ? <div className="wrapped-home-heading"><WatchlistTitle home={showClubHome} title={mainWatchlistTitle} clubs={mainWatchlistClubs} selectedClubId={mainWatchlistClubId} onChange={onMainWatchlistClubChange} />{onOpenWrapped && <WrappedInvite onOpen={onOpenWrapped} />}</div>
+            ? <div className="wrapped-home-heading"><WatchlistTitle home={showClubHome} title={mainWatchlistTitle} clubs={mainWatchlistClubs} selectedClubId={mainWatchlistClubId} onChange={onMainWatchlistClubChange} />{(onOpenWrapped || onOpenWrappedArchive) && <div className="wrapped-home-invites">{onOpenWrapped && <WrappedInvite onOpen={onOpenWrapped} />}{onOpenWrappedArchive && <WrappedArchiveInvite onOpen={onOpenWrappedArchive} />}</div>}</div>
             : <><h1>{data.collectionTitle || 'The media room'}</h1><div className="library-header-controls" aria-busy={sectionLoading}>
           {(canEdit || isAdmin) && <Button className="shelf-control-button shelf-add-button library-create-button" icon={Plus} onClick={() => setLibraryEditor({ type: currentLibrary?.type || 'other' })}>Create Library</Button>}
           {(canEdit || isAdmin) && currentLibrary && <span className="shelf-action-group shelf-edit-actions library-edit-actions">
@@ -3729,7 +3751,7 @@ function MediaCard({ item, watchlisted, shelfRank = null, showLoggedDate = false
   );
 }
 
-function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProviders = false, socialAccessToken, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canSetOwned = canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
+function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProviders = false, socialAccessToken, activityAccessToken, activityPreview, onActivityShelfChange, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canSetOwned = canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest }) {
   const [editing, setEditing] = useState(false);
   const [optimisticOwned, setOptimisticOwned] = useState(Boolean(item.owned));
   const [posterCandidates, setPosterCandidates] = useState(null);
@@ -3838,6 +3860,11 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
             {canOpenSocial && <button className="drawer-social-trigger" ref={socialButtonRef} type="button" aria-haspopup={!tv && mobileDrawer ? 'dialog' : undefined} onClick={() => setOpenSocialKey(socialKey)}>
               <Users size={17} aria-hidden="true" />Social<ChevronRight size={15} aria-hidden="true" />
             </button>}
+            {activityAccessToken && item.database_id && !item.deleted_at && mediaActivityActions(item.type).length > 0 &&
+              <Suspense fallback={null}>
+                <MediaActivity key={socialKey} item={item} accessToken={activityAccessToken} preview={activityPreview}
+                  originShelfId={originShelfId} onShelfChange={onActivityShelfChange} />
+              </Suspense>}
             {isScreenMedia && !skipWatchProviders && <WhereToWatch key={item.item_id} item={item} title={title} detailsPending={detailsPending} />}
             <div className="drawer-item-actions">
               <span className="drawer-collection-name">{sourceCollectionTitle}</span>

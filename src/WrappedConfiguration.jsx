@@ -1,10 +1,18 @@
 import { useEffect, useState } from 'react';
 import { supabaseRpc } from './supabase.js';
+import { declaredGamePlatforms } from './wrapped-model.js';
 
 const classifications = {
   watched: 'Watched in a year', previous: 'Previously watched, year unknown', read: 'Read in a year',
   played: 'Played in a year', favourites: 'Curated favourites', ownership: 'Declared ownership',
-  queue: 'Queue', current: 'Currently reading or playing', private: 'Exclude from Club Wrapped',
+  queue: 'Queue', current: 'Currently reading or playing', recommendations: 'Recommendations',
+  watchlist: 'Watchlist', watched_history: 'Watched history',
+  ...Object.fromEntries(Object.entries(declaredGamePlatforms).map(([kind, [, label]]) => [kind, 'Game ownership · ' + label])),
+  private: 'Exclude from Club Wrapped',
+};
+const libraryTypes = {
+  watched: 'screen', previous: 'screen', watchlist: 'screen', watched_history: 'screen', read: 'book', played: 'game',
+  ...Object.fromEntries(Object.keys(declaredGamePlatforms).map((kind) => [kind, 'game'])),
 };
 
 export default function WrappedConfiguration({ clubId, accessToken, onBack, onChange }) {
@@ -30,8 +38,7 @@ export default function WrappedConfiguration({ clubId, accessToken, onBack, onCh
     setMessage('');
   };
   const edit = (index, patch) => setDraft((entries) => entries.map((entry, at) => at === index ? { ...entry, ...patch } : entry));
-  const canUse = (kind) => ({ watched: 'screen', previous: 'screen', read: 'book', played: 'game' })[kind] === shelf?.library_type
-    || !['watched', 'previous', 'read', 'played'].includes(kind);
+  const canUse = (kind) => !libraryTypes[kind] || libraryTypes[kind] === shelf?.library_type;
   const save = async (event) => {
     event.preventDefault();
     setSaving(true);
