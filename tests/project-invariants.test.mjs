@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import './wrapped-refinements.test.mjs';
 import { buildWatchDemand } from '../src/watch-demand.js';
 import { applyMatchingStarRating, matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from '../src/star-rating.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from '../src/shelf-membership.js';
@@ -9,6 +10,7 @@ import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from '../src/ownership-fil
 import { parseCollectionBackup, validateCollectionBackup } from '../src/backup-import.js';
 import { supabaseRequest } from '../src/supabase.js';
 import { loadMediaSocial } from '../src/social.js';
+import { mediaActivityActions, mediaActivityDate, mediaActivityShelfChoices } from '../src/media-activity.js';
 import { matchesMediaFacets } from '../src/media-search.js';
 import { directionalTarget, moveShelfItem } from '../src/tv/navigation.js';
 import { libraryPosterPages, railPosterPages } from '../src/tv/poster-order.js';
@@ -3721,4 +3723,32 @@ test('sample Wrapped uses an independent fictional club and generated data for A
   assert.equal(personal.at(-1).kind, 'personality');
   assert.equal(personal.at(-1).collection, undefined);
   assert.ok(personal.at(-1).metrics.length && personal.at(-1).commentary);
+});
+
+test('personal media activity uses the Sydney date and permits historical logging', () => {
+  const beforeNewYear = new Date('2026-12-31T12:59:59Z');
+  const newYear = new Date('2026-12-31T13:00:00Z');
+  assert.equal(mediaActivityDate('2027-01-01', beforeNewYear), null);
+  assert.equal(mediaActivityDate('2027-01-01', newYear), '2027-01-01');
+  assert.equal(mediaActivityDate('2012-02-29', newYear), '2012-02-29');
+  assert.equal(mediaActivityDate('2026-02-29', newYear), null);
+});
+
+test('media activity offers only applicable unlinked destinations matching the occurrence year', () => {
+  const shelves = [
+    { id: 'annual', kind: 'watched', year: 2026 },
+    { id: 'different', kind: 'watched', year: 2027 },
+    { id: 'existing', kind: 'watched', year: 2026, contains_item: true },
+    { id: 'always', kind: 'previous', year: 0 },
+    { id: 'ownership', kind: 'owned', year: 0 },
+    { id: 'reading', kind: 'current', year: 0 },
+    { id: 'finished', kind: 'read', year: 2026 },
+  ];
+  const [, rewatch] = mediaActivityActions('television');
+  const [start, finish] = mediaActivityActions('book');
+  assert.deepEqual(mediaActivityShelfChoices(shelves, rewatch, '2026-08-01').map(({ id }) => id), ['annual', 'always']);
+  assert.deepEqual(mediaActivityShelfChoices(shelves, start, '2026-08-01').map(({ id }) => id), ['reading']);
+  assert.deepEqual(mediaActivityShelfChoices(shelves, finish, '2026-08-01').map(({ id }) => id), ['finished']);
+  assert.deepEqual(mediaActivityShelfChoices(shelves, rewatch, null), []);
+  assert.deepEqual(mediaActivityActions('other'), []);
 });

@@ -29,7 +29,7 @@ function shiftMonth(value, months) {
   return normalizeLoggedDate(date.toISOString().split('T')[0]) || value;
 }
 
-export function LoggedDateField({ value, onChange }) {
+export function LoggedDateField({ value, onChange, label = 'Date logged', optional = true, todayValue = todayLoggedDate }) {
   const inputId = useId();
   const calendarId = useId();
   const yearInputId = useId();
@@ -42,7 +42,7 @@ export function LoggedDateField({ value, onChange }) {
   const [decade, setDecade] = useState(0);
   const [yearInput, setYearInput] = useState('');
   const selected = normalizeLoggedDate(value);
-  const today = todayLoggedDate();
+  const today = todayValue();
   const month = cursor.slice(0, 7);
   const shownMonth = Number(cursor.slice(5, 7));
   const shownYear = Number(cursor.slice(0, 4));
@@ -70,7 +70,7 @@ export function LoggedDateField({ value, onChange }) {
     }
     focusAfterRender.current = true;
     setView('days');
-    setCursor(selected || todayLoggedDate());
+    setCursor(selected || today);
   }
 
   function showYears() {
@@ -121,10 +121,10 @@ export function LoggedDateField({ value, onChange }) {
 
   return (
     <div className="date-logged-field">
-      <label className="date-logged-label" htmlFor={inputId}>Date logged <span className="field-hint">Optional</span></label>
+      <label className="date-logged-label" htmlFor={inputId}>{label} {optional && <span className="field-hint">Optional</span>}</label>
       <div className="date-logged-controls">
         <div className="date-logged-entry">
-          <input id={inputId} value={text} placeholder="DD/MM/YYYY" autoComplete="off" spellCheck={false} onChange={(event) => {
+          <input id={inputId} value={text} required={!optional} placeholder="DD/MM/YYYY" autoComplete="off" spellCheck={false} onChange={(event) => {
             const next = event.target.value;
             setText(next);
             const date = parseLoggedDateInput(next);
@@ -134,9 +134,9 @@ export function LoggedDateField({ value, onChange }) {
           {text && <button type="button" className="date-logged-icon" aria-label="Clear date" title="Clear date" onClick={() => chooseDate('', true)}><X size={14} /></button>}
           <button ref={toggle} type="button" className="date-logged-icon" aria-label="Calendar" aria-expanded={Boolean(cursor)} aria-controls={calendarId} onClick={toggleCalendar}><CalendarDays size={17} /></button>
         </div>
-        <button type="button" className="date-logged-today" onClick={() => chooseDate(todayLoggedDate())}>Today</button>
+        <button type="button" className="date-logged-today" onClick={() => chooseDate(todayValue())}>Today</button>
       </div>
-      {monthStart && <div id={calendarId} className="logged-date-calendar" role="group" aria-label="Choose date logged">
+      {monthStart && <div id={calendarId} className="logged-date-calendar" role="group" aria-label={`Choose ${label.toLowerCase()}`}>
         <div className="logged-date-calendar-header">
           <button type="button" className="date-logged-icon" aria-label={`Previous ${PERIOD_LABEL[view]}`} disabled={firstPeriod} onClick={() => movePeriod(-1)}><ChevronLeft size={17} /></button>
           <div className="logged-date-calendar-period" aria-live="polite">

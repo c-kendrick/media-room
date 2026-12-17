@@ -128,9 +128,11 @@ export function sampleWrapped(random = Math.random) {
   const idsByTitle = new Map();
   const unassigned = new Set([3]);
   const modes = {
-    film: [['Watchlist', 'queue', 0], ['2026 viewing', 'watched', 2026], ['2025 viewing', 'watched', 2025], ['2024 viewing', 'watched', 2024]],
-    book: [['Reading plans', 'queue', 0], ['Read this year', 'read', 2026]],
-    game: [['Play next', 'queue', 0], ['Played this year', 'played', 2026]],
+    film: [['Watchlist', 'queue', 0], ['2026 viewing', 'watched', 2026], ['2025 viewing', 'watched', 2025], ['2024 viewing', 'watched', 2024],
+      ['Repertory picks', 'favourites', 0], ['Recommendations from the club', 'recommendations', 0]],
+    book: [['Reading plans', 'queue', 0], ['Read this year', 'read', 2026], ['Reading now', 'current', 0]],
+    game: [['Play next', 'queue', 0], ['Played this year', 'played', 2026], ['Currently playing', 'current', 0],
+      ['My Switch collection', 'ownership_switch', 0], ['My PC collection', 'ownership_pc', 0]],
   };
   const makeShelf = (owner, library, name, classification, historyYear) => {
     const id = 'sample-shelf-' + shelves.length;
@@ -152,7 +154,7 @@ export function sampleWrapped(random = Math.random) {
       const id = person.id + '-work-' + index;
       const item = {
         ...work, id, owner_id: person.id, collection_id: person.id, library_id: person.id + '-' + category,
-        owned: random() > .55, star_rating: random() < .18 ? null : integer(4, 10) / 2,
+        owned: random() > .55, star_rating: random() < .18 ? null : integer(1, 10) / 2,
         logged_on: index % 3 === 0 ? year + '-' + String(integer(1, 12)).padStart(2, '0') + '-' + String(integer(1, 24)).padStart(2, '0') : null,
         created_at: year + '-06-20T00:00:00Z',
       };
@@ -160,12 +162,14 @@ export function sampleWrapped(random = Math.random) {
       for (const other of idsByTitle.get(index) || []) matches.push([other, id, 2]);
       idsByTitle.set(index, [...(idsByTitle.get(index) || []), id]);
       const place = (shelf) => { if (shelf) memberships.push({ shelf_id: shelf, media_item_id: id }); };
-      if (random() > .55 || index < 3) {
-        place(locations[category][0]);
-
-      }
+      if (random() > .55 || index < 3) place(locations[category][0]);
       if (index % 2 === 0 || random() > .5) place(locations[category][1]);
       if (category === 'film' && work.type === 'film' && index >= 10 && random() > .5) place(locations[category][integer(2, 3)]);
+      if (category === 'film' && index % 7 === 0) place(locations.film[4]);
+      if (category === 'film' && index % 8 === 0) place(locations.film[5]);
+      if (category !== 'film' && index % 4 === 0) place(locations[category][2]);
+      if (category === 'game' && work.platforms.includes('Switch')) place(locations.game[3]);
+      if (category === 'game' && work.platforms.includes('PC')) place(locations.game[4]);
       if (random() > .67 || index === 0) reactions.push({ user_id: person.id, kind: 'like', item_id: id });
       if (category === 'film' && (random() > .79 || index === 1)) {
         reactions.push({ user_id: person.id, kind: 'priority', item_id: id });

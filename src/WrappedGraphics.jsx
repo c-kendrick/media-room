@@ -174,7 +174,7 @@ const coverageText = (row) => {
   return (eligible == null ? observed : observed + ' of ' + eligible) + ' ' + label;
 };
 
-async function renderYearbookImage({ layout, title, theme, isAwards, year, rows, summary, artwork, mix, sample }) {
+async function renderYearbookImage({ layout, title, theme, isAwards, year, rows, summary, artwork, mix, editionLabel }) {
   const canvas = document.createElement('canvas');
   canvas.width = layout === 'portrait' ? 1000 : 1440;
   canvas.height = layout === 'landscape' ? 940 : layout === 'square' ? 1440 : 1350;
@@ -258,7 +258,7 @@ async function renderYearbookImage({ layout, title, theme, isAwards, year, rows,
       draw(entry.label + ' ' + wrappedValue(entry.value), labelX, labelY, 16, 'system-ui', colours.ink, labelWidth - 6);
     });
   }
-  draw(sample ? 'SAMPLE EDITION  •  FICTIONAL DATA' : 'FOUNDING YEAR  •  LIVE EDITION', margin, height - 53, 17, 'system-ui', colours.ink);
+  draw(editionLabel.toUpperCase(), margin, height - 53, 17, 'system-ui', colours.ink);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('Image encoding failed');
   return { blob, missingArtwork: posters.some((poster) => !poster) };
@@ -295,17 +295,18 @@ export function Yearbook({ model, club, onFinish, clean, setClean, sample, showT
   const isAwards = Boolean(yearbookPages[page].awardGroup);
   const bookTitle = isAwards || subject.data === model ? club.name : subject.data.name;
   const theme = yearbookPages[page].title;
+  const editionLabel = sample ? 'Sample edition' : model.historical ? 'Archived edition' : 'Live edition';
   const mix = page === 'overview' ? subject.data.types.map((entry, index) => ({ ...entry, colour: colours[index % colours.length] })) : [];
 
   const save = async () => {
     setExporting(true);
     setMessage('');
     try {
-      const { blob, missingArtwork } = await renderYearbookImage({ layout, title: bookTitle, theme, isAwards, year: model.year, rows, summary, artwork, mix, sample });
+      const { blob, missingArtwork } = await renderYearbookImage({ layout, title: bookTitle, theme, isAwards, year: model.year, rows, summary, artwork, mix, editionLabel });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'media-room-wrapped-2026-' + (sample ? 'sample-' : '') + page + '.png';
+      link.download = 'media-room-wrapped-' + model.year + '-' + (sample ? 'sample-' : '') + page + '.png';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setMessage(missingArtwork ? 'Image saved. Some poster hosts restricted export, so their title captions were used.' : 'Image saved.');
@@ -364,7 +365,7 @@ export function Yearbook({ model, club, onFinish, clean, setClean, sample, showT
           </li>)}</ul>
         </section>}
         </div>
-        <footer>Founding year <span>{sample ? 'Sample edition' : 'Live edition'}</span></footer>
+        <footer>{model.year === 2026 ? 'Founding year' : model.year}<span>{editionLabel}</span></footer>
       </div>
     </article>
     {clean ? <button ref={exitScreenshot} type="button" className="wrapped-clean-exit" onClick={() => setClean(false)}>Exit screenshot view</button>

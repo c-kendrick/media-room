@@ -50,7 +50,7 @@ export default function HomeFeaturesDialog({ settings, club, accessToken, catalo
     onConfirm({ title: action + ' ' + feature.name + '?', message, confirmLabel: action,
       onConfirm: () => settings.saveRelease(feature.id, state) });
   };
-  const available = FEATURES.filter((feature) => !settings.permanent[feature.id] && (onOpenDemo || feature.id !== 'wrapped_2026'));
+  const available = FEATURES.filter((feature) => !settings.permanent[feature.id] && (onOpenDemo || !feature.webOnly));
 
   return <div className="modal-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
     <section ref={dialog} className="account-dialog home-features-dialog" role="dialog" aria-modal="true" aria-labelledby="home-features-title" inert={confirming}>
