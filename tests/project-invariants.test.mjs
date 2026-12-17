@@ -3623,6 +3623,9 @@ test('Wrapped deduplicates typed works, preserves missing observations and exclu
   assert.equal(result.topmost[0].interest, 2);
   assert.equal(result.topmost[0].explicit.length, 1);
   assert.equal(result.topmost[0].virtual.length, 2);
+  assert.deepEqual(result.topmost[0].priorities, [{ id: 'a', display_name: 'Avery' }]);
+  assert.deepEqual(result.topmost[0].watchDemand.map(({ id }) => id).sort(), ['a', 'b']);
+  assert.deepEqual(result.personal.works.find(({ id }) => id === 'private').likes, [{ id: 'a', display_name: 'Avery' }]);
   assert.equal(result.works.some(({ title }) => title === 'Private Title'), false);
   assert.equal(result.personal.works.some(({ title }) => title === 'Private Title'), true);
   assert.equal(result.works.some(({ type }) => type === 'television'), true);
@@ -3638,6 +3641,40 @@ test('Wrapped deduplicates typed works, preserves missing observations and exclu
     assert.ok(works.every((item) => item.title !== 'Private Title'));
     assert.ok((scene.awards ?? []).flatMap((award) => award.titles ?? []).every((item) => item.title !== 'Private Title'));
   }
+});
+
+test('personal Wrapped ranks up to seven unique rated works across the collection', async () => {
+  const { buildWrappedModel } = await import('../src/wrapped-model.js');
+  const { personalScenes } = await import('../src/wrapped-programme.js');
+  const items = [
+    { id: 'high', title: 'High Rating', type: 'film', star_rating: 5 },
+    { id: 'unrated', title: 'Unrated', type: 'film', star_rating: null },
+    { id: 'tv', title: 'Limited Series', type: 'television', star_rating: 0.5 },
+    { id: 'old-copy', title: 'Screen Story', type: 'film', star_rating: '0.5', updated_at: '2026-01-01' },
+    { id: 'new-copy', title: 'Screen Story', type: 'film', star_rating: '1.5', updated_at: '2026-02-01' },
+    { id: 'game', title: 'Game', type: 'game', star_rating: 2 },
+    { id: 'book', title: 'Story', type: 'book', star_rating: 1 },
+    { id: 'audio', title: 'Story', type: 'other', star_rating: 1, personal: true },
+    { id: 'another-book', title: 'Another Book', type: 'book', star_rating: 2 },
+    { id: 'another-game', title: 'Another Game', type: 'game', star_rating: 2.5 },
+  ].map((item) => ({ ...item, owner_id: 'a', collection_id: 'a', library_id: item.type }));
+  const payload = {
+    year: 2026, members: [{ id: 'a', name: 'Avery' }],
+    items, libraries: [], shelves: [], memberships: [], sources: [], reactions: [], matches: [['old-copy', 'new-copy']],
+  };
+  const person = (entries) => buildWrappedModel({ ...payload, items: entries }, 'a').personal;
+  const ranking = (entries) => person(entries).lowestRated.map(({ work, star_rating }) => [work, star_rating]);
+  const expected = [
+    ['tv', 0.5], ['audio', 1], ['book', 1], ['new-copy', 1.5], ['another-book', 2], ['game', 2], ['another-game', 2.5],
+  ];
+  assert.deepEqual(ranking(items), expected);
+  assert.deepEqual(ranking([...items].reverse()), expected);
+  assert.deepEqual(ranking(items.filter(({ id }) => id === 'unrated' || id === 'high')), [['high', 5]]);
+  assert.deepEqual(ranking(items.filter(({ id }) => id === 'unrated')), []);
+  const roughCuts = (id) => personalScenes(person(items.filter((item) => item.id === id)), 2026)
+    .find((scene) => scene.kind === 'rough-cuts');
+  assert.match(roughCuts('high').copy, /gets good reviews/);
+  assert.equal(roughCuts('unrated'), undefined);
 });
 
 test('sample Wrapped uses an independent fictional club and generated data for Admin', async () => {
@@ -3681,4 +3718,7 @@ test('sample Wrapped uses an independent fictional club and generated data for A
   const personal = personalScenes(model.personal, model.year, model.shared);
   assert.ok(personal.some((scene) => scene.theme === 'book') && personal.some((scene) => scene.theme === 'game'));
   assert.ok(personal.every((scene) => scene.kind !== 'spotlight'));
+  assert.equal(personal.at(-1).kind, 'personality');
+  assert.equal(personal.at(-1).collection, undefined);
+  assert.ok(personal.at(-1).metrics.length && personal.at(-1).commentary);
 });

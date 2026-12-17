@@ -95,6 +95,7 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
   const hasSource = (classification, sourceYear) => sources.some((source) =>
     shelfById.has(source.shelf_id) && source.classification === classification && source.history_year === sourceYear);
   const rated = works.filter(validRating);
+  const lowestRated = [...rated].sort((a, b) => a.star_rating - b.star_rating || byTitle(a, b)).slice(0, 7);
   const byWork = new Map(works.map((item) => [item.work, item]));
   const workFor = (record) => byWork.get(record.work) || record;
   const viewing = unique(sourceItems('watched', year));
@@ -172,7 +173,7 @@ function personModel(person, records, shelves, libraries, memberships, sources, 
     return metric(type + '.' + id, description, eligible ? entries.length : null, entries);
   });
   return {
-    ...person, works, rated, films, television, history, datedFilms, watchlist, watchKnown, recordedViewing, loves, priorities, hasWatchlist,
+    ...person, works, rated, lowestRated, films, television, history, datedFilms, watchlist, watchKnown, recordedViewing, loves, priorities, hasWatchlist,
     genres, decades, shelfSizes, librarySizes, personality, extremes, records: records.length, owned, games, books, hasCatalogue, hasViewing,
     months: countGroups(datedFilms, (item) => item.logged_on.slice(0, 7), (value) =>
       new Intl.DateTimeFormat('en-AU', { month: 'long', timeZone: 'UTC' }).format(new Date(value + '-01T00:00:00Z'))).sort((a, b) => a.key.localeCompare(b.key)),
@@ -268,11 +269,20 @@ function awardsFor(people, shared, reactions, byWork) {
 
 export function buildWrappedModel(payload, viewerId) {
   const { year, members, shelves, libraries, memberships, sources, matches } = payload;
+  const profiles = members.map(({ id, name }) => ({ id, display_name: name }));
+  const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
   const build = (raw, relevantShelves) => {
     const group = workGroups(raw, matches);
-    const items = raw.map((item) => ({ ...item, work: group.get(item.id) }));
     const reactions = payload.reactions.filter((item) => group.has(item.item_id))
       .map((entry) => ({ ...entry, work: group.get(entry.item_id) }));
+    const byWork = grouped(reactions, (entry) => entry.work);
+    const peopleFor = (entries, kind) => [...new Set(entries.filter((entry) => entry.kind === kind).map((entry) => entry.user_id))]
+      .map((id) => profileById.get(id)).filter(Boolean);
+    const items = raw.map((item) => {
+      const work = group.get(item.id);
+      const entries = byWork.get(work) || [];
+      return { ...item, work, likes: peopleFor(entries, 'like'), priorities: peopleFor(entries, 'priority') };
+    });
     const people = members.map((person) => personModel(person, items.filter((item) => item.owner_id === person.id),
       relevantShelves.filter((shelf) => shelf.owner_id === person.id), libraries.filter((library) => library.owner_id === person.id),
       memberships, sources, reactions, year));
@@ -302,21 +312,22 @@ export function buildWrappedModel(payload, viewerId) {
     ...reaction, work_key: reaction.work_key || mediaReactionIdentity(screenById.get(reaction.item_id)),
   })));
   const collections = [...new Map(candidates.map((item) => [item.collection_id, { id: item.collection_id, owner_id: item.owner_id }])).values()];
-  const { virtualMediaItems, demandByMediaId, watchlistedByMediaId } = buildTopmostWatchlistItems(candidates, collections, interests, people, mirroredIds);
+  const { virtualMediaItems, demandByMediaId, watchlistedByMediaId } = buildTopmostWatchlistItems(candidates, collections, interests, profiles, mirroredIds);
   const watchIdentities = buildWatchGroupIdentities(candidates);
   const explicitByIdentity = new Map();
-  const peopleById = new Map(people.map((person) => [person.id, person]));
   for (const stamp of interests) {
     const identity = watchIdentities.get(stamp.media_item_id);
     if (!explicitByIdentity.has(identity)) explicitByIdentity.set(identity, new Set());
     explicitByIdentity.get(identity).add(stamp.user_id);
   }
   const topmost = virtualMediaItems.map((item) => {
-    const explicit = [...(explicitByIdentity.get(watchIdentities.get(item.id)) || [])]
-      .map((id) => ({ id, name: peopleById.get(id)?.name }));
+    const priorities = [...(explicitByIdentity.get(watchIdentities.get(item.id)) || [])]
+      .map((id) => profileById.get(id)).filter(Boolean);
+    const explicit = priorities.map(({ id, display_name }) => ({ id, name: display_name }));
     const watchlisted = watchlistedByMediaId.get(item.id) || [];
-    const virtual = watchlisted.length > 1 ? watchlisted.map(({ id, name }) => ({ id, name })) : [];
-    return { ...item, explicit, virtual, interest: demandByMediaId.get(item.id)?.length || 0 };
+    const virtual = watchlisted.length > 1 ? watchlisted.map(({ id, display_name }) => ({ id, name: display_name })) : [];
+    const watchDemand = demandByMediaId.get(item.id) || [];
+    return { ...item, priorities, watchlistedBy: watchlisted, watchDemand, explicit, virtual, interest: watchDemand.length };
   });
   const shared = [...grouped(people.flatMap((person) => person.rated), (item) => item.work)]
     .filter(([, ratings]) => ratings.length >= 2).map(([work, ratings]) => ({

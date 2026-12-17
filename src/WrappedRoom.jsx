@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Play, Settings2, X } from 'lucide-react';
 import { supabaseRpc } from './supabase.js';
 import { buildWrappedModel, wrappedValue } from './wrapped-model.js';
 import { Bars, Columns, Coverage, Donut, GenreTiles, Leaderboard, RatingsHistogram, Timeline, Yearbook } from './WrappedGraphics.jsx';
-import { Poster, Presentation, ProgrammeHero } from './WrappedPresentation.jsx';
+import { Presentation, ProgrammeHero } from './WrappedPresentation.jsx';
 import { clubScenes, distinctTitles, personalScenes, selectArtwork, viewMetric } from './wrapped-programme.js';
 import WrappedConfiguration from './WrappedConfiguration.jsx';
 import './wrapped-room.css';
@@ -15,24 +15,10 @@ const chapters = [
   { id: 'yearbook', label: 'The Yearbook' },
 ];
 
-function TitleList({ selection, posterProps, onClose }) {
-  const [page, setPage] = useState(0);
-  const pageSize = 12;
-  const shown = selection.titles.slice(page * pageSize, (page + 1) * pageSize);
+function TitleList({ selection, posterProps, Shelf, onClose }) {
   return <section className="wrapped-title-list" role="dialog" aria-modal="true" aria-label={selection.label}>
-    <header><div><p className="wrapped-kicker">{wrappedValue(selection.titles.length)} distinct titles</p><h3>{selection.label}</h3></div>
-      <button type="button" data-wrapped-focus onClick={onClose} aria-label="Close titles"><X size={20} /></button></header>
-    <div className="wrapped-title-grid">{shown.map((item) => <div key={item.id}>
-      <Poster item={item} {...posterProps} />
-      <small>{[item.year, item.type, item.star_rating ? wrappedValue(item.star_rating, 'stars') : null,
-        item.interest ? item.interest + ' Interest' : null].filter(Boolean).join(' · ')}</small>
-    </div>)}</div>
-    {selection.titles.length > pageSize && <div className="wrapped-title-pagination" aria-label="Title pages">
-      <button type="button" aria-disabled={!page} onClick={() => page > 0 && setPage(page - 1)}>Previous titles</button>
-      <span aria-live="polite">{page + 1} / {Math.ceil(selection.titles.length / pageSize)}</span>
-      <button type="button" aria-disabled={(page + 1) * pageSize >= selection.titles.length}
-        onClick={() => (page + 1) * pageSize < selection.titles.length && setPage(page + 1)}>More titles</button>
-    </div>}
+    <Shelf label={selection.label} items={selection.titles} onOpen={posterProps.onOpen} viewerId={posterProps.viewerId}
+      actions={<button type="button" data-wrapped-focus onClick={onClose} aria-label="Close titles"><X size={20} /></button>} />
   </section>;
 }
 
@@ -185,7 +171,7 @@ function Explorer({ model, club, onContinue, showTitles }) {
   </div>;
 }
 
-export default function WrappedRoom({ club, viewerId, accessToken, preview, admin, onClose, sample, PosterImage, renderDetails }) {
+export default function WrappedRoom({ club, viewerId, accessToken, preview, admin, onClose, sample, PosterImage, Shelf, renderDetails }) {
   const root = useRef(null);
   const sampleRequest = useRef(null);
   const scope = useRef(null);
@@ -206,6 +192,8 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
   const scenes = useMemo(() => result && ({
     personal: personalScenes(result.personal, result.year, result.shared), club: clubScenes(result, displayClub.name),
   }), [result, displayClub.name]);
+  const viewerRatings = useMemo(() => new Map(result?.people.find((person) => person.id === result.personal?.id)
+    ?.rated.map((item) => [item.work, item.star_rating])), [result]);
   const cover = useMemo(() => selectArtwork(result?.works ?? [], 6), [result]);
   const openChapter = setView;
   const closeView = () => {
@@ -228,9 +216,9 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
   const closeDetails = () => setDetail(null);
   const openDetails = (item, trigger) => {
     detailTrigger.current = trigger;
-    setDetail(item);
+    setDetail({ ...item, reactionControl: { currentUserId: result?.personal?.id } });
   };
-  const posterProps = { PosterImage, onOpen: openDetails };
+  const posterProps = { PosterImage, onOpen: openDetails, viewerId: result?.personal?.id };
 
   useEffect(() => {
     let active = true;
@@ -329,7 +317,7 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
         setPosition={(index) => { setPositions((all) => ({ ...all, [view]: index })); root.current?.scrollTo(0, 0); }}
         onContinue={() => openChapter(view === 'personal' ? 'club' : 'explorer')}
         nextChapter={view === 'personal' ? 'The Club’s Year' : 'Behind the Numbers'}
-        onSelect={showTitles} posterProps={posterProps} />}
+        onSelect={showTitles} posterProps={posterProps} Shelf={Shelf} viewerRatings={view === 'club' ? viewerRatings : null} />}
       {result && view === 'explorer' && <Explorer model={result} club={displayClub}
         onContinue={() => openChapter('yearbook')} showTitles={showTitles} />}
       {result && view === 'yearbook' && <Yearbook model={result} club={displayClub} sample={sample} clean={clean} setClean={setClean}
@@ -337,7 +325,7 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
     </div>
     {selection && <div className="wrapped-shelf-layer" ref={detail ? null : scope} inert={Boolean(detail)}
       onClick={(event) => { if (event.target === event.currentTarget) closeTitles(); }}>
-      <TitleList selection={selection} onClose={closeTitles} posterProps={posterProps} />
+      <TitleList selection={selection} onClose={closeTitles} posterProps={posterProps} Shelf={Shelf} />
     </div>}
     {detail && <div className="wrapped-details" ref={scope}>{renderDetails(detail, closeDetails)}</div>}
   </section>;
