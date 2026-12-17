@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, preload } from 'react-dom';
 import {
   Bell,
@@ -2447,9 +2447,9 @@ export default function App({ tv = false } = {}) {
       {wrappedVisible && <Suspense fallback={<div className="wrapped-loading-layer" role="status">Opening Wrapped…</div>}>
         <WrappedRoom key={wrappedDemo ? 'sample' : wrappedClubId} sample={wrappedDemo} club={wrappedDemo ? null : selectedMainWatchlistClub}
           viewerId={wrappedDemo ? null : viewerId} accessToken={wrappedDemo ? null : accessToken}
-          preview={featurePreview('wrapped_2026')} admin={homeFeatures.admin} onClose={closeWrapped} PosterImage={WrappedPosterImage}
+          preview={featurePreview('wrapped_2026')} admin={homeFeatures.admin} onClose={closeWrapped} PosterImage={WrappedPosterImage} Shelf={WrappedShelf}
           renderDetails={(item, close) => <MediaDrawer key={item.id} item={item} onClose={close}
-            wrappedSnapshot skipWatchProviders={wrappedDemo} sourceCollectionTitle={wrappedDemo ? 'Sample Wrapped' : 'Wrapped 2026'} />} />
+            wrappedSnapshot currentUserId={item.reactionControl?.currentUserId} skipWatchProviders={wrappedDemo} sourceCollectionTitle={wrappedDemo ? 'Sample Wrapped' : 'Wrapped 2026'} />} />
       </Suspense>}
       {datePrompt && <LoggedDatePrompt item={datePrompt.item} shelf={datePrompt.shelf} Button={Button} onAnswer={answerDatePrompt} />}
       {preferencesVisible && <AccountPreferences preferences={preferences} features={homeFeatures} Button={Button}
@@ -3203,14 +3203,15 @@ function shelfNeedsUniformReactionWrap(shelfElement, currentlyWrapped = false) {
 }
 
 const ShelfPosterSegment = memo(function ShelfPosterSegment({
-  rows, segmentIndex, divided, renderSegment, numbered, datedItems, eagerPoster, canRate, actions, openingPosterSlots, seasonal,
+  rows, segmentIndex, divided, renderSegment, numbered, datedItems, eagerPoster, canRate, actions, openingPosterSlots, seasonal, virtual,
 }) {
   return <div
     className={cls('poster-segment', divided && 'has-divider', !renderSegment && 'is-deferred')}
     aria-hidden={!renderSegment || undefined}
   >
     {renderSegment && rows.map((row, rowIndex) => row.length > 0 && (
-      <div className="poster-set-row" data-set={segmentIndex * 2 + rowIndex + 1} key={rowIndex}>
+      <div className="poster-set-row" data-set={segmentIndex * 2 + rowIndex + 1} key={rowIndex}
+        style={virtual ? { '--set-columns': row.length } : undefined}>
         {row.map((item, itemIndex) => <MediaCard
           key={item.item_id}
           item={item}
@@ -3219,7 +3220,14 @@ const ShelfPosterSegment = memo(function ShelfPosterSegment({
           watchlisted={seasonal && item.seasonalWatchlisted}
           eagerPoster={eagerPoster}
           prioritizePoster={itemIndex < openingPosterSlots}
-          onClick={() => !item.optimistic && actions.current.onOpen(item.item_id)}
+          onClick={(event) => {
+            if (item.optimistic) return;
+            if (virtual) {
+              const trigger = event.target.closest('button') || event.currentTarget.querySelector('.media-card-open');
+              actions.current.onOpen(item, trigger);
+            } else actions.current.onOpen(item.item_id);
+          }}
+          readOnlyReactions={virtual}
           canRate={canRate && !item.optimistic}
           onRate={(starRating) => actions.current.onRate(item.database_id, starRating)}
         />)}
@@ -3228,7 +3236,7 @@ const ShelfPosterSegment = memo(function ShelfPosterSegment({
   </div>;
 });
 
-function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0, onOpen, onRandomOpen, canEdit, canAdd = canEdit, canCopy, onCopy, canRate, onRate, canReorderShelf, canRemoveMirror, onRemoveMirror, canMoveUp, canMoveDown, onMoveShelf, onAdd, onReorder, onRename, onDelete }) {
+function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0, onOpen, onRandomOpen, canEdit, canAdd = canEdit, canCopy, onCopy, canRate, onRate, canReorderShelf, canRemoveMirror, onRemoveMirror, canMoveUp, canMoveDown, onMoveShelf, onAdd, onReorder, onRename, onDelete, virtual = false, titleActions }) {
   const shelfRef = useRef(null);
   const trackRef = useRef(null);
   const posterActions = useRef(null);
@@ -3352,7 +3360,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
           <span className="shelf-action-group shelf-order-actions">{canReorderShelf && <button aria-label={`Move ${shelf.name} up`} title="Move shelf up" disabled={!canMoveUp} onClick={() => moveShelfWithViewport(-1)}><ChevronUp size={15} /></button>}{canReorderShelf && <button aria-label={`Move ${shelf.name} down`} title="Move shelf down" disabled={!canMoveDown} onClick={() => moveShelfWithViewport(1)}><ChevronDown size={15} /></button>}</span>
         </span>
         <span className="shelf-mobile-bottom-row">
-          <button type="button" className="button random-pick shelf-pick-action" disabled={!items.length} aria-label={`Pick randomly from ${shelf.name}`} onClick={onRandomOpen}><span>Pick</span><Shuffle size={15} /></button>
+          {!virtual && <button type="button" className="button random-pick shelf-pick-action" disabled={!items.length} aria-label={`Pick randomly from ${shelf.name}`} onClick={onRandomOpen}><span>Pick</span><Shuffle size={15} /></button>}
           <span className="shelf-action-group shelf-content-actions">{canRemoveMirror && <button className="remove-main-mirror" onClick={onRemoveMirror} title="Remove this mirror; the original shelf stays unchanged"><X size={14} /><span>Remove from Main</span></button>}{canEdit && arrangeItems.length > 1 && <button className="shelf-control-button arrange-button" aria-label={`Arrange items in ${shelf.name}`} title="Arrange Shelf" onClick={() => setArranging(true)}><ListOrdered size={15} /><span>Arrange Shelf</span></button>}</span>
           <span className="shelf-action-group shelf-add-actions">{canAdd && <Button className="shelf-control-button shelf-add-button" icon={Plus} onClick={onAdd}>Add Item</Button>}</span>
           <span className={cls('shelf-action-group shelf-set-actions', mobileShelfPaging && (previousEnabled || nextEnabled) && 'can-page-on-mobile')}>
@@ -3360,6 +3368,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
             {segmentCount > 1 && <small>Sets {currentSegment * 2 + 1}{displaySegments[currentSegment]?.[1]?.length ? `\u2013${currentSegment * 2 + 2}` : ''}</small>}
             <button aria-label={`Show next sets in ${shelf.name}`} disabled={!nextEnabled} onClick={() => scrollSegment(1)}><ChevronRight /></button>
           </span>
+          {titleActions && <span className="shelf-action-group wrapped-shelf-actions">{titleActions}</span>}
         </span>
       </div>
     </div>
@@ -3384,6 +3393,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
           eagerPoster={eagerPosters && segmentIndex === 0}
           openingPosterSlots={segmentIndex === 0 ? openingPosterSlots : 0}
           canRate={canRate}
+          virtual={virtual}
           actions={posterActions}
         />;
       })}
@@ -3391,6 +3401,16 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
     </div>
     {arranging && <ArrangeShelfDialog shelf={shelf} items={arrangeItems} onClose={() => setArranging(false)} onSave={async (nextItems, dateOrder) => { const previous = [...displayItems]; const visibleIdentities = new Set(displayItems.map(membershipIdentity)); setDisplayItems(nextItems.filter((item) => visibleIdentities.has(membershipIdentity(item)))); try { await onReorder(nextItems.map((item) => item.database_id), dateOrder); } catch (error) { setDisplayItems(previous); throw error; } }} />}
   </section>;
+}
+
+function WrappedShelf({ label, items, onOpen, filmstrip = false, viewerId, actions }) {
+  const id = useId();
+  const cards = useMemo(() => items.map((item) => ({
+    ...item, item_id: item.id, database_id: item.id, reactionControl: { currentUserId: viewerId },
+  })), [items, viewerId]);
+  return <div className={cls('wrapped-virtual-shelf', filmstrip && 'is-filmstrip')}>
+    <MediaShelf shelf={{ shelf_id: id, name: label }} items={cards} onOpen={onOpen} virtual titleActions={actions} />
+  </div>;
 }
 
 function OrderButtons({ label, canMoveUp, canMoveDown, onMove, disabled }) {
@@ -3580,8 +3600,8 @@ function ReactionButton({ item, kind, people = [], interestPeople, interestPrior
   const icon = heartTransformation
     ? <HeartEasterEgg variant={heartTransformation} size={labelled ? 15 : 14} />
     : <Icon size={labelled ? 15 : 14} fill={isLike && active ? 'currentColor' : 'none'} />;
-  if (readOnly) return <span className={cls(className, 'is-read-only')} role="img" aria-label={tooltip.replace(/\n+/g, '. ')}>
-    {icon}{count > 0 && <small>{count}</small>}
+  if (readOnly) return <span className={cls(className, 'is-read-only')} role="img" aria-label={tooltip.replace(/\n+/g, '. ')} title={tooltip}>
+    {icon}{labelled && <span>{label}</span>}{count > 0 && <small>{count}</small>}
   </span>;
   return <button
     type="button"
@@ -3664,14 +3684,14 @@ function TvCardRating({ value, title }) {
   </span>;
 }
 
-function MediaCardDetails({ item, title, loggedDate, watchlisted = false, canRate = false, onRate, readOnly = false, currentUserId = item.reactionControl?.currentUserId }) {
+function MediaCardDetails({ item, title, loggedDate, watchlisted = false, canRate = false, onRate, readOnly = false, readOnlyReactions = readOnly, currentUserId = item.reactionControl?.currentUserId }) {
   const tags = mediaCardDisplayTags(item);
   const Metadata = readOnly ? 'div' : 'button';
   return <>
       <div className="media-card-rating-row">
         {readOnly ? <TvCardRating value={item.star_rating} title={title} />
           : <StarRating value={item.star_rating} editable={!readOnly && canRate} pending={item.starRatingPending} onChange={onRate} label={`${title} rating`} />}
-        <ReactionControls item={item} {...item.reactionControl} readOnly={readOnly} currentUserId={currentUserId} />
+        <ReactionControls item={item} {...item.reactionControl} readOnly={readOnlyReactions} currentUserId={currentUserId} />
       </div>
       <Metadata className={cls('media-card-meta', !readOnly && 'media-card-open-meta')} {...(readOnly ? {} : { type: 'button', title: 'Open item' })}>
         {loggedDate && <time className="media-logged-date" dateTime={item.logged_on}>{loggedDate}</time>}
@@ -3689,7 +3709,7 @@ function MediaCardDetails({ item, title, loggedDate, watchlisted = false, canRat
   </>;
 }
 
-function MediaCard({ item, watchlisted, shelfRank = null, showLoggedDate = false, eagerPoster = false, prioritizePoster = false, onClick, canRate, onRate, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
+function MediaCard({ item, watchlisted, shelfRank = null, showLoggedDate = false, eagerPoster = false, prioritizePoster = false, onClick, canRate, onRate, readOnlyReactions, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
   const title = cleanImportedMediaTitle(item.title);
   const loggedDate = showLoggedDate ? formatLoggedDate(item.logged_on) : '';
   const poster = cardPosterUrl(item.poster_url);
@@ -3703,7 +3723,7 @@ function MediaCard({ item, watchlisted, shelfRank = null, showLoggedDate = false
           : <span className="poster-fallback"><Clapperboard /><span>{title}</span></span>}
         <span className="media-card-title">{title}</span>
       </button>
-      <MediaCardDetails item={item} title={title} loggedDate={loggedDate} watchlisted={watchlisted} canRate={canRate} onRate={onRate} />
+      <MediaCardDetails item={item} title={title} loggedDate={loggedDate} watchlisted={watchlisted} canRate={canRate} onRate={onRate} readOnlyReactions={readOnlyReactions} />
       {shelfRank !== null && <span className="shelf-rank" aria-label={`Shelf position ${shelfRank}`}>#{shelfRank}</span>}
     </article>
   );
@@ -3801,7 +3821,7 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
             </div>
             {creator && <p className="drawer-mobile-only creator">{creator}</p>}
             <div className="drawer-status-actions">
-              <ReactionControls item={item} canReact={canReact} currentUserId={currentUserId} onReaction={(_item, kind, enabled) => onReaction(kind, enabled)} labelled>
+              <ReactionControls item={item} canReact={canReact} currentUserId={currentUserId} onReaction={(_item, kind, enabled) => onReaction(kind, enabled)} readOnly={wrappedSnapshot} labelled>
                 {canEdit && <Button className="drawer-edit-button primary" icon={Pencil} onClick={() => setEditing(true)}>Edit</Button>}
               </ReactionControls>
               {canSetOwned && <button className={cls('owned-toggle', optimisticOwned && 'active')} aria-pressed={tv ? optimisticOwned : undefined} onClick={async () => { const previous = optimisticOwned; const next = !previous; setOptimisticOwned(next); try { await onUpdate({ owned: next }, { success: next ? 'Marked as owned.' : 'Owned tag removed.', failure: 'Owned status could not be saved.' }); } catch { setOptimisticOwned(previous); } }}>

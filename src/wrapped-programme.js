@@ -27,14 +27,59 @@ export function selectArtwork(items, limit) {
   return Array.from({ length: count }, (_, index) => distinct[Math.floor(index * distinct.length / count)]);
 }
 
+function personalityScene(person) {
+  const [title, reason] = person.personality;
+  const leadingGenre = person.filmGenres[0]?.label;
+  const leadingAuthor = person.authors[0]?.label;
+  const leadingPlatform = person.platforms[0]?.label;
+  const readingNote = leadingAuthor
+    ? leadingAuthor + ' takes up the most space on your bookshelves.'
+    : 'There’s plenty of room in your programme for another chapter.';
+  const gamesNote = leadingPlatform
+    ? leadingPlatform + ' is the most represented platform in your games collection.'
+    : 'Your programme has room for a good side quest.';
+  const profiles = {
+    'The Cinema Regular': [['history.films', 'history.runtime', 'rating.viewing'], leadingGenre
+      ? leadingGenre + ' led your logged screenings. That’s a good place to start when you plan your next double bill.'
+      : 'Your viewing log is a programme of its own, with a year’s worth of choices to revisit.'],
+    'The Serial Viewer': [['history.television', 'television.loved'], 'Your viewing log kept space for stories that take more than one sitting.'],
+    'The Page Turner': [['history.books', 'catalogue.books', 'book.loved'], readingNote],
+    'The High-Score Hunter': [['history.games', 'catalogue.games', 'game.loved'], gamesNote],
+    'The Game Curator': [['catalogue.games', 'game.owned', 'game.queue'], gamesNote],
+    'The Stacks Keeper': [['catalogue.books', 'book.owned', 'book.queue'], readingNote],
+    'The Enthusiast': [['reaction.love', 'watchlist.loved'], 'Your hearts leave a trail through the collection, ready for the next time you want a sure thing.'],
+    'The Rating Regular': [['rating.count', 'rating.mean', 'rating.five_stars'], 'You’ve left yourself a record of which titles earned a return visit.'],
+    'The Genre Scout': [['catalogue.unique'], 'Your shelves span ' + wrappedValue(person.genres.length)
+      + (person.genres.length === 1 ? ' recorded genre.' : ' recorded genres.') + ' ' + person.genres[0]?.label + ' is where your collection has the deepest catalogue.'],
+  };
+  const [ids, commentary] = profiles[title] ?? [['catalogue.unique', 'catalogue.shelves'], 'The first programme is yours to build, one title at a time.'];
+  return { kind: 'personality', label: 'Your Wrapped personality', title, metrics: positive(person, ids), commentary,
+    copy: title === 'The Founding Member' || title === 'The Genre Scout' ? reason + '.' : 'You earned this billing with ' + reason + '.' };
+}
+
+function lowestRatedScene(items) {
+  if (!items.length) return null;
+  const lowest = items[0].star_rating;
+  const highest = items.at(-1).star_rating;
+  const title = lowest < 3 ? 'The rough cuts.' : 'The B-side.';
+  const joke = lowest >= 4 ? 'Even the B-side gets good reviews.'
+    : lowest >= 3 ? 'That’s a respectable floor for a star rating.'
+      : highest >= 3.5 ? 'The reviews get kinder as you go.' : 'Some of these may be staying in the vault.';
+  return { kind: 'rough-cuts', label: 'Your collection, by rating', title,
+    copy: joke + ' ' + (items.length === 1 ? 'Here’s the lowest rating you gave across your collection.'
+      : 'These are your lowest personal ratings across your collection, starting at ' + wrappedValue(lowest, 'stars') + '.'),
+    collection: shelf(items.length === 1 ? 'Lowest-rated title' : 'Lowest-rated titles', items) };
+}
+
 export function personalScenes(person, year, shared = []) {
   if (!person) return [{ kind: 'credits', label: 'Your Year', title: 'A seat in the house', copy: 'A personal edition is unavailable for this account. The club’s programme is ready to watch.' }];
-  const { name, personality, works, films, books, games, watchlist, directors } = person;
+  const { name, works, films, books, games, watchlist, directors } = person;
   const recorded = positive(person, ['history.films', 'history.television', 'history.runtime']);
   const screen = works.filter((item) => item.type === 'film' || item.type === 'television');
   const favouriteWorks = new Set(person.rated.filter((item) => item.star_rating >= 4).map((item) => item.work));
+  const personalWorks = new Map(works.map((item) => [item.work, item]));
   const sharedFavourites = shared.filter(({ item, average, spread }) => average >= 4 && spread <= .5
-    && (favouriteWorks.has(item.work) || person.loves.has(item.work))).map(({ item }) => item);
+    && (favouriteWorks.has(item.work) || person.loves.has(item.work))).map(({ item }) => personalWorks.get(item.work) ?? item);
   const favourites = shelves(
     { ...shelf('Five-star films', titles(person, 'rating.five_stars').filter((item) => item.type === 'film')), filmstrip: true },
     shelf('Titles you Loved', titles(person, 'reaction.love')),
@@ -54,7 +99,6 @@ export function personalScenes(person, year, shared = []) {
   ].filter(({ size }) => size > 0).sort((a, b) => b.activity - a.activity || b.size - a.size).map(({ scene }) => scene);
   const archives = person.history.filter((row) => row.year < year && row.value > 0);
   const priority = titles(person, 'watchlist.priority');
-  const exclusives = titles(person, 'catalogue.exclusive');
   const opener = selectArtwork([
     ...person.types.slice(0, 4).flatMap((type) => selectArtwork(type.titles, 2)),
   ], 6);
@@ -63,6 +107,7 @@ export function personalScenes(person, year, shared = []) {
       copy: 'The house lights are down, ' + name + '.', artwork: opener, year },
     ...worlds,
     favourites.length > 0 && { kind: 'double', label: 'Your favourites', title: 'Worth an encore.', collections: favourites },
+    lowestRatedScene(person.lowestRated),
     (archives.length >= 2 || (archives.length > 0 && !person.hasViewing)) && {
       kind: 'archives', label: 'The archive', title: 'Before the opening credits.',
       copy: 'Earlier screenings recorded on your annual shelves.', timeline: archives,
@@ -72,9 +117,7 @@ export function personalScenes(person, year, shared = []) {
       copy: priority.length ? 'The Priority Stamps are in. All that’s left is finding a night.' : 'The next screening already has a shortlist.',
       metrics: metrics(person, ['watchlist.unique', 'watchlist.priority', 'watchlist.runtime']),
       collection: shelf('Coming up on your watchlist', prioritized(priority, watchlist)) },
-    { kind: 'credits', label: 'Your Wrapped personality', title: personality[0], copy: personality[1] + '.',
-      collection: (exclusives.length > 0 && shelf('Only on your shelves', exclusives))
-        || (works.length > 0 && shelf('From your collection', works)) || null },
+    personalityScene(person),
   ].filter(Boolean);
 }
 
