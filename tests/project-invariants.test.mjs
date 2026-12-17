@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import './wrapped-refinements.test.mjs';
+import './navigation-swipe.test.mjs';
 import { buildWatchDemand } from '../src/watch-demand.js';
 import { applyMatchingStarRating, matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from '../src/star-rating.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from '../src/shelf-membership.js';

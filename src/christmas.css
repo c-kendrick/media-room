@@ -198,6 +198,20 @@
   color: var(--christmas-evergreen);
   box-shadow: inset 3px 0 0 var(--christmas-cranberry) !important;
 }
+.christmas-room .sidebar .collection-nav-sublinks {
+  border-left-color: #d7c5b2;
+}
+.christmas-room .sidebar nav button.collection-nav-sublink {
+  color: #716152;
+}
+.christmas-room .sidebar nav button.collection-nav-sublink:hover {
+  background: #efe5d7;
+  color: #362d25;
+}
+.christmas-room .sidebar nav button.collection-nav-sublink.is-current {
+  background: rgba(231, 234, 223, .68);
+  color: var(--christmas-evergreen);
+}
 .christmas-room .sidebar::after {
   content: "";
   flex: none;

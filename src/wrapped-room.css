@@ -10,6 +10,7 @@
   color: var(--wrapped-body); background: var(--wrapped-paper); color-scheme: light;
 }
 body:has(.wrapped-room) { overflow: hidden; }
+html:has(.wrapped-room), body:has(.wrapped-room) { overscroll-behavior-x: contain; }
 .wrapped-room :is(button, select, input:not([type="checkbox"])):not(:where(.wrapped-virtual-shelf *, .wrapped-details *)) {
   font: inherit; color: var(--wrapped-chestnut); border: 1px solid var(--wrapped-edge); background: var(--wrapped-ivory);
   border-radius: 5px; min-height: 40px; padding: .48rem .8rem;
@@ -187,7 +188,8 @@ body:has(.wrapped-room) { overflow: hidden; }
   font: 500 clamp(9.5rem,27vw,26rem)/.8 var(--wrapped-serif); color: #e9b89919; letter-spacing: -.075em;
 }
 .wrapped-hero-fallback { grid-column: 1/-1; margin: auto; width: min(75%,14rem); height: auto; color: #e9b8998a; stroke-width: .55; }
-.wrapped-presentation { padding-top: .65rem; }
+.wrapped-presentation { padding-top: .65rem; overflow-x: clip; }
+.wrapped-explorer, .wrapped-yearbook { overflow-x: clip; }
 .wrapped-scene { min-width: 0; margin-bottom: .65rem; position: relative; }
 .scene-opening .wrapped-programme-hero { min-height: clamp(27rem,74dvh,42rem); padding-block: clamp(1.25rem,5dvh,3.5rem); }
 .scene-opening .wrapped-hero-art { width: min(100%, 54dvh); justify-self: center; }
@@ -480,12 +482,20 @@ body:has(.wrapped-room) { overflow: hidden; }
   .wrapped-award-reveal article:nth-child(3) { animation-delay: .24s; }
   .wrapped-column i { animation: wrapped-chart-up .38s ease-out both; }
   .wrapped-credits { animation: wrapped-title-in .65s ease-out both; }
+  .wrapped-scene[data-swipe-direction="next"],
+  .wrapped-explorer[data-swipe-direction="next"],
+  .wrapped-yearbook[data-swipe-direction="next"] { animation: wrapped-swipe-next .24s cubic-bezier(.22, 1, .36, 1) both; }
+  .wrapped-scene[data-swipe-direction="prev"],
+  .wrapped-explorer[data-swipe-direction="prev"],
+  .wrapped-yearbook[data-swipe-direction="prev"] { animation: wrapped-swipe-prev .24s cubic-bezier(.22, 1, .36, 1) both; }
 }
 @keyframes wrapped-title-in { from { opacity: 0; transform: translateY(.65rem); } }
 @keyframes wrapped-montage { from { opacity: 0; transform: rotate(-11deg) translateX(1.55rem); } }
 @keyframes wrapped-reel-in { from { opacity: .2; transform: translateX(.75rem); } }
 @keyframes wrapped-chart-up { from { transform: scaleY(0); } }
 @keyframes wrapped-bar { from { transform: scaleX(0); } }
+@keyframes wrapped-swipe-next { from { opacity: .35; transform: translateX(1.35rem); } }
+@keyframes wrapped-swipe-prev { from { opacity: .35; transform: translateX(-1.35rem); } }
 @media (min-width: 761px) and (max-height: 700px) {
   .wrapped-scene:not(.scene-opening) { padding-block: .85rem; }
 }
