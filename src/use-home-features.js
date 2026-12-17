@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay, validCalendarDay } from './home-update.js';
+import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay } from './home-update.js';
+import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
 
 const EMPTY = Object.freeze({});
@@ -53,7 +54,7 @@ export function useHomeFeatures(account, available) {
         if (active && request === requestVersion.current) {
           setConfig((previous) => previous?.token === token
             && previous?.value?.admin === value?.admin
-            && JSON.stringify(previous?.value?.live) === JSON.stringify(value?.live)
+            && JSON.stringify(previous?.value) === JSON.stringify(value)
             ? previous : { token, value });
         }
       } catch {
@@ -75,13 +76,12 @@ export function useHomeFeatures(account, available) {
   const admin = Boolean(token && current?.admin === true && account?.profile?.role === 'admin'
     && account.profile.approved_at && !account.profile.deactivated_at);
   const preview = admin ? (local.key === previewScope ? local.value : storedPreview(storageKey)) : EMPTY;
-  const previewDay = validCalendarDay(preview.date) ? preview.date : null;
-  const enabled = (id) => live[id] === true || preview[id] === true;
-  const home = enabled('home_redesign');
-  const christmasPreview = preview.christmas_shelf === true;
-  const shelfDate = christmasPreview ? previewDay || day : day;
-  const shelf = home && enabled('christmas_shelf') && eventInSeason(CHRISTMAS, shelfDate);
-  const theme = enabled('christmas_theme') && eventInSeason(CHRISTMAS, preview.christmas_theme ? previewDay || day : day);
+  const permanent = current?.permanent || EMPTY;
+  const enabled = (id) => {
+    const feature = FEATURES.find((entry) => entry.id === id);
+    return Boolean((live[id] || preview[id]) && (!feature?.requires || enabled(feature.requires)));
+  };
+  const season = eventInSeason(CHRISTMAS, day);
 
   const setPreview = (patch) => {
     if (!admin) return;
@@ -95,9 +95,9 @@ export function useHomeFeatures(account, available) {
     try { if (storageKey) sessionStorage.removeItem(storageKey); } catch { /* No stored preview to remove. */ }
   };
 
-  const saveLive = async (id, value) => {
+  const saveRelease = async (id, state) => {
     requestVersion.current += 1;
-    const next = await supabaseRpc('set_home_feature', { feature_id: id, go_live: value }, { accessToken: token, fresh: true });
+    const next = await supabaseRpc('set_feature_release', { feature_id: id, release_state: state }, { accessToken: token, fresh: true });
     if (currentToken.current === token) {
       requestVersion.current += 1;
       setConfig({ token, value: next });
@@ -105,24 +105,24 @@ export function useHomeFeatures(account, available) {
   };
 
   return {
-    admin, day, live, preview, previewDay, setPreview, clearPreview, saveLive,
-    home, theme, shelf, christmasPreview,
+    admin, day, live, permanent, preview, enabled, setPreview, clearPreview, saveRelease,
+    theme: season, shelf: season,
   };
 }
 
-export function useChristmasItems({ clubId, token, enabled, preview, previewDay, revision }) {
+export function useChristmasItems({ clubId, token, enabled, revision }) {
   const [result, setResult] = useState(null);
-  const key = useMemo(() => ({ clubId, token, enabled, preview, previewDay }), [clubId, token, enabled, preview, previewDay]);
+  const key = useMemo(() => ({ clubId, token, enabled }), [clubId, token, enabled]);
   useEffect(() => {
     if (!enabled || !clubId || !token) return;
     let active = true;
     supabaseRpc('get_christmas_shelf', {
-      target_club_id: clubId, admin_preview: preview, simulated_day: preview ? previewDay : null,
+      target_club_id: clubId,
     }, { accessToken: token, fresh: true }).then((items) => {
       if (active) setResult({ key, items: Array.isArray(items) ? items : NO_ITEMS });
     }).catch(() => { if (active) setResult(null); });
     return () => { active = false; };
-  }, [key, clubId, token, enabled, preview, previewDay, revision]);
+  }, [key, clubId, token, enabled, revision]);
   return result?.key === key ? result.items : NO_ITEMS;
 }
 

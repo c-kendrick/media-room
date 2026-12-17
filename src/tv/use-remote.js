@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { directionalTarget } from './navigation.js';
 
 const CONTROL = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], textarea:not([disabled])';
-const DIALOG = '.media-drawer, .account-dialog, .fight-club-dialog, .media-edit-dialog';
+const DIALOG = '.wrapped-room, .media-drawer, .account-dialog, .fight-club-dialog, .media-edit-dialog';
 const REMOTE_REPEAT_MS = 95;
 const POSTER_REPEAT_MS = 65;
 
@@ -100,6 +100,13 @@ export function useRemote({ root, modalOpen, layer, orderedLayer, onBack, onDire
     const handleKey = (event) => {
       const { modalOpen, layer, orderedLayer, onDirection, onBack, focus, restoreFocus, canRepeatWithinSet, confirmPending } = current.current;
       const active = document.activeElement;
+      if (active?.closest('.wrapped-room')) {
+        if (event.key === 'Select' && !event.repeat && active.matches('button, a[href]')) {
+          event.preventDefault();
+          active.click();
+        }
+        if (event.key !== 'Tab') return;
+      }
       const inText = active?.matches('input:not([readonly]), textarea');
       if (event.key === 'Escape' || event.key === 'BrowserBack' || event.key === 'GoBack'
         || (event.key === 'Backspace' && !inText)) {

@@ -694,16 +694,21 @@ test('shelf membership toggles in the drawer dialog and updates all visible stat
   assert.match(app, /Previous shelves restored/);
 });
 
-test('new shelf memberships append optimistically and atomically at the bottom', async () => {
-  const app = await read('src/App.jsx');
-  const writes = await read('src/media-write.js');
-  const migration = await read('supabase/migrations/20260721010000_append_new_shelf_memberships.sql');
-  assert.match(app, /list_positions: Object\.fromEntries\(shelfIds\.map\(\(id\) => \[id, OPTIMISTIC_APPEND_POSITION\]\)\)/);
-  assert.match(app, /OPTIMISTIC_APPEND_POSITION - rows\.length \+ index/);
-  assert.match(writes, /rpc\/append_media_shelf_memberships[\s\S]*target_media_item_id: databaseId, target_shelf_ids: additions/);
-  assert.match(writes, /error\?\.code !== 'PGRST202'[\s\S]*Math\.max[\s\S]*\+ 1000/);
-  assert.match(migration, /order by s\.id\s+for update/);
-  assert.match(migration, /coalesce\(max\(existing\.position\), 0\) \+ 1000/);
+test('new shelf membership placement preserves earlier positions and keeps dated shelves on their date rules', async () => {
+  const { applyShelfMemberships, shelfInsertionPosition } = await import('../src/shelf-membership.js');
+  const snapshot = {
+    mediaShelves: [{ shelf_id: 'start' }, { shelf_id: 'dated', datedItems: true }],
+    media: [{ database_id: 'media', lists: ['kept'], list_positions: { kept: 23 }, logged_on: '2026-01-02' }],
+  };
+  const next = applyShelfMemberships(snapshot, 'media', ['kept', 'start', 'dated'], 'beginning', '2026-02-01');
+  assert.equal(next.media[0].list_positions.kept, 23);
+  assert.equal(next.media[0].list_positions.start, -Number.MAX_SAFE_INTEGER);
+  assert.equal(next.media[0].list_positions.dated, Number.MAX_SAFE_INTEGER);
+  assert.equal(next.media[0].logged_on, '2026-02-01');
+  assert.equal(snapshot.media[0].logged_on, '2026-01-02');
+  assert.equal(shelfInsertionPosition({ shelf_id: 'start' }, 'end'), Number.MAX_SAFE_INTEGER);
+  const migration = await read('supabase/migrations/20261217020000_shelf_placement_and_dates.sql');
+  assert.match(migration, /order by s\.id for update/);
   assert.match(migration, /on conflict \(shelf_id, media_item_id\) do nothing/);
   assert.match(migration, /public\.can_manage_collection\(media_row\.collection_id\)/);
 });
@@ -1607,7 +1612,7 @@ test('authenticated sessions can only attach the profile matching the Supabase A
 test('collection and Main Watchlist titles live inside the dotted media controls', async () => {
   const app = await read('src/App.jsx');
   const styles = await read('src/public.css');
-  assert.match(app, /activeClub\.name \+ ' Watchlist'/);
+  assert.match(app, /activeClub\.name \+ ' Club Page'/);
   assert.match(app, /function WatchlistTitle/);
   assert.match(app, /if \(clubs\.length <= 1\) return <h1>\{title\}<\/h1>/);
   assert.match(app, /media-command public-media-command dotted/);
@@ -1690,11 +1695,9 @@ test('all single-item additions require a shelf and foreign imports open and sav
   assert.match(app, /fixedShelf \? 'Collaborative shelf' : 'Choose at least one shelf'/);
   assert.match(importFlow, /shelfLibraries=\{importDraft\.libraries\}/);
   assert.match(importSave, /draft\.shelves\.find\(\(shelf\) => shelf\.shelf_id === shelfIds\[0\]\)\?\.library_id/);
-  assert.match(importSave, /createMediaItem\(accessToken, \{ \.\.\.item, collection_id: destinationCollectionId, library_id: destinationLibraryId \}\)/);
-  assert.match(importSave, /await replaceMediaShelfMemberships\(accessToken, created\.id, \[\], shelfIds\)/);
+  assert.match(importSave, /createMediaOnShelves\(accessToken, \{ \.\.\.item, collection_id: destinationCollectionId, library_id: destinationLibraryId \}, shelfIds, placementPreview\)/);
   assert.match(importSave, /updateDestination\(\(media\) => \[\.\.\.media, temporaryItem\]\);\s*setImportDraft\(null\)/);
   assert.match(importSave, /The item could not be imported\./);
-  assert.match(importSave, /permanentlyDeleteMedia\(accessToken, created\.id\)/);
   assert.match(importSave, /media\.filter\(\(row\) => row\.database_id !== temporaryId\)/);
   assert.match(app, /ShelfMembershipDialog key=\{item\.database_id\} collectionTitle=\{sourceCollectionTitle\}/);
   assert.match(styles, /\.drawer-import-button\{[^}]*min-height:32px[^}]*background:transparent/);
@@ -3574,4 +3577,72 @@ test('Home preserves source memberships and rotates members as groups after the 
   assert.deepEqual(snapshot.media[0].lists, [topmost.shelf_id, 'eddie']);
   assert.deepEqual(presentClubHome(snapshot, { ...options, christmasItems: [] }).mediaShelves.map(({ shelf_id }) => shelf_id),
     [topmost.shelf_id, 'ben', 'casey', 'eddie', 'also-eddie']);
+});
+
+test('Wrapped deduplicates typed works, preserves missing observations and excludes private titles from club statistics', async () => {
+  const { buildWrappedModel } = await import('../src/wrapped-model.js');
+  const people = [{ id: 'a', name: 'Avery' }, { id: 'b', name: 'Blair' }, { id: 'c', name: 'Charlie' }];
+  const libraries = people.map(({ id }) => ({ id: 'library-' + id, owner_id: id, name: 'Film & TV' }));
+  const make = (id, owner, patch = {}) => ({
+    id, owner_id: owner, collection_id: owner, library_id: 'library-' + owner, title: 'A Common Film',
+    type: 'film', year: 2021, runtime: 112, star_rating: 5, ...patch,
+  });
+  const items = [
+    make('a1', 'a', { logged_on: '2026-02-01' }), make('a2', 'a'), make('b1', 'b', { star_rating: 4 }),
+    make('b2', 'b', { title: 'A Common Film', type: 'television', runtime: 42, star_rating: null }),
+    make('private', 'a', { title: 'Private Title', personal: true }),
+    make('old', 'a', { title: 'Past Year', logged_on: '2026-01-01' }),
+  ];
+  const shelves = [
+    { id: '2026a', owner_id: 'a' }, { id: '2026b', owner_id: 'a' }, { id: '2025a', owner_id: 'a' },
+    { id: 'private-a', owner_id: 'a', personal: true }, { id: 'watch-a', owner_id: 'a', included: true },
+    { id: 'watch-b', owner_id: 'b', included: true },
+  ];
+  const memberships = [
+    ['2026a', 'a1'], ['2026b', 'a2'], ['2025a', 'old'], ['private-a', 'private'], ['watch-a', 'a1'], ['watch-b', 'b1'],
+  ].map(([shelf_id, media_item_id]) => ({ shelf_id, media_item_id }));
+  const sources = ['2026a', '2026b', '2025a'].map((id) => ({ shelf_id: id, classification: 'watched', history_year: Number(id.slice(0, 4)) }));
+  const payload = {
+    schemaVersion: 1, year: 2026, members: people, libraries, items, memberships, shelves, sources,
+    matches: [['a1', 'a2', 2], ['a1', 'b1', 2], ['a2', 'b1', 2]],
+    reactions: [{ item_id: 'a1', user_id: 'a', kind: 'priority' }, { item_id: 'private', user_id: 'a', kind: 'like' }],
+  };
+  const result = buildWrappedModel(payload, 'a');
+  const value = (subject, id) => subject.metrics.find((row) => row.id === id).value;
+  assert.equal(value(result.personal, 'history.films'), 1);
+  assert.equal(value(result.personal, 'history.runtime'), 112);
+  assert.equal(value(result.personal, 'history.dated'), 1);
+  assert.equal(value(result.people[0], 'rating.count'), 2);
+  assert.equal(value(result.people[1], 'history.films'), null);
+  assert.equal(value(result.people[2], 'rating.mean'), null);
+  assert.equal(result.averages['history.films'].sample, 1);
+  assert.equal(result.comparisons[0].score, null);
+  assert.equal(result.topmost.length, 1);
+  assert.equal(result.topmost[0].interest, 2);
+  assert.equal(result.topmost[0].explicit.length, 1);
+  assert.equal(result.topmost[0].virtual.length, 2);
+  assert.equal(result.works.some(({ title }) => title === 'Private Title'), false);
+  assert.equal(result.personal.works.some(({ title }) => title === 'Private Title'), true);
+  assert.equal(result.works.some(({ type }) => type === 'television'), true);
+  assert.deepEqual(buildWrappedModel(payload, 'a').awards, result.awards);
+});
+
+test('sample Wrapped uses an independent fictional club and generated data for Admin', async () => {
+  const { buildWrappedModel } = await import('../src/wrapped-model.js');
+  const { SAMPLE_VIEWER_ID, SAMPLE_CLUB, sampleWrapped } = await import('../src/wrapped-sample.js');
+  const random = (initial) => {
+    let seed = initial;
+    return () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  };
+  const payload = sampleWrapped(random(101));
+  const model = buildWrappedModel(payload, SAMPLE_VIEWER_ID);
+  assert.equal(SAMPLE_CLUB.name, 'The Fictional Film Society');
+  assert.equal(model.personal.name, 'Admin');
+  assert.deepEqual(model.people.map(({ name }) => name), ['Admin', 'Morgan Vale', 'Riley Quill', 'Alex Vesper']);
+  assert.ok(model.comparisons.length && model.awards.length && model.topmost.length);
+  assert.deepEqual(model.awards, buildWrappedModel(sampleWrapped(random(101)), SAMPLE_VIEWER_ID).awards);
+  assert.notDeepEqual(payload.items, sampleWrapped(random(202)).items);
 });
