@@ -2739,7 +2739,7 @@ test('TV has its own static page and keeps standard management controls out of i
   assert.match(entry, /<body data-edition="tv">/);
   assert.match(app, /canEdit=\{!tv && canEditSelectedMedia\}/);
   assert.match(app, /canRate=\{!tv && canEditCollection\}/);
-  assert.match(app, /!tv && <button type="button" aria-label="Shelves"/);
+  assert.match(app, /!tv && !wrappedSnapshot && <button type="button" aria-label="Shelves"/);
   assert.match(app, /canSetOwned=\{tv \?/);
 });
 
@@ -3581,6 +3581,7 @@ test('Home preserves source memberships and rotates members as groups after the 
 
 test('Wrapped deduplicates typed works, preserves missing observations and excludes private titles from club statistics', async () => {
   const { buildWrappedModel } = await import('../src/wrapped-model.js');
+  const { clubScenes, personalScenes, viewMetric } = await import('../src/wrapped-programme.js');
   const people = [{ id: 'a', name: 'Avery' }, { id: 'b', name: 'Blair' }, { id: 'c', name: 'Charlie' }];
   const libraries = people.map(({ id }) => ({ id: 'library-' + id, owner_id: id, name: 'Film & TV' }));
   const make = (id, owner, patch = {}) => ({
@@ -3596,12 +3597,13 @@ test('Wrapped deduplicates typed works, preserves missing observations and exclu
   const shelves = [
     { id: '2026a', owner_id: 'a' }, { id: '2026b', owner_id: 'a' }, { id: '2025a', owner_id: 'a' },
     { id: 'private-a', owner_id: 'a', personal: true }, { id: 'watch-a', owner_id: 'a', included: true },
-    { id: 'watch-b', owner_id: 'b', included: true },
+    { id: 'watch-b', owner_id: 'b', included: true }, { id: 'owned-a', owner_id: 'a' },
   ];
   const memberships = [
-    ['2026a', 'a1'], ['2026b', 'a2'], ['2025a', 'old'], ['private-a', 'private'], ['watch-a', 'a1'], ['watch-b', 'b1'],
+    ['2026a', 'a1'], ['2026b', 'a2'], ['2025a', 'old'], ['private-a', 'private'], ['watch-a', 'a1'], ['watch-b', 'b1'], ['owned-a', 'a2'],
   ].map(([shelf_id, media_item_id]) => ({ shelf_id, media_item_id }));
   const sources = ['2026a', '2026b', '2025a'].map((id) => ({ shelf_id: id, classification: 'watched', history_year: Number(id.slice(0, 4)) }));
+  sources.push({ shelf_id: 'owned-a', classification: 'ownership', history_year: 0 });
   const payload = {
     schemaVersion: 1, year: 2026, members: people, libraries, items, memberships, shelves, sources,
     matches: [['a1', 'a2', 2], ['a1', 'b1', 2], ['a2', 'b1', 2]],
@@ -3625,6 +3627,17 @@ test('Wrapped deduplicates typed works, preserves missing observations and exclu
   assert.equal(result.personal.works.some(({ title }) => title === 'Private Title'), true);
   assert.equal(result.works.some(({ type }) => type === 'television'), true);
   assert.deepEqual(buildWrappedModel(payload, 'a').awards, result.awards);
+  assert.equal(viewMetric(result.personal, 'catalogue.owned').label, 'Items owned');
+  assert.equal(value(result.personal, 'catalogue.owned'), 1);
+  assert.ok(!personalScenes(result.people[1], 2026).some((scene) =>
+    scene.metrics?.some((row) => row.id === 'history.films')));
+  assert.ok(personalScenes(result.personal, 2026).some((scene) =>
+    scene.collection?.titles.some((item) => item.title === 'Private Title')));
+  for (const scene of clubScenes(result, 'Example Club')) {
+    const works = [scene.collection, ...(scene.collections ?? [])].flatMap((collection) => collection?.titles ?? []);
+    assert.ok(works.every((item) => item.title !== 'Private Title'));
+    assert.ok((scene.awards ?? []).flatMap((award) => award.titles ?? []).every((item) => item.title !== 'Private Title'));
+  }
 });
 
 test('sample Wrapped uses an independent fictional club and generated data for Admin', async () => {

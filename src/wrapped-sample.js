@@ -2,8 +2,8 @@ const genres = ['Drama', 'Comedy', 'Mystery', 'Adventure', 'Science Fiction', 'H
 const prefixes = ['Neon', 'The Last', 'Midnight', 'A Map of', 'Thirteen', 'Wild', 'The Glass', 'After the'];
 const nouns = ['Signal', 'Observatory', 'Orchard', 'Harbour', 'Moon', 'Archives', 'Receipts', 'Letters', 'City', 'Transmission', 'Garden', 'Cinema'];
 const palettes = [
-  ['#eadbc5', '#704b36'], ['#e9e2d4', '#625850'], ['#e2d5c6', '#8b4d3e'],
-  ['#e2e1d5', '#555f50'], ['#ecddcd', '#896247'], ['#ddd8cd', '#5d5346'],
+  ['#3a293b', '#f2c681'], ['#203e43', '#f3bc92'], ['#6b3440', '#ffe0ab'],
+  ['#384735', '#f5d5a8'], ['#c2784b', '#fff0cc'], ['#34374b', '#e7c1a0'],
 ];
 const sampleMembers = ['Admin', 'Morgan Vale', 'Riley Quill', 'Alex Vesper'].map((name, index) => ({ id: 'sample-member-' + index, name }));
 
@@ -22,6 +22,12 @@ function makePoster(title, colours, random) {
   const [paper, ink] = colours;
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, 220, 330);
+  const wash = ctx.createLinearGradient(18, 0, 200, 327);
+  wash.addColorStop(0, '#130e1660');
+  wash.addColorStop(.48, '#fff5da0b');
+  wash.addColorStop(1, '#140e18aa');
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, 220, 330);
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineWidth = 1.2;
@@ -31,8 +37,20 @@ function makePoster(title, colours, random) {
   const motif = Math.floor(random() * 4);
   if (motif === 0) {
     ctx.beginPath();
-    ctx.arc(centre, 121, radius, 0, 2 * Math.PI);
-    ctx.stroke();
+    ctx.arc(centre, 105, radius, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.globalAlpha = .52;
+    ctx.beginPath();
+    ctx.moveTo(10, 164);
+    ctx.lineTo(83, 117);
+    ctx.lineTo(136, 160);
+    ctx.lineTo(180, 137);
+    ctx.lineTo(210, 161);
+    ctx.lineTo(210, 192);
+    ctx.lineTo(10, 192);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.beginPath();
     ctx.moveTo(24, 176);
     ctx.lineTo(80, 139);
@@ -42,28 +60,36 @@ function makePoster(title, colours, random) {
   } else if (motif === 1) {
     for (let row = 0; row < 5; row += 1) {
       for (let column = 0; column < 6; column += 1) {
-        ctx.fillRect(34 + column * 28, 70 + row * 28, (column + row) % 3 + 1, (column + row) % 3 + 1);
+        const size = Math.floor(9 + 7 * Math.cos((column - 2.5) * .6 + row * .44 + radius));
+        ctx.globalAlpha = .42 + ((column * 3 + row) % 4) * .17;
+        ctx.fillRect(37 + column * 27, 55 + row * 28, size, size);
       }
     }
-    ctx.strokeRect(37, 77, 145, 96);
+    ctx.globalAlpha = 1;
+    ctx.strokeRect(31, 45, 157, 143);
   } else if (motif === 2) {
     for (let arch = 0; arch < 3; arch += 1) {
       ctx.beginPath();
       const x = 50 + arch * 59;
+      const archY = 90 + arch * 13;
+      ctx.globalAlpha = 1 - arch * .21;
       ctx.moveTo(x - 22, 172);
-      ctx.lineTo(x - 22, 105);
-      ctx.arc(x, 105, 22, Math.PI, 0);
+      ctx.lineTo(x - 22, archY);
+      ctx.arc(x, archY, 22, Math.PI, 0);
       ctx.lineTo(x + 22, 172);
-      ctx.stroke();
+      ctx.fill();
     }
+    ctx.globalAlpha = 1;
   } else {
-    for (let ring = 0; ring < 5; ring += 1) {
+    for (let ring = 0; ring < 7; ring += 1) {
       ctx.beginPath();
-      ctx.ellipse(110, 127, 18 + 13 * ring, 10 + 7 * ring, -Math.PI / 4, 0, 2 * Math.PI);
+      ctx.ellipse(108, 121, 15 + 11 * ring, 7 + 5 * ring, -Math.PI / 4, 0, 2 * Math.PI);
+      ctx.globalAlpha = 1 - ring * .115;
       ctx.stroke();
     }
   }
-  ctx.fillRect(24, 191, 172, 1);
+  ctx.globalAlpha = 1;
+  ctx.fillRect(24, 194, 172, 1);
   ctx.fillRect(24, 237, 32, 1);
   ctx.font = '25px Georgia';
   ctx.fillText(title, 24, 270, 172);
