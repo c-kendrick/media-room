@@ -3,7 +3,9 @@ import { Clapperboard, ImageDown } from 'lucide-react';
 import { wrappedValue } from './wrapped-model.js';
 
 export function Artwork({ titles = [], limit = 6, className = '', decorative = false }) {
-  const posters = [...new Map(titles.filter((item) => item.poster_url).map((item) => [item.poster_url, item])).values()].slice(0, limit);
+  const distinct = [...new Map(titles.filter((item) => item.poster_url).map((item) => [item.poster_url, item])).values()];
+  const count = Math.min(limit, distinct.length);
+  const posters = Array.from({ length: count }, (_, index) => distinct[Math.floor(index * distinct.length / count)]);
   return <div className={'wrapped-artwork ' + className} aria-hidden={decorative || undefined}>
     {posters.length ? posters.map((item) => <img key={item.poster_url} src={item.poster_url} alt={decorative ? '' : item.title}
       decoding="async" loading={decorative ? 'eager' : 'lazy'} onError={(event) => { event.currentTarget.hidden = true; }} />)
@@ -31,7 +33,7 @@ export function Bars({ rows, onSelect, limit = 10, chronological = false }) {
   </div>;
 }
 
-const colours = ['#f3b873', '#df806b', '#9db596', '#a7a2d3', '#80b5c1'];
+const colours = ['#6f432f', '#a16c50', '#c59b7c', '#897665', '#d9c4ad'];
 
 export function Donut({ rows, onSelect }) {
   const total = rows.reduce((sum, entry) => sum + entry.value, 0);
@@ -69,7 +71,7 @@ function loadPoster(url) {
   });
 }
 
-export function Yearbook({ model, club, onBack, sample }) {
+export function Yearbook({ model, club, onBack, onFinish, sample }) {
   const subjects = [
     { id: 'club', title: club.name, metrics: model.metrics },
     ...model.people.filter((person) => person.hasCatalogue).map((person) => ({ id: person.id, title: person.name, metrics: person.metrics })),
@@ -106,18 +108,15 @@ export function Yearbook({ model, club, onBack, sample }) {
       canvas.height = layout === 'landscape' ? 960 : layout === 'square' ? 1440 : 1300;
       const ctx = canvas.getContext('2d');
       const { width, height } = canvas;
-      const gradient = ctx.createLinearGradient(0, 0, width, height);
-      gradient.addColorStop(0, '#17100f');
-      gradient.addColorStop(.55, '#502522');
-      gradient.addColorStop(1, '#261714');
-      ctx.fillStyle = gradient;
+      ctx.fillStyle = '#f7f1e7';
       ctx.fillRect(0, 0, width, height);
-      ctx.strokeStyle = '#bd8854';
+      ctx.strokeStyle = '#c8ad95';
+      ctx.lineWidth = 2;
       ctx.strokeRect(30, 30, width - 60, height - 60);
-      ctx.fillStyle = '#e7b881';
+      ctx.fillStyle = '#6f432f';
       ctx.font = 'bold 20px system-ui';
       ctx.fillText('KIT MEDIA ROOM  /  WRAPPED 2026', 66, 90, width - 132);
-      ctx.fillStyle = '#fff0cd';
+      ctx.fillStyle = '#6f432f';
       ctx.font = '72px Georgia';
       ctx.fillText(bookTitle, 66, 180, width - 132);
       ctx.font = '34px Georgia';
@@ -130,10 +129,10 @@ export function Yearbook({ model, club, onBack, sample }) {
       metrics.forEach((row, index) => {
         const x = 66 + index % columns * columnWidth;
         const y = 340 + Math.floor(index / columns) * rowHeight;
-        ctx.fillStyle = '#fcda9b';
+        ctx.fillStyle = '#6f432f';
         ctx.font = '50px Georgia';
         ctx.fillText(row.text || wrappedValue(row.value, row.unit), x, y, columnWidth - 24);
-        ctx.fillStyle = '#f9e8cf';
+        ctx.fillStyle = '#352a22';
         ctx.font = '22px system-ui';
         ctx.fillText(row.label, x, y + 38, columnWidth - 24);
         if (row.coverage) {
@@ -155,7 +154,7 @@ export function Yearbook({ model, club, onBack, sample }) {
         ctx.drawImage(poster, x + (posterWidth - poster.width * scale) / 2, y + (stripHeight - poster.height * scale) / 2, poster.width * scale, poster.height * scale);
         ctx.restore();
       });
-      ctx.fillStyle = '#e7b881';
+      ctx.fillStyle = '#6f432f';
       ctx.font = '18px system-ui';
       ctx.fillText(sample ? 'SAMPLE EDITION  •  FICTIONAL DATA' : 'FOUNDING YEAR  •  LIVE EDITION', 66, height - 55);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
@@ -176,7 +175,7 @@ export function Yearbook({ model, club, onBack, sample }) {
 
   return <div className={'wrapped-inner wrapped-yearbook' + (clean ? ' is-clean' : '')} onKeyDown={escapeClean}>
     <div className="wrapped-yearbook-tools">
-      <button data-wrapped-focus type="button" onClick={onBack}>← Wrapped</button>
+      <div className="wrapped-section-nav"><button data-wrapped-focus type="button" onClick={onBack}>← Behind the Numbers</button><button className="wrapped-gold" type="button" onClick={onFinish}>Finish Wrapped</button></div>
       <h2>The Yearbook</h2>
       <div className="wrapped-controls">
         <label>Edition<select aria-label="Edition" value={subjectId} onChange={(event) => setSubjectId(event.target.value)}>{subjects.map((entry) =>

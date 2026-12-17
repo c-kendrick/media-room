@@ -73,9 +73,9 @@ export function AccountPreferences({ preferences, features, Button, onClose }) {
                 onClick={() => void preferences.save({ new_item_placement: value }).catch(() => {})}>{label}</Button>)}
           </fieldset>}
           {features.enabled('date_logged_prompt') && <label className="home-feature-row preference-check">
+            <b>Prompt for Date Logged</b>
             <input type="checkbox" checked={preferences.value.prompt_for_logged_date} disabled={preferences.busy}
               onChange={(event) => void preferences.save({ prompt_for_logged_date: event.target.checked }).catch(() => {})} />
-            <b>Prompt for Date Logged</b>
           </label>}
         </div>}
       </div>

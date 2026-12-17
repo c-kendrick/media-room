@@ -20,7 +20,7 @@ The migration seeds the confirmed shelf UUIDs for Kit’s Film Log (2023–2026)
 
 From the Wrapped landing page, administrators can open **Configuration** to inspect or correct shelf classifications. A missing source remains missing. Use the unclassified shelf filter to add a source after confirming its meaning. Ratings and reactions come from personal ratings and active reaction records. Release year, item creation year and a source shelf’s viewing year describe distinct facts. Film durations use available runtimes and disclose coverage. Show and game runtimes do not stand in for complete engagement.
 
-The browser requests the scoped statistical input only when Wrapped opens. Each opening creates one in-memory edition shared by the experiences. The same database permission checks and catalogue identity rules apply to the inputs. Opening Wrapped never writes to the catalogue. Exported PNGs use browser-permitted poster artwork and retain the figures if a poster host rejects the image export request.
+Start Wrapped begins a single sequence through Your Year, the Club’s Year, Behind the Numbers and the Yearbook. Use the chapter selector to revisit a presentation chapter or start the club’s Premiere Night, and Auto play to advance hands-free. The browser requests the scoped statistical input only when Wrapped opens. Each opening creates one in-memory edition shared by the experiences. The same database permission checks and catalogue identity rules apply to the inputs. Opening Wrapped never writes to the catalogue. Exported PNGs use browser-permitted poster artwork and retain the figures if a poster host rejects the image export request.
 
 ## Phase 2B · Annual preservation
 

@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { LoggedDateField } from './LoggedDateField.jsx';
-import { normalizeLoggedDate, todayLoggedDate } from './logged-date.js';
+import { normalizeLoggedDate } from './logged-date.js';
 
 export default function LoggedDatePrompt({ item, shelf, Button, onAnswer }) {
   const [value, setValue] = useState(item.logged_on || '');
-  const [version, setVersion] = useState(0);
   const [hide, setHide] = useState(false);
   const root = useRef(null);
   useEffect(() => {
@@ -23,8 +22,7 @@ export default function LoggedDatePrompt({ item, shelf, Button, onAnswer }) {
         <h2 id="date-prompt-title">Date Logged</h2>
         <p>Add or confirm the date for <b>{item.title}</b> on {shelf.name}.</p>
         <form onSubmit={(event) => { event.preventDefault(); if (date) onAnswer({ date, hide }); }}>
-          <LoggedDateField key={version} value={value} onChange={setValue} />
-          <Button className="quiet-button" type="button" onClick={() => { setValue(todayLoggedDate()); setVersion((n) => n + 1); }}>Today</Button>
+          <LoggedDateField value={value} onChange={setValue} />
           <label className="preference-check"><input type="checkbox" checked={hide} onChange={(event) => setHide(event.target.checked)} />Do not show again</label>
           <div className="account-actions">
             <Button type="submit" disabled={!date}>Confirm</Button>

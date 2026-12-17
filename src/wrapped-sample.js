@@ -2,9 +2,8 @@ const genres = ['Drama', 'Comedy', 'Mystery', 'Adventure', 'Science Fiction', 'H
 const prefixes = ['Neon', 'The Last', 'Midnight', 'A Map of', 'Thirteen', 'Wild', 'The Glass', 'After the'];
 const nouns = ['Signal', 'Observatory', 'Orchard', 'Harbour', 'Moon', 'Archives', 'Receipts', 'Letters', 'City', 'Transmission', 'Garden', 'Cinema'];
 const palettes = [
-  ['#181e3b', '#628ca5', '#f5cf91'], ['#241815', '#ad4b37', '#ffe4af'], ['#282839', '#815b8b', '#ffcca0'],
-  ['#172a28', '#4a8473', '#fff0bd'], ['#352236', '#a55b6b', '#ffd3a6'], ['#282534', '#625cb0', '#f1bfd2'],
-  ['#242627', '#ae7e38', '#fce2af'], ['#191e2d', '#41768a', '#f7c988'],
+  ['#eadbc5', '#704b36'], ['#e9e2d4', '#625850'], ['#e2d5c6', '#8b4d3e'],
+  ['#e2e1d5', '#555f50'], ['#ecddcd', '#896247'], ['#ddd8cd', '#5d5346'],
 ];
 const sampleMembers = ['Admin', 'Morgan Vale', 'Riley Quill', 'Alex Vesper'].map((name, index) => ({ id: 'sample-member-' + index, name }));
 
@@ -20,41 +19,56 @@ function makePoster(title, colours, random) {
   canvas.height = 330;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const [dark, colour, light] = colours;
-  const glow = ctx.createRadialGradient(123, 122, 3, 108, 154, 235);
-  glow.addColorStop(0, colour);
-  glow.addColorStop(1, dark);
-  ctx.fillStyle = glow;
+  const [paper, ink] = colours;
+  ctx.fillStyle = paper;
   ctx.fillRect(0, 0, 220, 330);
-  ctx.strokeStyle = light;
-  ctx.globalAlpha = .4;
-  const horizon = 150 + Math.floor(random() * 75);
-  for (let index = 0; index < 11; index += 1) {
-    const y = horizon + index * index * .85;
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(10, 10, 200, 310);
+  const centre = 76 + random() * 57;
+  const radius = 31 + random() * 29;
+  const motif = Math.floor(random() * 4);
+  if (motif === 0) {
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(220, y);
+    ctx.arc(centre, 121, radius, 0, 2 * Math.PI);
     ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(24, 176);
+    ctx.lineTo(80, 139);
+    ctx.lineTo(138, 185);
+    ctx.lineTo(196, 151);
+    ctx.stroke();
+  } else if (motif === 1) {
+    for (let row = 0; row < 5; row += 1) {
+      for (let column = 0; column < 6; column += 1) {
+        ctx.fillRect(34 + column * 28, 70 + row * 28, (column + row) % 3 + 1, (column + row) % 3 + 1);
+      }
+    }
+    ctx.strokeRect(37, 77, 145, 96);
+  } else if (motif === 2) {
+    for (let arch = 0; arch < 3; arch += 1) {
+      ctx.beginPath();
+      const x = 50 + arch * 59;
+      ctx.moveTo(x - 22, 172);
+      ctx.lineTo(x - 22, 105);
+      ctx.arc(x, 105, 22, Math.PI, 0);
+      ctx.lineTo(x + 22, 172);
+      ctx.stroke();
+    }
+  } else {
+    for (let ring = 0; ring < 5; ring += 1) {
+      ctx.beginPath();
+      ctx.ellipse(110, 127, 18 + 13 * ring, 10 + 7 * ring, -Math.PI / 4, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
   }
-  ctx.globalAlpha = .8;
-  ctx.beginPath();
-  ctx.arc(77 + random() * 69, horizon - 50, 28 + random() * 33, 0, 2 * Math.PI);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(8, horizon + 45);
-  ctx.lineTo(83, horizon - 15);
-  ctx.lineTo(121, horizon + 21);
-  ctx.lineTo(147, horizon - 4);
-  ctx.lineTo(211, horizon + 43);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = dark;
-  ctx.fillRect(0, 252, 220, 78);
-  ctx.fillStyle = light;
-  ctx.font = 'bold 9px system-ui';
-  ctx.fillText('FICTIONAL FILM SOCIETY', 13, 274, 194);
-  ctx.font = '24px Georgia';
-  ctx.fillText(title, 13, 306, 194);
+  ctx.fillRect(24, 191, 172, 1);
+  ctx.fillRect(24, 237, 32, 1);
+  ctx.font = '25px Georgia';
+  ctx.fillText(title, 24, 270, 172);
+  ctx.font = '9px system-ui';
+  ctx.fillText('FICTIONAL FILM SOCIETY', 24, 295, 172);
   return canvas.toDataURL('image/webp', .78);
 }
 
