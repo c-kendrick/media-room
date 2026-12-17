@@ -44,7 +44,7 @@ import {
 } from 'lucide-react';
 import { loadMediaSnapshot } from './data.js';
 import { appSiteUrl, consumeRecoverySessionFromUrl, loadAuthenticatedAccount, registerWithPassword, requestPasswordRecovery, signInWithPassword, signOut, signupRateLimitDetails, updateDisplayName, updatePassword } from './auth.js';
-import { loadCollectionLibraries, loadCompatibleShelves, loadLibraryDeletionImpact, loadMediaDetails, loadPublicCollections, loadSectionDetails, mergeSectionSnapshot } from './supabase-data.js';
+import { loadCollectionLibraries, loadCollectionsLibraries, loadCompatibleShelves, loadLibraryDeletionImpact, loadMediaDetails, loadPublicCollections, loadSectionDetails, mergeSectionSnapshot } from './supabase-data.js';
 import { bulkImportMedia, chooseDetailCandidate, choosePosterCandidate, copyShelfToLibrary, createCollaborativeShelfItem, createLibrary, createMediaOnShelves, createShelf, deleteShelf, enrichSectionDetails, enrichSectionPosters, importCollectionBackup, moveMediaToShelf, moveShelfToLibrary, permanentlyDeleteLibrary, permanentlyDeleteMedia, replaceMediaShelfMemberships, reorderCollectionLibraries, reorderCollections, reorderLibraryShelves, reorderMainWatchlist, reorderShelfMedia, searchDetailCandidates, searchDraftEnrichment, searchPosterCandidates, setMediaDeleted, setMediaStarRating, updateLibrary, updateMediaItem, updateShelf } from './media-write.js';
 import { enrichmentCooldownRemaining, formatEnrichmentCooldown } from './enrichment-cooldown.js';
 import { approveProfile, createClub, deactivateProfile, deleteClub, listClubs, listProfiles, rejectProfile, renameClub, restoreProfile, setUserClubs } from './admin.js';
@@ -97,6 +97,7 @@ import {
   watchlistRequestMessage,
 } from './watchlist-requests.js';
 import { bulkImportTerminology, copiedShelfName, filmLibrary, libraryDefaults, libraryMemoryKey, libraryTypeLabel, LIBRARY_TYPE_DETAILS, LIBRARY_TYPES, sortLibraries, validateLibraryDraft } from './library-system.js';
+import { readRecentLibraryIds, recordRecentLibrary, resolveRecentLibraries, SHOW_RECENT_LIBRARIES_ON_MOBILE } from './recent-libraries.js';
 
 function cls(...values) {
   return values.filter(Boolean).join(' ');
@@ -637,6 +638,8 @@ export default function App({ tv = false } = {}) {
   const [fightClubPrompt, setFightClubPrompt] = useState(null);
   const [collections, setCollections] = useState([]);
   const [collectionsReadyFor, setCollectionsReadyFor] = useState(null);
+  const [collectionLibrariesById, setCollectionLibrariesById] = useState({});
+  const [recentLibrariesByCollection, setRecentLibrariesByCollection] = useState({});
   const [ownCollection, setOwnCollection] = useState(null);
   const [importDraft, setImportDraft] = useState(null);
   const [draggedCollectionId, setDraggedCollectionId] = useState(null);
@@ -804,6 +807,65 @@ export default function App({ tv = false } = {}) {
     : undefined;
   const mainWatchlistScopeKey = mainWatchlistOwnerIds ? [...mainWatchlistOwnerIds].sort().join(',') : 'all';
   const mainWatchlistCacheScope = `main-watchlist:${mainWatchlistScopeKey}`;
+  const displayedCollectionIdsKey = displayedCollections.map((collection) => collection.id).join(',');
+
+  const sameIdList = (left = [], right = []) => left.length === right.length && left.every((id, index) => id === right[index]);
+  const recordRecentLibraryVisit = (targetCollectionId, libraryId) => {
+    if (tv || sharedMode || !targetCollectionId || targetCollectionId === MAIN_WATCHLIST_ID || !libraryId) return;
+    const next = recordRecentLibrary(accountScope, targetCollectionId, libraryId);
+    setRecentLibrariesByCollection((current) => {
+      if (sameIdList(current[targetCollectionId], next)) return current;
+      return { ...current, [targetCollectionId]: next };
+    });
+  };
+
+  useEffect(() => {
+    if (tv || sharedMode || !displayedCollectionIdsKey) {
+      setRecentLibrariesByCollection({});
+      return;
+    }
+    const ids = displayedCollectionIdsKey.split(',').filter(Boolean);
+    setRecentLibrariesByCollection(Object.fromEntries(ids.map((id) => [id, readRecentLibraryIds(accountScope, id)])));
+  }, [tv, sharedMode, accountScope, displayedCollectionIdsKey]);
+
+  useEffect(() => {
+    if (tv || sharedMode || !displayedCollectionIdsKey) {
+      setCollectionLibrariesById({});
+      return undefined;
+    }
+    if (collectionsReadyFor !== accountScope) return undefined;
+    let cancelled = false;
+    const ids = displayedCollectionIdsKey.split(',').filter(Boolean);
+    loadCollectionsLibraries({ collectionIds: ids, fresh: true, accessToken })
+      .then((grouped) => {
+        if (cancelled) return;
+        setCollectionLibrariesById((current) => {
+          const next = { ...current, ...grouped };
+          const activeData = dataRef.current;
+          if (activeData?.collectionId && !activeData.mainWatchlist && activeData.libraries?.length) {
+            next[activeData.collectionId] = activeData.libraries.filter((library) => !library.deleted_at);
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        // Keep any currently loaded collection libraries; sidebar falls back cleanly without breaking navigation.
+      });
+    return () => { cancelled = true; };
+  }, [tv, sharedMode, accountScope, accessToken, collectionsReadyFor, displayedCollectionIdsKey]);
+
+  useEffect(() => {
+    if (tv || sharedMode || !data?.collectionId || data.mainWatchlist || !data.libraries?.length) return;
+    const liveLibraries = data.libraries.filter((library) => !library.deleted_at);
+    setCollectionLibrariesById((current) => ({ ...current, [data.collectionId]: liveLibraries }));
+  }, [tv, sharedMode, data?.collectionId, data?.mainWatchlist, data?.libraries]);
+
+  useEffect(() => {
+    if (tv || sharedMode || data?.storage !== 'supabase' || !data?.collectionId || data.mainWatchlist || !data?.selectedLibrary?.id) return;
+    const activeLibrary = data.libraries?.find((library) => library.id === data.selectedLibrary.id && !library.deleted_at);
+    if (!activeLibrary) return;
+    recordRecentLibraryVisit(data.collectionId, activeLibrary.id);
+  }, [tv, sharedMode, accountScope, data?.storage, data?.collectionId, data?.mainWatchlist, data?.selectedLibrary?.id, data?.libraries]);
 
   const cacheSnapshot = (snapshot, requestedCollectionId = null) => {
     if (snapshot?.collectionId) {
@@ -928,11 +990,14 @@ export default function App({ tv = false } = {}) {
           (initialLibraryId ? memory?.loadedLibraries?.includes(initialLibraryId) : memory?.loadedSections?.includes(initialSection))
           || (targetCollectionId === MAIN_WATCHLIST_ID && memory?.mainWatchlist)
         )) {
-          dataRef.current = memory;
-          setData(memory);
+          const memorySelected = targetCollectionId !== MAIN_WATCHLIST_ID && initialLibraryId
+            ? selectLibrarySnapshot(memory, initialLibraryId)
+            : memory;
+          dataRef.current = memorySelected;
+          setData(memorySelected);
           setLoading(false);
           setCollectionLoading(false);
-          restoredCache = { snapshot: memory, stale: false };
+          restoredCache = { snapshot: memorySelected, stale: false };
         } else {
           const cached = await readCachedSection({
             accountScope,
@@ -942,9 +1007,12 @@ export default function App({ tv = false } = {}) {
             scope: targetCollectionId === MAIN_WATCHLIST_ID ? mainWatchlistCacheScope : 'collection',
           });
           if (cached?.snapshot) {
-            const hydrated = targetCollectionId === MAIN_WATCHLIST_ID
+            const hydratedBase = targetCollectionId === MAIN_WATCHLIST_ID
               ? applyPendingLoves(cached.snapshot)
               : mergeLoadedSection(targetCollectionId, cached.snapshot, { fromCache: true });
+            const hydrated = targetCollectionId !== MAIN_WATCHLIST_ID && initialLibraryId
+              ? selectLibrarySnapshot(hydratedBase, initialLibraryId)
+              : hydratedBase;
             if (targetCollectionId === MAIN_WATCHLIST_ID) {
               snapshotCache.current.set(targetCollectionId, hydrated);
               mainWatchlistMemoryScope.current = mainWatchlistScopeKey;
@@ -1295,12 +1363,27 @@ export default function App({ tv = false } = {}) {
     void prepareCollection({ details: true }).catch(() => setToast('Some collection search details could not be loaded.'));
   };
 
-  const selectCollection = (nextCollectionId, { userInitiated = true, historyMode = userInitiated ? 'push' : 'none' } = {}) => {
-    if (nextCollectionId === collectionIdRef.current || nextCollectionId === dataRef.current?.collectionId) return;
+  const selectCollection = (nextCollectionId, { userInitiated = true, historyMode = userInitiated ? 'push' : 'none', libraryId = null } = {}) => {
+    const requestedLibraryId = nextCollectionId === MAIN_WATCHLIST_ID ? '' : (libraryId || '');
+    if (nextCollectionId === collectionIdRef.current || nextCollectionId === dataRef.current?.collectionId) {
+      if (requestedLibraryId && nextCollectionId !== MAIN_WATCHLIST_ID) {
+        if (!tv && !sharedMode) recordRecentLibraryVisit(nextCollectionId, requestedLibraryId);
+        setMobileNav(false);
+        if (requestedLibraryId !== dataRef.current?.selectedLibrary?.id) {
+          void loadLibrary(requestedLibraryId, { collection: nextCollectionId, navigate: historyMode !== 'none' })
+            .catch(() => setToast('That library could not be loaded.'));
+        }
+      } else {
+        setMobileNav(false);
+      }
+      return;
+    }
     if (userInitiated) {
       userSelectedCollection.current = true;
       rememberedSection.current = 'screen';
-      rememberedLibrary.current = nextCollectionId === MAIN_WATCHLIST_ID ? '' : readLastLibrary(nextCollectionId);
+      rememberedLibrary.current = nextCollectionId === MAIN_WATCHLIST_ID ? '' : (requestedLibraryId || readLastLibrary(nextCollectionId));
+      if (!sharedMode && requestedLibraryId) writeLastLibrary(nextCollectionId, requestedLibraryId);
+      if (!tv && !sharedMode && requestedLibraryId) recordRecentLibraryVisit(nextCollectionId, requestedLibraryId);
       if (!sharedMode) writeLastPage(tv ? `tv:${accountScope}` : account?.profile?.id, nextCollectionId, 'screen');
     }
     const cached = nextCollectionId === MAIN_WATCHLIST_ID && mainWatchlistMemoryScope.current !== mainWatchlistScopeKey
@@ -1332,10 +1415,19 @@ export default function App({ tv = false } = {}) {
     setSelectedMediaOriginShelfId(null);
     setLogItem(null);
     setError('');
-    const immediate = cached || collectionShell(navigationCollection, rememberedSection.current);
+    const targetLibraryId = nextCollectionId === MAIN_WATCHLIST_ID ? '' : (rememberedLibrary.current || readLastLibrary(nextCollectionId));
+    const cachedSelected = cached && nextCollectionId !== MAIN_WATCHLIST_ID && targetLibraryId
+      ? selectLibrarySnapshot(cached, targetLibraryId)
+      : cached;
+    const cachedLibraryReady = Boolean(cached && (
+      nextCollectionId === MAIN_WATCHLIST_ID
+      || (targetLibraryId ? cached.loadedLibraries?.includes(targetLibraryId) : cached.loadedSections?.includes(rememberedSection.current))
+    ));
+    const immediate = cachedSelected || collectionShell(navigationCollection, rememberedSection.current);
     dataRef.current = immediate;
     setData(immediate);
     setCollectionLoading(!cached);
+    if (cached && !cachedLibraryReady) setCollectionLoading(true);
     setMobileNav(false);
   };
 
@@ -1397,6 +1489,8 @@ export default function App({ tv = false } = {}) {
     sectionDetailRequests.current.clear();
     detailRequests.current.clear();
     setLibraryLoadStates({});
+    setCollectionLibrariesById({});
+    setRecentLibrariesByCollection({});
     if (landingApplied) {
       dataRef.current = null;
       setData(null);
@@ -2255,32 +2349,55 @@ export default function App({ tv = false } = {}) {
             const dropMarker = collectionDropTarget === collection.id && draggedCollectionIndex !== index
               ? draggedCollectionIndex < index ? 'drop-after' : 'drop-before'
               : '';
-            return <div className={cls('collection-nav-entry', dropMarker)} key={collection.id}
-              onDragOver={(event) => {
-                if (!isAdmin || !draggedCollectionId || savingCollectionOrder) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                setCollectionDropTarget(collection.id);
-              }}
-              onDragLeave={(event) => {
-                if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-                setCollectionDropTarget((target) => target === collection.id ? null : target);
-              }}
-              onDrop={(event) => {
-                if (!draggedCollectionId) return;
-                event.preventDefault();
-                void moveCollection(draggedCollectionId, collection.id);
-                clearCollectionDrag();
-              }}>
-              <button draggable={isAdmin && !savingCollectionOrder} className={collection.id === (collectionId || data?.collectionId) ? 'active' : ''} onClick={() => selectCollection(collection.id)} onDragStart={(event) => {
-                if (!isAdmin || savingCollectionOrder) return;
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', collection.id);
-                setDraggedCollectionId(collection.id);
-              }} onDragEnd={clearCollectionDrag}>
-                <UserAvatar person={collectionOwnerIdentity(collection, userHub?.users, account?.profile)} size="nav" /><span>{collection.title}</span>
-              </button>
-              {isAdmin && <OrderButtons label={collection.title} canMoveUp={index > 0} canMoveDown={index < displayedCollections.length - 1} disabled={savingCollectionOrder} onMove={(direction) => moveCollection(collection.id, displayedCollections[index + direction].id)} />}
+            const isActiveCollection = collection.id === (collectionId || data?.collectionId);
+            const activeLibraryId = isActiveCollection ? data?.selectedLibrary?.id : null;
+            const accessibleLibraries = collectionLibrariesById[collection.id]
+              || (data?.collectionId === collection.id && !data?.mainWatchlist ? data.libraries : []);
+            const recentLibraries = resolveRecentLibraries(
+              accessibleLibraries,
+              recentLibrariesByCollection[collection.id] || [],
+            );
+            return <div className="collection-nav-group" key={collection.id}>
+              <div className={cls('collection-nav-entry', dropMarker)}
+                onDragOver={(event) => {
+                  if (!isAdmin || !draggedCollectionId || savingCollectionOrder) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  setCollectionDropTarget(collection.id);
+                }}
+                onDragLeave={(event) => {
+                  if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                  setCollectionDropTarget((target) => target === collection.id ? null : target);
+                }}
+                onDrop={(event) => {
+                  if (!draggedCollectionId) return;
+                  event.preventDefault();
+                  void moveCollection(draggedCollectionId, collection.id);
+                  clearCollectionDrag();
+                }}>
+                <button draggable={isAdmin && !savingCollectionOrder} className={isActiveCollection ? 'active' : ''} onClick={() => selectCollection(collection.id)} onDragStart={(event) => {
+                  if (!isAdmin || savingCollectionOrder) return;
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', collection.id);
+                  setDraggedCollectionId(collection.id);
+                }} onDragEnd={clearCollectionDrag}>
+                  <UserAvatar person={collectionOwnerIdentity(collection, userHub?.users, account?.profile)} size="nav" /><span>{collection.title}</span>
+                </button>
+                {isAdmin && <OrderButtons label={collection.title} canMoveUp={index > 0} canMoveDown={index < displayedCollections.length - 1} disabled={savingCollectionOrder} onMove={(direction) => moveCollection(collection.id, displayedCollections[index + direction].id)} />}
+              </div>
+              {recentLibraries.length > 0 && <div className={cls('collection-nav-sublinks', !SHOW_RECENT_LIBRARIES_ON_MOBILE && 'desktop-only')} role="group" aria-label={`Recent libraries in ${collection.title}`}>
+                {recentLibraries.map((library) => {
+                  const isCurrentLibrary = isActiveCollection && activeLibraryId === library.id;
+                  return <button
+                    key={library.id}
+                    type="button"
+                    className={cls('collection-nav-sublink', isCurrentLibrary && 'is-current')}
+                    aria-current={isCurrentLibrary ? 'page' : undefined}
+                    title={`${library.name} — ${collection.title}`}
+                    onClick={() => selectCollection(collection.id, { libraryId: library.id })}
+                  ><span>{library.name}</span></button>;
+                })}
+              </div>}
             </div>;
           })}
         </nav>}
@@ -2733,6 +2850,15 @@ function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, p
   }, [enrichmentCoolingDown, posterRetryUntil, detailsRetryUntil]);
 
   const currentLibrary = data.selectedLibrary || null;
+  const previousLibraryIdRef = useRef(currentLibrary?.id || null);
+  useEffect(() => {
+    const nextLibraryId = currentLibrary?.id || null;
+    if (previousLibraryIdRef.current && nextLibraryId && previousLibraryIdRef.current !== nextLibraryId) {
+      setQuery('');
+      clearAdvancedFilters();
+    }
+    previousLibraryIdRef.current = nextLibraryId;
+  }, [currentLibrary?.id]);
   useEffect(() => {
     if (!currentLibrary?.type) return;
     setSection(currentLibrary.type);

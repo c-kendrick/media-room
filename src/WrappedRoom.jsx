@@ -6,6 +6,13 @@ import { Bars, Columns, Coverage, Donut, GenreTiles, Leaderboard, RatingsHistogr
 import { Presentation, ProgrammeHero } from './WrappedPresentation.jsx';
 import { clubScenes, distinctTitles, personalScenes, selectArtwork, viewMetric } from './wrapped-programme.js';
 import WrappedConfiguration from './WrappedConfiguration.jsx';
+import {
+  evaluateWrappedSwipe,
+  isWrappedMobileSwipeViewport,
+  lockWrappedSwipeAxis,
+  resolveWrappedSwipeStep,
+  shouldIgnoreWrappedSwipeTarget,
+} from './wrapped-swipe.js';
 import './wrapped-room.css';
 
 const chapters = [
@@ -56,7 +63,7 @@ function metricScope(row, group) {
   return (prefixes[group] || []).some((prefix) => row.id.startsWith(prefix + '.'));
 }
 
-function Explorer({ model, club, onContinue, showTitles }) {
+function Explorer({ model, club, onContinue, showTitles, swipeDirection = null }) {
   const [subjectId, setSubjectId] = useState('club');
   const [group, setGroup] = useState('collection');
   const [sort, setSort] = useState('value');
@@ -77,7 +84,7 @@ function Explorer({ model, club, onContinue, showTitles }) {
     .sort((a, b) => sort === 'name' ? a.label.localeCompare(b.label) : (b.value ?? -1) - (a.value ?? -1) || a.label.localeCompare(b.label));
   const average = model.averages[comparisonId];
   const histories = (subject ? [subject] : model.people).filter((person) => person.history.length);
-  return <div className="wrapped-inner wrapped-explorer">
+  return <div className="wrapped-inner wrapped-explorer" data-swipe-direction={swipeDirection || undefined}>
     <h2 className="wrapped-sr-only">Behind the Numbers</h2>
     <div className="wrapped-explorer-toolbar">
       <div className="wrapped-explorer-topics" role="group" aria-label="Statistic categories">
@@ -177,10 +184,12 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
   const scope = useRef(null);
   const shelfTrigger = useRef(null);
   const detailTrigger = useRef(null);
+  const swipeGesture = useRef(null);
   const [view, setView] = useState(archive ? 'archive' : 'landing');
   const [editionYear, setEditionYear] = useState(null);
   const [archiveEditions, setArchiveEditions] = useState(null);
   const [positions, setPositions] = useState({ personal: 0, club: 0 });
+  const [swipeTransition, setSwipeTransition] = useState(null);
   const [selection, setSelection] = useState(null);
   const [detail, setDetail] = useState(null);
   const [clean, setClean] = useState(false);
@@ -204,12 +213,17 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
   const viewerRatings = useMemo(() => new Map(result?.people.find((person) => person.id === result.personal?.id)
     ?.rated.map((item) => [item.work, item.star_rating])), [result]);
   const cover = useMemo(() => selectArtwork(result?.works ?? [], 6), [result]);
-  const openChapter = setView;
+  const openChapter = (nextView) => {
+    setSwipeTransition(null);
+    setView(nextView);
+  };
   const changeScene = (index) => {
+    setSwipeTransition(null);
     setPositions((all) => ({ ...all, [view]: index }));
     root.current?.scrollTo(0, 0);
   };
   const selectEdition = (nextYear) => {
+    setSwipeTransition(null);
     setError(false);
     setFinalizing(false);
     setResult(null);
@@ -227,9 +241,83 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
       setResult(null);
       setRevision((value) => value + 1);
     }
+    setSwipeTransition(null);
     setView('landing');
   };
-  const start = () => { setPositions({ personal: 0, club: 0 }); setView('personal'); };
+  const start = () => { setSwipeTransition(null); setPositions({ personal: 0, club: 0 }); setView('personal'); };
+  const handleTouchStart = (event) => {
+    if (!isWrappedMobileSwipeViewport() || !chapter || !result || clean || selection || detail) {
+      swipeGesture.current = null;
+      return;
+    }
+    if (event.touches.length !== 1 || shouldIgnoreWrappedSwipeTarget(event.target, root.current)) {
+      swipeGesture.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    swipeGesture.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      lastX: touch.clientX,
+      lastY: touch.clientY,
+      lockedAxis: null,
+      cancelled: false,
+    };
+  };
+  const handleTouchMove = (event) => {
+    const gesture = swipeGesture.current;
+    if (!gesture || gesture.cancelled) return;
+    if (event.touches.length !== 1) {
+      gesture.cancelled = true;
+      return;
+    }
+    const touch = event.touches[0];
+    gesture.lastX = touch.clientX;
+    gesture.lastY = touch.clientY;
+    if (gesture.lockedAxis === null) {
+      gesture.lockedAxis = lockWrappedSwipeAxis(touch.clientX - gesture.startX, touch.clientY - gesture.startY);
+    }
+    if (gesture.lockedAxis === 'horizontal' && event.cancelable) {
+      event.preventDefault();
+    }
+  };
+  const handleTouchEnd = (event) => {
+    const gesture = swipeGesture.current;
+    swipeGesture.current = null;
+    if (!gesture || gesture.cancelled || gesture.lockedAxis === 'vertical') return;
+    if (!chapter || !result || clean || selection || detail) return;
+    const touch = event.changedTouches?.[0];
+    const endX = touch ? touch.clientX : gesture.lastX;
+    const endY = touch ? touch.clientY : gesture.lastY;
+    const direction = evaluateWrappedSwipe({
+      dx: endX - gesture.startX,
+      dy: endY - gesture.startY,
+      lockedAxis: gesture.lockedAxis,
+    });
+    if (!direction) return;
+    const step = resolveWrappedSwipeStep({
+      view,
+      positions,
+      sceneCounts: {
+        personal: scenes?.personal?.length ?? 0,
+        club: scenes?.club?.length ?? 0,
+        explorer: 0,
+        yearbook: 0,
+      },
+    }, direction);
+    if (!step) return;
+    setSwipeTransition((current) => ({ direction, id: (current?.id || 0) + 1 }));
+    if (step.position != null) {
+      setPositions((all) => ({ ...all, [step.view]: step.position }));
+    }
+    if (step.view !== view) {
+      setView(step.view);
+    }
+    root.current?.scrollTo(0, 0);
+  };
+  const handleTouchCancel = () => {
+    swipeGesture.current = null;
+  };
   const showTitles = (label, titles, trigger) => {
     const works = distinctTitles(titles);
     if (!works.length) return;
@@ -243,6 +331,13 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
     setDetail({ ...item, archived: historical, editionYear: year, reactionControl: { currentUserId: result?.personal?.id } });
   };
   const posterProps = { PosterImage, onOpen: openDetails, viewerId: result?.personal?.id };
+
+  useEffect(() => {
+    const node = root.current;
+    if (!node) return undefined;
+    node.addEventListener('touchmove', handleTouchMove, { passive: false });
+    return () => node.removeEventListener('touchmove', handleTouchMove);
+  }, []);
 
   useEffect(() => {
     if (!archive || editionYear != null) return;
@@ -334,7 +429,8 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
     setError(false);
     setRevision((value) => value + 1);
   };
-  return <section ref={root} className="wrapped-room" role="dialog" aria-modal="true" aria-label={view === 'archive' ? 'Wrapped Archive' : 'Media Room Wrapped ' + year}>
+  return <section ref={root} className="wrapped-room" role="dialog" aria-modal="true" aria-label={view === 'archive' ? 'Wrapped Archive' : 'Media Room Wrapped ' + year}
+    onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} onTouchCancel={handleTouchCancel}>
     <div inert={Boolean(selection || detail)}>
       {view === 'archive' && <>
         <header className="wrapped-masthead">
@@ -396,12 +492,12 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
           <div className="wrapped-chapter-brand">Wrapped <em>{year}</em>{sample && <small>Sample edition</small>}</div>
         </div>
       </header>}
-      {currentScenes && <Presentation key={view} scene={currentScenes[position]} position={position}
+      {currentScenes && <Presentation key={view} scene={currentScenes[position]} position={position} swipeDirection={swipeTransition?.direction || null}
         onSelect={showTitles} posterProps={posterProps} Shelf={Shelf} viewerRatings={view === 'club' ? viewerRatings : null} />}
-      {result && view === 'explorer' && <Explorer model={result} club={displayClub}
+      {result && view === 'explorer' && <Explorer model={result} club={displayClub} swipeDirection={swipeTransition?.direction || null}
         onContinue={() => openChapter('yearbook')} showTitles={showTitles} />}
       {result && view === 'yearbook' && <Yearbook model={result} club={displayClub} sample={sample} clean={clean} setClean={setClean}
-        showTitles={showTitles} onFinish={onClose} />}
+        swipeDirection={swipeTransition?.direction || null} showTitles={showTitles} onFinish={onClose} />}
     </div>
     {selection && <div className="wrapped-shelf-layer" ref={detail ? null : scope} inert={Boolean(detail)}
       onClick={(event) => { if (event.target === event.currentTarget) closeTitles(); }}>

@@ -264,7 +264,7 @@ async function renderYearbookImage({ layout, title, theme, isAwards, year, rows,
   return { blob, missingArtwork: posters.some((poster) => !poster) };
 }
 
-export function Yearbook({ model, club, onFinish, clean, setClean, sample, showTitles }) {
+export function Yearbook({ model, club, onFinish, clean, setClean, sample, showTitles, swipeDirection = null }) {
   const subjects = [
     { id: 'club', title: club.name, data: model },
     ...model.people.filter((person) => person.hasCatalogue)
@@ -316,7 +316,7 @@ export function Yearbook({ model, club, onFinish, clean, setClean, sample, showT
       setExporting(false);
     }
   };
-  return <div className={'wrapped-inner wrapped-yearbook' + (clean ? ' is-clean' : '')}>
+  return <div className={'wrapped-inner wrapped-yearbook' + (clean ? ' is-clean' : '')} data-swipe-direction={swipeDirection || undefined}>
     {!clean && <div className="wrapped-yearbook-tools">
       <h2 className="wrapped-sr-only">The Yearbook</h2>
       <div className="wrapped-yearbook-controls">

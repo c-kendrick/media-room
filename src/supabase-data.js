@@ -185,6 +185,24 @@ export async function loadCollectionLibraries({ collectionId, includeDeleted = f
   return rows.map(normalizeLibrary);
 }
 
+export async function loadCollectionsLibraries({ collectionIds = [], fresh = false, accessToken } = {}) {
+  const ids = [...new Set((collectionIds || []).filter(Boolean))];
+  if (!ids.length) return {};
+  const rows = await supabaseSelect(query('libraries', {
+    collection_id: 'in.(' + ids.join(',') + ')',
+    deleted_at: 'is.null',
+    select: '*',
+    order: 'is_protected.desc,position.asc,created_at.asc',
+  }), { fresh, accessToken });
+  const grouped = Object.fromEntries(ids.map((id) => [id, []]));
+  for (const library of (rows || []).map(normalizeLibrary)) {
+    if (!library?.collectionId) continue;
+    if (!grouped[library.collectionId]) grouped[library.collectionId] = [];
+    grouped[library.collectionId].push(library);
+  }
+  return grouped;
+}
+
 export async function loadCompatibleShelves(collectionId, libraryIds, accessToken) {
   if (!libraryIds.length) return [];
   const rows = await selectWithOptionalColumn('shelves', {

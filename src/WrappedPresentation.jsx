@@ -122,7 +122,7 @@ function Scene({ scene, onSelect, posterProps, Shelf, viewerRatings, motion }) {
   return <>{heading}{preview(collection)}</>;
 }
 
-export function Presentation({ scene, position, onSelect, posterProps, Shelf, viewerRatings }) {
+export function Presentation({ scene, position, swipeDirection = null, onSelect, posterProps, Shelf, viewerRatings }) {
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -131,7 +131,7 @@ export function Presentation({ scene, position, onSelect, posterProps, Shelf, vi
     return () => query.removeEventListener('change', update);
   }, []);
   return <div className="wrapped-presentation">
-    <div aria-live="polite"><article key={position} className={'wrapped-scene scene-' + scene.kind} data-theme={scene.theme}>
+    <div aria-live="polite"><article key={position} className={'wrapped-scene scene-' + scene.kind} data-theme={scene.theme} data-swipe-direction={swipeDirection || undefined}>
       <Scene scene={scene} onSelect={onSelect} posterProps={posterProps} Shelf={Shelf} viewerRatings={viewerRatings} motion={!reducedMotion} />
     </article></div>
   </div>;
