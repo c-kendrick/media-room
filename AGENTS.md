@@ -10,6 +10,12 @@
 * Follow the project’s existing architecture, conventions, components, and visual design. Inspect and reuse established UI patterns before creating new ones. New UI must look intentionally designed: clean, attractive, responsive where relevant, and visually consistent with the brown-walnut, office-desk theme. Do not introduce generic default boxes, unstyled browser controls, arbitrary SaaS-style panels, or components that look disconnected from the rest of Media Room.
 * Where it suits the interaction, reuse the project’s existing **accent bar** pattern, such as the bars used for requests to move an item out of a watchlist or remove a Priority Stamp. An accent bar is a short horizontal decorative area containing dots, with the ordinary message content displayed separately beneath it. Do not place text on the accent bar because it reduces readability.
 
+## Feature releases
+
+* Disabled features can be previewed by an active administrator in the current account session. Public release is explicit. Fully Publish is an audited, irreversible transition in `home_feature_flags` and removes the feature from Features. Dependencies must be published first and fully published before their dependants can become permanent.
+* The `permanently_live` rows are the retirement registry. A normal reviewed PR may remove the corresponding temporary gates, preview paths, old alternatives and controls. Preserve the feature's actual functionality, seasonal date checks, shared release infrastructure and audit history.
+* Home redesign, the Christmas shelf and Christmas decorations are permanently integrated. Christmas remains active 1–27 December by Australia/Sydney dates. Administrator Christmas metadata refresh lives in Account.
+
 ## Commands for Me
 
 When I must run PowerShell commands, provide one self-contained, copyable command block that works from a newly opened PowerShell window.

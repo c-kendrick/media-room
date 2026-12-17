@@ -57,12 +57,24 @@ export function setMediaStarRating(accessToken, databaseId, starRating) {
   });
 }
 
-export async function replaceMediaShelfMemberships(accessToken, databaseId, currentShelfIds, selectedShelfIds) {
+export async function replaceMediaShelfMemberships(accessToken, databaseId, currentShelfIds, selectedShelfIds, { date = null, datePreview = false, placementPreview = false } = {}) {
   const headers = { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' };
   const selected = new Set(selectedShelfIds);
   const current = new Set(currentShelfIds);
   const additions = selectedShelfIds.filter((shelfId) => !current.has(shelfId));
   const removals = currentShelfIds.filter((shelfId) => !selected.has(shelfId));
+
+  if (additions.length || removals.length) {
+    try {
+      await supabaseRequest('/rest/v1/rpc/change_media_shelf_memberships', {
+        method: 'POST', fresh: true, headers,
+        body: { target_media_item_id: databaseId, additions, removals, chosen_date: date, date_preview: datePreview, placement_preview: placementPreview },
+      });
+      return;
+    } catch (error) {
+      if (error?.code !== 'PGRST202' || date || datePreview || placementPreview) throw error;
+    }
+  }
 
   // Add first: a failed request leaves existing memberships untouched.
   if (additions.length) {
@@ -116,6 +128,26 @@ export function setMediaDeleted(accessToken, databaseId, deleted) {
 export function createMediaItem(accessToken, item) {
   return supabaseRequest('/rest/v1/media_items', { method: 'POST', fresh: true, body: item,
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json', Prefer: 'return=representation' } });
+}
+
+export async function createMediaOnShelves(accessToken, item, shelfIds, placementPreview = false) {
+  try {
+    return await supabaseRequest('/rest/v1/rpc/create_media_on_shelves', {
+      method: 'POST', fresh: true, headers: { Authorization: 'Bearer ' + accessToken },
+      body: { item_payload: item, shelf_ids: shelfIds, placement_preview: placementPreview },
+    });
+  } catch (error) {
+    if (error?.code !== 'PGRST202' || placementPreview) throw error;
+  }
+  const [created] = await createMediaItem(accessToken, item);
+  if (!created?.id) throw new Error('The item could not be created.');
+  try {
+    await replaceMediaShelfMemberships(accessToken, created.id, [], shelfIds);
+    return created;
+  } catch (error) {
+    await permanentlyDeleteMedia(accessToken, created.id).catch(() => null);
+    throw error;
+  }
 }
 
 export function createCollaborativeShelfItem(accessToken, shelfId, item) {
@@ -173,12 +205,17 @@ export function permanentlyDeleteLibrary(accessToken, libraryId) {
   });
 }
 
-export function moveMediaToShelf(accessToken, mediaItemId, sourceShelfId, destinationShelfId) {
-  return supabaseRequest('/rest/v1/rpc/move_media_to_shelf', {
-    method: 'POST', fresh: true,
-    body: { target_media_item_id: mediaItemId, source_shelf_id: sourceShelfId, destination_shelf_id: destinationShelfId },
-    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
-  });
+export async function moveMediaToShelf(accessToken, mediaItemId, sourceShelfId, destinationShelfId, { date = null, datePreview = false, placementPreview = false } = {}) {
+  const body = { target_media_item_id: mediaItemId, source_shelf_id: sourceShelfId, destination_shelf_id: destinationShelfId };
+  const request = { method: 'POST', fresh: true, headers: { Authorization: 'Bearer ' + accessToken } };
+  try {
+    return await supabaseRequest('/rest/v1/rpc/move_media_with_logged_date', {
+      ...request, body: { ...body, chosen_date: date, date_preview: datePreview, placement_preview: placementPreview },
+    });
+  } catch (error) {
+    if (error?.code !== 'PGRST202' || date || datePreview || placementPreview) throw error;
+    return supabaseRequest('/rest/v1/rpc/move_media_to_shelf', { ...request, body });
+  }
 }
 
 export function moveShelfToLibrary(accessToken, shelfId, libraryId) {
@@ -283,10 +320,17 @@ export function reorderCollections(accessToken, orderedCollectionIds) {
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
 }
 
-export function bulkImportMedia(accessToken, collectionId, shelfIds, section, items) {
-  return supabaseRequest('/rest/v1/rpc/bulk_import_media_to_shelves', { method: 'POST', fresh: true,
-    body: { target_collection_id: collectionId, target_shelf_ids: shelfIds, target_section: section, import_items: items },
-    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
+export async function bulkImportMedia(accessToken, collectionId, shelfIds, section, items, placementPreview = false) {
+  const body = { target_collection_id: collectionId, target_shelf_ids: shelfIds, target_section: section, import_items: items };
+  const request = { method: 'POST', fresh: true, headers: { Authorization: 'Bearer ' + accessToken } };
+  try {
+    return await supabaseRequest('/rest/v1/rpc/bulk_import_media_with_placement', {
+      ...request, body: { ...body, placement_preview: placementPreview },
+    });
+  } catch (error) {
+    if (error?.code !== 'PGRST202' || placementPreview) throw error;
+    return supabaseRequest('/rest/v1/rpc/bulk_import_media_to_shelves', { ...request, body });
+  }
 }
 
 export function importCollectionBackup(accessToken, collectionId, backup) {

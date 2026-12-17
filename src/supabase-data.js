@@ -325,6 +325,40 @@ export function sortTopmostWatchlistByInterest(
     .map(({ item }) => item);
 }
 
+export function buildTopmostWatchlistItems(allMediaItems, collections, interests, publicProfiles, mirroredMediaIds) {
+  const demandByMediaId = buildWatchDemand(
+    allMediaItems,
+    collections,
+    interests,
+    publicProfiles,
+    mirroredMediaIds,
+  );
+  const watchlistedByMediaId = buildWatchDemand(
+    allMediaItems,
+    collections,
+    [],
+    publicProfiles,
+    mirroredMediaIds,
+  );
+  const watchlistIdentityByMediaId = buildWatchGroupIdentities(allMediaItems);
+  const priorityStampCountByMediaId = buildPriorityStampCounts(allMediaItems, interests);
+  const interestedIdentities = new Set(interests.map((interest) => watchlistIdentityByMediaId.get(interest.media_item_id)).filter(Boolean));
+  const representativeByIdentity = new Map();
+  for (const item of allMediaItems) {
+    const identity = watchlistIdentityByMediaId.get(item.id);
+    const demand = demandByMediaId.get(item.id) || [];
+    if (!interestedIdentities.has(identity) && demand.length < 2) continue;
+    const current = representativeByIdentity.get(identity);
+    if (!current || (mirroredMediaIds.has(item.id) && !mirroredMediaIds.has(current.id))) representativeByIdentity.set(identity, item);
+  }
+  const virtualMediaItems = sortTopmostWatchlistByInterest(
+    [...representativeByIdentity.values()],
+    demandByMediaId,
+    priorityStampCountByMediaId,
+  );
+  return { demandByMediaId, watchlistedByMediaId, virtualMediaItems };
+}
+
 function sectionMediaFilter(section) {
   const types = SECTION_TYPES[section] || SECTION_TYPES.screen;
   return types.length === 1 ? 'eq.' + types[0] : 'in.(' + types.join(',') + ')';
@@ -660,35 +694,8 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
     if (a.collection_id !== b.collection_id) return (collectionOrder.get(a.collection_id) ?? 0) - (collectionOrder.get(b.collection_id) ?? 0);
     return mainPosition(a) - mainPosition(b) || Number(a.position || 0) - Number(b.position || 0) || a.name.localeCompare(b.name);
   });
-  const demandByMediaId = buildWatchDemand(
-    allMediaItems,
-    collections,
-    interests,
-    publicProfiles,
-    mirroredMediaIds,
-  );
-  const watchlistedByMediaId = buildWatchDemand(
-    allMediaItems,
-    collections,
-    [],
-    publicProfiles,
-    mirroredMediaIds,
-  );
-  const watchlistIdentityByMediaId = buildWatchGroupIdentities(allMediaItems);
-  const priorityStampCountByMediaId = buildPriorityStampCounts(allMediaItems, interests);
-  const interestedIdentities = new Set(interests.map((interest) => watchlistIdentityByMediaId.get(interest.media_item_id)).filter(Boolean));
-  const representativeByIdentity = new Map();
-  for (const item of allMediaItems) {
-    const identity = watchlistIdentityByMediaId.get(item.id);
-    const demand = demandByMediaId.get(item.id) || [];
-    if (!interestedIdentities.has(identity) && demand.length < 2) continue;
-    const current = representativeByIdentity.get(identity);
-    if (!current || (mirroredMediaIds.has(item.id) && !mirroredMediaIds.has(current.id))) representativeByIdentity.set(identity, item);
-  }
-  const virtualMediaItems = sortTopmostWatchlistByInterest(
-    [...representativeByIdentity.values()],
-    demandByMediaId,
-    priorityStampCountByMediaId,
+  const { demandByMediaId, watchlistedByMediaId, virtualMediaItems } = buildTopmostWatchlistItems(
+    allMediaItems, collections, interests, publicProfiles, mirroredMediaIds,
   );
   const virtualShelf = {
     id: 'main-priority-watchlist', section: 'screen', name: 'Watchlist', subtitle: 'Priority picks and titles wanted by more than one person.',

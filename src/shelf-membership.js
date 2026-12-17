@@ -1,6 +1,11 @@
 export const OPTIMISTIC_APPEND_POSITION = Number.MAX_SAFE_INTEGER;
 
-export function applyShelfMemberships(snapshot, databaseId, selectedShelfIds) {
+export function shelfInsertionPosition(shelf, placement) {
+  return shelf && !shelf.datedItems && placement === 'beginning' ? -OPTIMISTIC_APPEND_POSITION : OPTIMISTIC_APPEND_POSITION;
+}
+
+export function applyShelfMemberships(snapshot, databaseId, selectedShelfIds, placement, date) {
+  const shelves = new Map((snapshot.mediaShelves || []).map((shelf) => [shelf.shelf_id, shelf]));
   const lists = [...new Set(selectedShelfIds)];
   return {
     ...snapshot,
@@ -9,7 +14,8 @@ export function applyShelfMemberships(snapshot, databaseId, selectedShelfIds) {
       return {
         ...item,
         lists,
-        list_positions: Object.fromEntries(lists.map((shelfId) => [shelfId, item.list_positions?.[shelfId] ?? OPTIMISTIC_APPEND_POSITION])),
+        ...(date ? { logged_on: date } : {}),
+        list_positions: Object.fromEntries(lists.map((shelfId) => [shelfId, item.list_positions?.[shelfId] ?? shelfInsertionPosition(shelves.get(shelfId), placement)])),
       };
     }),
   };

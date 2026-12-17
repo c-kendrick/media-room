@@ -1,0 +1,32 @@
+.wrapped-home-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-width: 0; width: 100%; }
+.wrapped-invite {
+  position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; gap: 12px;
+  text-align: left; border: 1px solid #a37847; border-radius: 9px; padding: 8px 13px;
+  color: #ffedc5; background: linear-gradient(105deg, #32231c, #692e2a 73%, #4d251e); cursor: pointer;
+  box-shadow: inset 0 0 0 2px #e5b76b20, 0 3px 8px #24130949;
+}
+.wrapped-invite::after {
+  content: ''; position: absolute; inset: 0; z-index: -1; opacity: .24;
+  background: repeating-linear-gradient(116deg, transparent 0 27px, #d5a76e 28px, transparent 29px 43px);
+  mask-image: linear-gradient(90deg, transparent, black);
+}
+.wrapped-invite small, .wrapped-invite strong { display: block; white-space: nowrap; }
+.wrapped-invite small { font: 700 8px/1.1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: #e7bc7f; }
+.wrapped-invite strong { font: 600 22px/1.04 Georgia, serif; }
+.wrapped-invite-mark { color: #d7a66b; border: 1px solid #d7a66b66; border-radius: 50%; display: grid; place-items: center; width: 32px; height: 32px; }
+.wrapped-invite-mark svg { width: 15px; }
+.wrapped-invite-action { display: flex; align-items: center; gap: 4px; margin-left: .65rem; font: 650 11px/1.1 system-ui, sans-serif; white-space: nowrap; }
+.wrapped-invite:hover, .wrapped-invite:focus-visible { border-color: #f1c68b; background-color: #783c30; outline: 2px solid #f1c68b; outline-offset: 2px; }
+.tv-wrapped-entry { color: #f7c98b; border-inline-start: 2px solid #ba784b !important; }
+@media (max-width: 720px) {
+  .wrapped-home-heading { align-items: stretch; flex-direction: column; gap: .5rem; }
+  .wrapped-invite { justify-content: flex-start; }
+  .wrapped-invite-action { margin-left: auto; }
+}
+.preference-options { border: 1px solid #8e644a66; }
+.preference-options legend { font-weight: 750; padding-inline: .4rem; }
+.preference-options button[aria-pressed="true"] { outline: 2px solid #a97743; outline-offset: 2px; }
+.preference-check, .logged-date-prompt form .preference-check { display: flex; align-items: center; gap: .6rem; }
+.preference-check input { width: auto; accent-color: #815233; }
+.logged-date-prompt { z-index: 1200; }
+.wrapped-loading-layer { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: #211510; color: #f9e7bf; }

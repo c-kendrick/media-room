@@ -74,7 +74,7 @@ export default function TvRoom({
   data, accountScope, account, collections, collectionId, mainWatchlistId, clubs, selectedClubId, onSelectClub,
   loading, error, onRetry, onSelectCollection, onSelectLibrary, onPrepareCollection, onOpenItem, onOpenAccount,
   onRandom, modalOpen, notify, credits, getSearchText, getTags, getSection, getTitle, getPosterUrl, Poster, CardDetails,
-  renderCollectionAvatar, accountAvatar, homeNavLabel, clubPageTitle, christmasRoom,
+  renderCollectionAvatar, accountAvatar, homeNavLabel, clubPageTitle, christmasRoom, onOpenWrapped,
 }) {
   const root = useRef(null);
   const left = useRef(null);
@@ -725,6 +725,7 @@ export default function TvRoom({
             {collections.map((collection) => <button key={collection.id} className="tv-rail-button" data-tv-focus={`left:collection:${collection.id}`} aria-current={collection.id === collectionId || undefined}
               onClick={() => onSelectCollection(collection.id)}>{renderCollectionAvatar(collection)}{collection.title}</button>)}
           </div>}
+          {onOpenWrapped && <button className="tv-rail-button tv-wrapped-entry" data-tv-focus="left:wrapped" data-wrapped-invite onClick={onOpenWrapped}>Wrapped 2026</button>}
           <button className="tv-rail-button tv-account" data-tv-focus="left:account" onClick={onOpenAccount}>{accountAvatar || <UserRound />}{account?.profile?.display_name || 'Sign in'}</button>
         </nav>
       </aside>

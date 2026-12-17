@@ -1,9 +1,3 @@
-export const HOME_FEATURES = [
-  { id: 'home_redesign', name: 'Home redesign', description: 'Club Home, with member watchlists rotating every Monday in Sydney.' },
-  { id: 'christmas_shelf', name: 'Christmas shelf', description: 'Home for Christmas, directly beneath the club watchlist.', requires: 'home_redesign' },
-  { id: 'christmas_theme', name: 'Christmas decorations', description: 'Evergreen, cranberry and warm lights throughout the Media Room.' },
-];
-
 export const CHRISTMAS = {
   id: 'seasonal-christmas',
   title: 'Home for Christmas',
