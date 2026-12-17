@@ -3642,6 +3642,7 @@ test('Wrapped deduplicates typed works, preserves missing observations and exclu
 
 test('sample Wrapped uses an independent fictional club and generated data for Admin', async () => {
   const { buildWrappedModel } = await import('../src/wrapped-model.js');
+  const { clubScenes, memberContributions, personalScenes, viewMetric } = await import('../src/wrapped-programme.js');
   const { SAMPLE_VIEWER_ID, SAMPLE_CLUB, sampleWrapped } = await import('../src/wrapped-sample.js');
   const random = (initial) => {
     let seed = initial;
@@ -3658,4 +3659,26 @@ test('sample Wrapped uses an independent fictional club and generated data for A
   assert.ok(model.comparisons.length && model.awards.length && model.topmost.length);
   assert.deepEqual(model.awards, buildWrappedModel(sampleWrapped(random(101)), SAMPLE_VIEWER_ID).awards);
   assert.notDeepEqual(payload.items, sampleWrapped(random(202)).items);
+  const films = memberContributions(model, 'history.films');
+  assert.deepEqual(films.map(({ rank, tied }) => [rank, tied]), [[1, false], [2, true], [2, true]]);
+  assert.equal(viewMetric(model.people[3], 'history.films').value, null);
+  assert.ok(Math.abs(films.reduce((total, { share }) => total + share, 0) - 100) < 1e-9);
+  const games = memberContributions(model, 'history.games');
+  assert.deepEqual(games.map(({ rank }) => rank), [1, 2, 2, 4]);
+  assert.ok(games[0].difference > 0 && games.at(-1).difference < 0);
+  assert.equal(viewMetric(model, 'club.played').value, games.reduce((total, { value }) => total + value, 0));
+  assert.deepEqual(model.awards.find(({ name }) => name === 'The High Score').winnerIds,
+    games.filter(({ rank }) => rank === 1).map(({ memberId }) => memberId));
+  const tiedPayload = structuredClone(payload);
+  const leadShelves = new Set(tiedPayload.shelves.filter((shelf) => shelf.owner_id === games[0].memberId).map((shelf) => shelf.id));
+  const playShelf = tiedPayload.sources.find((source) => source.classification === 'played' && leadShelves.has(source.shelf_id)).shelf_id;
+  const removed = tiedPayload.memberships.filter((entry) => entry.shelf_id === playShelf).slice(0, 2);
+  tiedPayload.memberships = tiedPayload.memberships.filter((entry) => !removed.includes(entry));
+  const tied = buildWrappedModel(tiedPayload, SAMPLE_VIEWER_ID).awards.find(({ name }) => name === 'The High Score');
+  assert.deepEqual([...tied.winners].sort(), ['Alex Vesper', 'Morgan Vale', 'Riley Quill']);
+  assert.ok(model.awards.every(({ subtitle, evidence }) => subtitle && evidence));
+  assert.deepEqual(clubScenes(model, SAMPLE_CLUB.name).flatMap((scene) => scene.awards || []), model.awards);
+  const personal = personalScenes(model.personal, model.year, model.shared);
+  assert.ok(personal.some((scene) => scene.theme === 'book') && personal.some((scene) => scene.theme === 'game'));
+  assert.ok(personal.every((scene) => scene.kind !== 'spotlight'));
 });

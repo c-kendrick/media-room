@@ -4,8 +4,13 @@ export const viewMetric = (subject, id) => subject?.metrics.find((entry) => entr
 const metrics = (subject, ids) => ids.map((id) => viewMetric(subject, id)).filter((row) => row?.value != null);
 const titles = (subject, id) => viewMetric(subject, id)?.titles ?? [];
 const shelf = (label, items) => ({ label, titles: items });
-export const awardEvidence = (award) => award.evidence || (award.name === 'The Marathon'
-  ? wrappedValue(award.value, 'minutes') + ' of known runtime' : wrappedValue(award.value) + ' recorded');
+export const awardEvidence = (award) => [award.subtitle, award.evidence].join(' · ');
+const positive = (subject, ids) => metrics(subject, ids).filter((row) => row.value > 0);
+const shelves = (...entries) => entries.filter((entry) => entry.titles.length);
+const groupStat = (row, label) => row?.value > 1 && {
+  ...row, id: label, label, display: row.label,
+};
+const prioritized = (first, rest) => distinctTitles([...first, ...rest]);
 
 export function distinctTitles(items) {
   const grouped = new Map();
@@ -22,23 +27,31 @@ export function selectArtwork(items, limit) {
   return Array.from({ length: count }, (_, index) => distinct[Math.floor(index * distinct.length / count)]);
 }
 
-export function personalScenes(person, year) {
+export function personalScenes(person, year, shared = []) {
   if (!person) return [{ kind: 'credits', label: 'Your Year', title: 'A seat in the house', copy: 'A personal edition is unavailable for this account. The club’s programme is ready to watch.' }];
-  const { name, personality, works, films, books, games, extremes, watchlist, directors } = person;
-  const recorded = metrics(person, ['history.films', 'history.television', 'history.runtime']);
-  const longest = extremes.find((entry) => entry.label === 'Longest logged film');
-  const favourites = [
-    shelf('Your five-star films', titles(person, 'rating.five_stars').filter((item) => item.type === 'film')),
-    shelf('The films you Loved', titles(person, 'reaction.love').filter((item) => item.type === 'film')),
-    shelf('Your curated favourites', titles(person, 'catalogue.favourites')),
-    shelf('Your highest personal ratings', [...person.rated].sort((a, b) => b.star_rating - a.star_rating)),
-  ].find((entry) => entry.titles.length);
-  const beyond = [
-    shelf('The reading log', titles(person, 'history.books')),
-    shelf('The play log', titles(person, 'history.games')),
-  ].filter((entry) => entry.titles.length);
-  if (!beyond.some((entry) => entry.label === 'The reading log') && books.length) beyond.push(shelf('From your bookshelves', books));
-  if (!beyond.some((entry) => entry.label === 'The play log') && games.length) beyond.push(shelf('From your games library', games));
+  const { name, personality, works, films, books, games, watchlist, directors } = person;
+  const recorded = positive(person, ['history.films', 'history.television', 'history.runtime']);
+  const screen = works.filter((item) => item.type === 'film' || item.type === 'television');
+  const favouriteWorks = new Set(person.rated.filter((item) => item.star_rating >= 4).map((item) => item.work));
+  const sharedFavourites = shared.filter(({ item, average, spread }) => average >= 4 && spread <= .5
+    && (favouriteWorks.has(item.work) || person.loves.has(item.work))).map(({ item }) => item);
+  const favourites = shelves(
+    { ...shelf('Five-star films', titles(person, 'rating.five_stars').filter((item) => item.type === 'film')), filmstrip: true },
+    shelf('Titles you Loved', titles(person, 'reaction.love')),
+    sharedFavourites.length ? shelf('Favourites you share with the club', sharedFavourites)
+      : shelf('Curated favourites', titles(person, 'catalogue.favourites')),
+  );
+  const worlds = [
+    { activity: films.length + person.television.length, size: screen.length,
+      scene: { kind: 'count', label: 'Film & TV', title: films.length ? 'A year at the movies.' : 'On your screen.',
+        metrics: recorded.length ? recorded : [{ id: 'screen', label: 'Film & TV titles collected', value: screen.length, titles: screen }],
+        notes: [groupStat(directors[0], 'Most-watched director'), groupStat(person.filmGenres[0], 'Most-watched genre')].filter(Boolean),
+        collection: recorded.length ? shelf('Your ' + year + ' screenings', [...films, ...person.television]) : shelf('From your Film & TV shelves', screen) } },
+    { activity: titles(person, 'history.books').length, size: books.length,
+      scene: personalWorld(person, 'book', 'Books', 'Between the covers.', 'history.books', person.authors[0], 'Most collected author') },
+    { activity: titles(person, 'history.games').length, size: games.length,
+      scene: personalWorld(person, 'game', 'Video games', 'Press continue.', 'history.games', person.platforms[0], 'Most represented platform') },
+  ].filter(({ size }) => size > 0).sort((a, b) => b.activity - a.activity || b.size - a.size).map(({ scene }) => scene);
   const archives = person.history.filter((row) => row.year < year && row.value > 0);
   const priority = titles(person, 'watchlist.priority');
   const exclusives = titles(person, 'catalogue.exclusive');
@@ -48,33 +61,40 @@ export function personalScenes(person, year) {
   return [
     { kind: 'opening', label: 'The Founding Year', title: 'Your year in frames.', edition: name + '’s edition',
       copy: 'The house lights are down, ' + name + '.', artwork: opener, year },
-    recorded.some((entry) => entry.value > 0)
-      ? { kind: 'count', label: 'The screening room', title: 'A year at the movies.', metrics: recorded,
-        collection: shelf('Your ' + year + ' programme', [...films, ...person.television]) }
-      : works.length > 0 && { kind: 'count', label: 'The collection', title: 'Worlds worth keeping.', metrics: metrics(person, ['catalogue.unique', 'catalogue.owned', 'catalogue.libraries']),
-        collection: shelf('Your collection', works) },
-    favourites && { kind: 'filmstrip', label: 'The critics’ corner', title: favourites.label, collection: favourites,
-      stars: favourites.label === 'Your five-star films', copy: favourites.label === 'Your five-star films'
-        ? 'A standing ovation, in poster form.' : 'The titles you gave an encore.' },
-    longest && { kind: 'spotlight', label: longest.label, title: longest.item.title, item: longest.item,
-      highlight: wrappedValue(longest.value, longest.unit), copy: longest.value >= 150
-        ? 'Your longest screening had room for an intermission.' : 'This one took the longest slot in your recorded programme.',
-      collection: shelf('Your longest screenings', [...titles(person, 'history.runtime')].sort((a, b) => b.runtime - a.runtime)) },
-    beyond.length > 0 && { kind: 'double', label: 'Beyond the screen', title: books.length && games.length ? 'Pages & playthroughs.'
-      : books.length ? 'Off the page.' : 'Press continue.', collections: beyond,
-      metrics: metrics(person, ['catalogue.books', 'catalogue.games', 'history.books', 'history.games']) },
+    ...worlds,
+    favourites.length > 0 && { kind: 'double', label: 'Your favourites', title: 'Worth an encore.', collections: favourites },
     (archives.length >= 2 || (archives.length > 0 && !person.hasViewing)) && {
       kind: 'archives', label: 'The archive', title: 'Before the opening credits.',
       copy: 'Earlier screenings recorded on your annual shelves.', timeline: archives,
+      collection: shelf('From the archive', archives.slice().reverse().flatMap((row) => row.titles)),
     },
     watchlist.length > 0 && { kind: 'ticket', label: 'Coming attractions', title: 'Still on the marquee.',
       copy: priority.length ? 'The Priority Stamps are in. All that’s left is finding a night.' : 'The next screening already has a shortlist.',
       metrics: metrics(person, ['watchlist.unique', 'watchlist.priority', 'watchlist.runtime']),
-      collection: priority.length ? shelf('Priority Stamped and watchlisted', priority) : shelf('Your included watchlist', watchlist) },
-    { kind: 'credits', label: 'Your end credits', title: personality[0], copy: personality[1] + '.',
-      collection: (directors[0]?.value > 1 && shelf(directors[0].label + ' in your viewing logs', directors[0].titles))
-        || (exclusives.length > 0 && shelf('Only on your shelves', exclusives)) || null },
+      collection: shelf('Coming up on your watchlist', prioritized(priority, watchlist)) },
+    { kind: 'credits', label: 'Your Wrapped personality', title: personality[0], copy: personality[1] + '.',
+      collection: (exclusives.length > 0 && shelf('Only on your shelves', exclusives))
+        || (works.length > 0 && shelf('From your collection', works)) || null },
   ].filter(Boolean);
+}
+
+function personalWorld(person, type, label, title, historyId, group, groupLabel) {
+  const key = type === 'book' ? 'books' : 'games';
+  const activity = titles(person, historyId);
+  const favourites = distinctTitles([
+    ...titles(person, type + '.five_stars'), ...titles(person, type + '.loved'),
+    ...titles(person, 'catalogue.favourites').filter((item) => item.type === type),
+  ]);
+  const collections = shelves(
+    shelf(activity.length ? 'Your ' + (type === 'book' ? 'reading log' : 'play log') : 'From your collection', activity.length ? activity : person[key]),
+    shelf('Favourites', favourites),
+    shelf('In your queue', titles(person, type + '.queue')),
+  );
+  return {
+    kind: 'world', theme: type, label, title, collections,
+    metrics: positive(person, [historyId, 'catalogue.' + key, type + '.owned']),
+    notes: [groupStat(group, groupLabel)].filter(Boolean),
+  };
 }
 
 export function sharedShelves(model) {
@@ -86,26 +106,91 @@ export function sharedShelves(model) {
   ].filter((entry) => entry.titles.length);
 }
 
+export function memberContributions(model, id) {
+  const eligible = model.people.flatMap((person) => {
+    const row = viewMetric(person, id);
+    return Number.isFinite(row?.value) ? [{ ...row, memberId: person.id, name: person.name }] : [];
+  }).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+  const total = eligible.reduce((sum, row) => sum + row.value, 0);
+  const average = model.averages[id]?.value;
+  return eligible.map((row) => ({
+    ...row, rank: eligible.findIndex(({ value }) => value === row.value) + 1,
+    tied: eligible.filter(({ value }) => value === row.value).length > 1,
+    share: total ? 100 * row.value / total : 0,
+    difference: average > 0 ? 100 * (row.value - average) / average : null,
+  }));
+}
+
+function contributionScene(model, id, scene) {
+  const members = memberContributions(model, id);
+  if (members.length < 2 || !members[0].value) return scene.collection.titles.length ? scene : null;
+  const visible = members.slice(0, 4);
+  const viewer = members.find((row) => row.memberId === model.personal?.id);
+  if (viewer && !visible.includes(viewer)) visible[3] = viewer;
+  return { ...scene, kind: 'members', members: visible, comparison: members[0].label, comparisonCount: members.length };
+}
+
+export const awardGroups = {
+  titles: 'Awards · Shared titles',
+  screen: 'Awards · Film & TV',
+  worlds: 'Awards · Books & games',
+  members: 'Awards · Collecting & community',
+};
+const awardSceneTitles = {
+  titles: 'And the award goes to…', screen: 'A hand for the regulars.',
+  worlds: 'Beyond the closing credits.', members: 'The people behind the shelves.',
+};
+
 export function clubScenes(model, clubName) {
-  const viewing = metrics(model, ['club.viewing', 'club.viewing.unique', 'club.runtime']);
+  const viewing = positive(model, ['club.viewing', 'club.television', 'club.runtime']);
   const interests = model.topmost.filter((item) => item.interest > 1).sort((a, b) => b.interest - a.interest);
-  const knownFilmCount = (person) => viewMetric(person, 'history.films');
-  const members = model.people.filter((person) => person.hasViewing).map((person) => ({ ...knownFilmCount(person), label: person.name }));
   const shared = sharedShelves(model);
+  const agreement = model.comparisons.filter((row) => row.score != null).sort((a, b) => b.score - a.score || b.sample - a.sample);
+  const genreMatches = model.comparisons.filter((row) => row.genreSimilarity != null).sort((a, b) => b.genreSimilarity - a.genreSimilarity);
+  const discoveries = [
+    ...agreement.slice(0, 1).map((row) => ({ title: 'In sync', row, value: row.score, detail: 'rating agreement across ' + row.sample + ' shared ratings' })),
+    ...genreMatches.slice(0, 1).map((row) => ({ title: 'Common ground', row, value: row.genreSimilarity, detail: 'overlap in collected genres' })),
+    ...agreement.slice(-1).filter((row) => row.score < agreement[0].score)
+      .map((row) => ({ title: 'Different takes', row, value: row.score, detail: 'rating agreement across ' + row.sample + ' shared ratings' })),
+  ];
+  const community = viewMetric(model, 'club.loves');
+  const bookLogs = titles(model, 'club.read');
+  const gameLogs = titles(model, 'club.played');
+  const clubBooks = titles(model, 'club.books');
+  const clubGames = titles(model, 'club.games');
+  const catalogueArt = model.types.flatMap(({ titles }) => selectArtwork(titles, 2));
   return [
     { kind: 'count', label: clubName, title: 'A collection in good company.', metrics: metrics(model, ['club.unique', 'club.records', 'club.loves']),
-      collection: shelf('Explore the club’s catalogue', model.works) },
-    viewing[0]?.value > 0 && { kind: 'members', label: 'The screening room', title: 'Same room. Different reels.',
-      metrics: viewing, members, collection: shelf('The club’s viewing programme', titles(model, 'club.viewing.unique')) },
+      collection: shelf('From the club’s shelves', prioritized(catalogueArt, model.works)) },
+    viewing.length > 0 && contributionScene(model, titles(model, 'club.viewing').length ? 'history.films' : 'history.television',
+      { kind: 'count', label: 'Film & TV', title: 'Same room. Different reels.', metrics: viewing,
+        collection: shelf('The club’s viewing programme', [...titles(model, 'club.viewing.unique'), ...titles(model, 'club.television')]) }),
+    clubBooks.length > 0 && contributionScene(model, bookLogs.length ? 'history.books' : 'catalogue.books',
+      { kind: 'count', theme: 'book', label: 'Books', title: 'The club between covers.', metrics: positive(model, ['club.books', 'club.read']),
+        collection: bookLogs.length ? shelf('What the club read', bookLogs) : shelf('From the club’s bookshelves', clubBooks) }),
+    clubGames.length > 0 && contributionScene(model, gameLogs.length ? 'history.games' : 'catalogue.games',
+      { kind: 'count', theme: 'game', label: 'Video games', title: 'Everyone in the game.', metrics: positive(model, ['club.games', 'club.played']),
+        collection: gameLogs.length ? shelf('What the club played', gameLogs) : shelf('From the club’s games libraries', clubGames) }),
     shared.length > 0 && { kind: 'double', label: 'The critics’ table', title: 'After the screening.',
-      copy: 'Every title here has ratings from at least two members.', collections: shared },
-    model.awards.length > 0 && { kind: 'awards', label: 'The Founding Year Awards', title: 'And the award goes to…',
-      awards: model.awards.slice(0, 3), collection: shelf('Explore all club awards', []) },
+      copy: 'Every title here has ratings from at least two members.', collections: shared, discoveries },
+    !shared.length && discoveries.length > 0 && { kind: 'double', label: 'The critics’ table', title: 'Different tastes, shared shelves.',
+      collections: [], discoveries },
+    community.value > 0 && contributionScene(model, 'reaction.love', {
+      kind: 'count', label: 'Club favourites', title: 'A little more love.', metrics: [community],
+      collection: shelf('Titles the club Loved', community.titles),
+    }),
+    ...Object.entries(awardGroups).flatMap(([group, label]) => {
+      const awards = model.awards.filter((award) => award.group === group);
+      return awards.length ? [{ kind: 'awards', label, title: awardSceneTitles[group], awards }] : [];
+    }),
     model.topmost.length > 0 && { kind: 'ticket', label: 'The Topmost Watchlist', title: 'The next ticket is ours.',
       copy: interests.length ? 'These titles already have more than one member in their corner.' : 'A shortlist for the club’s next screening.',
       metrics: metrics(model, ['club.watchlist', 'club.watchlist.virtual', 'club.watchlist.explicit']),
-      collection: interests.length ? shelf('The club’s most anticipated titles', interests) : shelf('The Topmost Watchlist', model.topmost) },
-    { kind: 'credits', label: 'End credits', title: 'Until the next screening.',
-      credits: model.people.map((person) => ({ id: person.id, name: person.name, role: person.personality[0] })) },
+      collection: shelf('The club’s most anticipated titles', prioritized(interests, model.topmost)) },
+    ...Array.from({ length: Math.max(1, Math.ceil(model.people.length / 8)) }, (_, page) => ({
+      kind: 'credits', label: 'End credits', title: 'Until the next screening.',
+      credits: model.people.slice(page * 8, (page + 1) * 8)
+        .map((person) => ({ id: person.id, name: person.name, role: person.personality[0], detail: person.personality[1] })),
+    })),
   ].filter(Boolean);
 }

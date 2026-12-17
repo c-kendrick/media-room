@@ -699,8 +699,8 @@ export default function App({ tv = false } = {}) {
   const settingsPreview = featurePreview('account_settings') || datePreview || placementPreview;
   const preferences = useAccountPreferences(accessToken, homeFeatures.enabled('account_settings'), settingsPreview);
   const itemPlacement = homeFeatures.enabled('new_item_placement') ? preferences.value.new_item_placement : 'end';
-  const wrappedAvailable = Boolean(showClubHome && selectedMainWatchlistClub && accessToken && homeFeatures.enabled('wrapped_2026'));
-  const wrappedVisible = wrappedDemo ? homeFeatures.admin : wrappedAvailable && wrappedClubId === selectedMainWatchlistClub.id;
+  const wrappedAvailable = Boolean(!tv && showClubHome && selectedMainWatchlistClub && accessToken && homeFeatures.enabled('wrapped_2026'));
+  const wrappedVisible = !tv && (wrappedDemo ? homeFeatures.admin : wrappedAvailable && wrappedClubId === selectedMainWatchlistClub.id);
   const openWrapped = () => setWrappedClubId(selectedMainWatchlistClub.id);
   const closeWrapped = () => {
     if (wrappedDemo) {
@@ -2078,7 +2078,6 @@ export default function App({ tv = false } = {}) {
         <TvRoom
           data={viewData} accountScope={accountScope} account={account}
           homeNavLabel={homeNavLabel} clubPageTitle={showClubHome ? clubPageTitle : null} christmasRoom={christmasRoom}
-          onOpenWrapped={wrappedAvailable ? openWrapped : null}
           collections={displayedCollections} collectionId={collectionId || data.collectionId} mainWatchlistId={MAIN_WATCHLIST_ID}
           clubs={memberClubs} selectedClubId={mainWatchlistClubId} onSelectClub={chooseMainWatchlist}
           loading={collectionLoading || tvLibraryState?.status === 'loading'} error={tvLibraryState?.error || error}
@@ -2089,7 +2088,7 @@ export default function App({ tv = false } = {}) {
           renderCollectionAvatar={(collection) => <UserAvatar person={collectionOwnerIdentity(collection, userHub?.users, account?.profile)} size="nav" />}
           accountAvatar={account && <UserAvatar person={account.profile} size="nav" />}
           credits={<ProviderCredits links={false} />}
-          modalOpen={Boolean(selectedMedia || accountOpen || recoveryOpen || fightClubPrompt || featuresVisible || preferencesVisible || wrappedVisible || datePrompt || confirmation)}
+          modalOpen={Boolean(selectedMedia || accountOpen || recoveryOpen || fightClubPrompt || featuresVisible || preferencesVisible || datePrompt || confirmation)}
           getSearchText={mediaSearchText} getTags={mediaDisplayTags} getSection={mediaSection} getTitle={cleanImportedMediaTitle}
           getPosterUrl={cardPosterUrl} Poster={ProgressivePoster}
           CardDetails={TvCardDetails}
@@ -2448,8 +2447,8 @@ export default function App({ tv = false } = {}) {
       {wrappedVisible && <Suspense fallback={<div className="wrapped-loading-layer" role="status">Opening Wrapped…</div>}>
         <WrappedRoom key={wrappedDemo ? 'sample' : wrappedClubId} sample={wrappedDemo} club={wrappedDemo ? null : selectedMainWatchlistClub}
           viewerId={wrappedDemo ? null : viewerId} accessToken={wrappedDemo ? null : accessToken}
-          preview={featurePreview('wrapped_2026')} admin={homeFeatures.admin} tv={tv} onClose={closeWrapped} PosterImage={WrappedPosterImage}
-          renderDetails={(item, close) => <MediaDrawer key={item.id} item={item} tv={tv} onClose={close}
+          preview={featurePreview('wrapped_2026')} admin={homeFeatures.admin} onClose={closeWrapped} PosterImage={WrappedPosterImage}
+          renderDetails={(item, close) => <MediaDrawer key={item.id} item={item} onClose={close}
             wrappedSnapshot skipWatchProviders={wrappedDemo} sourceCollectionTitle={wrappedDemo ? 'Sample Wrapped' : 'Wrapped 2026'} />} />
       </Suspense>}
       {datePrompt && <LoggedDatePrompt item={datePrompt.item} shelf={datePrompt.shelf} Button={Button} onAnswer={answerDatePrompt} />}
@@ -2457,7 +2456,7 @@ export default function App({ tv = false } = {}) {
         onClose={() => { setPreferencesOpen(false); setAccountOpen(true); }} />}
       {featuresVisible && <FeaturesLayer settings={homeFeatures} club={activeClub} accessToken={accessToken} catalogue={featuresOpen === 'catalogue'}
         confirming={Boolean(confirmation)} onConfirm={setConfirmation}
-        onOpenDemo={() => { setFeaturesOpen(false); setWrappedDemo(true); }}
+        onOpenDemo={tv ? null : () => { setFeaturesOpen(false); setWrappedDemo(true); }}
         onMetadataChange={() => setMetadataRevision((current) => current + 1)}
         onClose={() => { setFeaturesOpen(false); setAccountOpen(true); }} />}
       {confirmation && <ConfirmDialog {...confirmation} onClose={() => setConfirmation(null)} />}
