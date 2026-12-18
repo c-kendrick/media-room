@@ -52,7 +52,7 @@ export function rotatedMemberShelfOrder(shelves, memberIds, day) {
     || (rank.get(a.sourceOwnerId) ?? rotated.length) - (rank.get(b.sourceOwnerId) ?? rotated.length));
 }
 
-export function presentClubHome(snapshot, { clubName, memberIds, day, christmasItems }) {
+export function presentClubHome(snapshot, { clubName, memberIds, day, christmasItems = [], featuredShelves = [] }) {
   const mediaShelves = rotatedMemberShelfOrder(snapshot.mediaShelves, memberIds, day).map((shelf) => {
     if (shelf.shelf_id === 'main-priority-watchlist') return { ...shelf, ownerName: null, name: clubName + ' Watchlist' };
     if (!shelf.ownerName) return shelf;
@@ -61,26 +61,38 @@ export function presentClubHome(snapshot, { clubName, memberIds, day, christmasI
       subtitle: [shelf.name.toLowerCase() === 'watchlist' ? '' : shelf.name, shelf.subtitle].filter(Boolean).join(' · '),
     };
   });
-  if (!christmasItems.length) return { ...snapshot, mediaShelves };
-  const seasonalShelf = {
-    shelf_id: CHRISTMAS.id, name: CHRISTMAS.title, subtitle: CHRISTMAS.subtitle,
+  if (!christmasItems.length && !featuredShelves.length) return { ...snapshot, mediaShelves };
+  const featured = christmasItems.length ? [{ ...CHRISTMAS, items: christmasItems }, ...featuredShelves] : featuredShelves;
+  const featuredRows = featured.map(({ id, title, subtitle, colour, motif }) => ({
+    shelf_id: id, name: title, subtitle, colour, motif,
     section: 'screen', virtual: true, seasonal: true,
-  };
-  const itemById = new Map(snapshot.media.map((item) => [item.database_id, item]));
-  const seasonalCopies = new Map(christmasItems.map((row, index) => {
-    const original = itemById.get(row.id);
-    const item = original || { ...row.card, item_id: row.id, database_id: row.id };
-    return [row.id, {
-      ...item,
-      lists: [...(item.lists || []), CHRISTMAS.id],
-      list_positions: { ...item.list_positions, [CHRISTMAS.id]: index },
-      seasonalWatchlisted: row.watchlisted,
-    }];
   }));
+  const itemById = new Map(snapshot.media.map((item) => [item.database_id, item]));
+  const copies = new Map();
+  for (const { id, items } of featured) {
+    items.forEach((row, index) => {
+      const item = copies.get(row.id) || itemById.get(row.id) || {
+        ...row.card, item_id: row.id, database_id: row.id,
+      };
+      copies.set(row.id, {
+        ...item,
+        lists: [...(item.lists || []), id],
+        list_positions: { ...item.list_positions, [id]: index },
+        seasonalWatchlisted: row.watchlisted,
+        animationAudience: row.audience || item.animationAudience,
+      });
+    });
+  }
+  const top = mediaShelves.findIndex((shelf) => shelf.shelf_id === 'main-priority-watchlist');
+  const insertAt = top + 1;
   return {
     ...snapshot,
-    mediaShelves: [...mediaShelves.slice(0, 1), seasonalShelf, ...mediaShelves.slice(1)],
-    media: [...snapshot.media.map((item) => seasonalCopies.get(item.database_id) || item),
-      ...[...seasonalCopies.values()].filter((item) => !itemById.has(item.database_id))],
+    mediaShelves: [...mediaShelves.slice(0, insertAt), ...featuredRows, ...mediaShelves.slice(insertAt)],
+    media: [...snapshot.media.map((item) => copies.get(item.database_id) || item),
+      ...[...copies.values()].filter((item) => !itemById.has(item.database_id))],
   };
+}
+
+export function isHomeFeatureShelf(id) {
+  return typeof id === 'string' && /^(seasonal|spotlight)-/.test(id);
 }

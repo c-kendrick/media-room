@@ -1,4 +1,5 @@
 export const FEATURES = [
+  { id: 'seasonal_spotlights', name: 'Seasonal Shelves & Cinema Spotlights', description: 'Occasion shelves and a new Cinema Spotlight every Monday in Sydney.' },
   { id: 'wrapped_2026', name: 'Wrapped 2026', description: 'The founding-year presentations, statistics and yearbooks.', webOnly: true },
   { id: 'wrapped_archive', name: 'Wrapped Archive', description: 'Replay completed annual editions from Home.', webOnly: true },
   { id: 'media_activity', name: 'Media Activity', description: 'Record viewing, reading and gaming in the media drawer. Recording starts 1 January 2027 in Sydney.', webOnly: true },

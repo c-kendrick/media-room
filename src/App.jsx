@@ -67,9 +67,9 @@ import { LoggedDateField } from './LoggedDateField.jsx';
 import MediaActivity, { containLogDialogFocus } from './MediaActivity.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
 import { mediaActivityActions, mediaActivityOriginShelf } from './media-activity.js';
-import { CHRISTMAS, presentClubHome } from './home-update.js';
+import { CHRISTMAS, isHomeFeatureShelf, presentClubHome } from './home-update.js';
 import { ChristmasHat, ChristmasLights } from './ChristmasDecorations.jsx';
-import { useChristmasItems, useHomeFeatures, useMediaActivityAvailability, useWrappedArchiveAvailability } from './use-home-features.js';
+import { useChristmasItems, useFeaturedShelves, useHomeFeatures, useMediaActivityAvailability, useWrappedArchiveAvailability } from './use-home-features.js';
 import { supabaseRpc } from './supabase.js';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
 import { observeNearbyPoster, openingPosterPreloadUrl, prefersReducedData } from './poster-observer.js';
@@ -779,10 +779,17 @@ export default function App({ tv = false } = {}) {
   const rememberPromptChoice = (answer) => {
     if (answer.hide) void preferences.save({ prompt_for_logged_date: false }).catch(() => setToast('The shelf change was saved. The Date Logged preference could not be saved.'));
   };
+  const shelfRevision = metadataRevision + ':' + (showClubHome ? data.generatedAt : '');
+  const featuredShelves = useFeaturedShelves({
+    clubId: selectedMainWatchlistClub?.id, token: accessToken,
+    enabled: showClubHome && homeFeatures.enabled('seasonal_spotlights'),
+    preview: homeFeatures.preview.seasonal_spotlights === true,
+    day: homeFeatures.day, revision: shelfRevision,
+  });
   const christmasItems = useChristmasItems({
     clubId: selectedMainWatchlistClub?.id, token: accessToken,
-    enabled: showClubHome && homeFeatures.shelf,
-    revision: metadataRevision + ':' + (showClubHome ? data.generatedAt : ''),
+    enabled: showClubHome && homeFeatures.shelf && featuredShelves === null,
+    revision: shelfRevision,
   });
   const homeDay = homeFeatures.day;
   const clubName = activeClub?.name;
@@ -790,8 +797,8 @@ export default function App({ tv = false } = {}) {
   const viewerId = account?.profile?.id;
   const viewData = useMemo(() => showClubHome ? presentClubHome(data, {
     clubName: clubName || 'Club', memberIds: clubMemberIds || (viewerId ? [viewerId] : []),
-    day: homeDay, christmasItems,
-  }) : data, [showClubHome, data, clubName, clubMemberIds, viewerId, homeDay, christmasItems]);
+    day: homeDay, christmasItems, featuredShelves: featuredShelves || undefined,
+  }) : data, [showClubHome, data, clubName, clubMemberIds, viewerId, homeDay, christmasItems, featuredShelves]);
   const featuresVisible = featuresOpen && homeFeatures.admin;
   const preferencesVisible = preferencesOpen && homeFeatures.enabled('account_settings');
   const adminMemberClubs = adminClubs.filter((club) => club.member_ids.includes(account?.profile?.id));
@@ -2330,7 +2337,7 @@ export default function App({ tv = false } = {}) {
           getPosterUrl={cardPosterUrl} Poster={ProgressivePoster}
           CardDetails={TvCardDetails}
           onRandom={(pool, shelfId) => openRandomMedia(pool, shelfId, {
-            data: shelfId === CHRISTMAS.id ? viewData : dataRef.current,
+            data: isHomeFeatureShelf(shelfId) ? viewData : dataRef.current,
             prepareDetails: () => ensureSectionDetails(dataRef.current?.selectedLibrary?.type || rememberedSection.current),
             openMedia: openMediaDrawer,
             notify: setToast,
@@ -2682,7 +2689,7 @@ export default function App({ tv = false } = {}) {
           onOpenFeatures={homeFeatures.admin ? () => { setAccountOpen(false); setFeaturesOpen('release'); } : null}
           activityDevicePreview={!tv && homeFeatures.admin && homeFeatures.permanent.media_activity && !activityCanRecord
             ? { checked: activityPreview, onChange: (checked) => homeFeatures.setPreview({ media_activity: checked }) } : null}
-          onOpenChristmas={homeFeatures.admin && activeClub ? () => { setAccountOpen(false); setFeaturesOpen('catalogue'); } : null}
+          onOpenShelfMatches={homeFeatures.admin && activeClub ? () => { setAccountOpen(false); setFeaturesOpen('catalogue'); } : null}
           onOpenPreferences={homeFeatures.enabled('account_settings') ? () => { setAccountOpen(false); setPreferencesOpen(true); } : null}
           watchlistRequests={tv ? [] : pendingWatchlistRequests}
           collaborationNotifications={tv ? [] : userHub?.shelf_collaboration_notifications || []}
@@ -2919,7 +2926,7 @@ function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, p
   const contentFiltered = hasContentFilters ? items.filter((item) => (
     (!queryLower || mediaSearchText(item).includes(queryLower)) && matchesMediaFacets(item, facets, mediaDisplayTags)
   )) : items;
-  const activeLists = listFilters.filter((id) => id !== CHRISTMAS.id || shelves.some((shelf) => shelf.shelf_id === id));
+  const activeLists = listFilters.filter((id) => !isHomeFeatureShelf(id) || shelves.some((shelf) => shelf.shelf_id === id));
   const randomPool = activeLists.length
     ? contentFiltered.filter((item) => matchesAny(activeLists, item.lists || []))
     : contentFiltered;
@@ -3056,7 +3063,7 @@ function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, p
     shelfOrderDirtyRef.current = false;
     shelfOrderSavingRef.current = true;
     try {
-      if (data.mainWatchlist) await reorderMainWatchlist(accessToken, ordered.filter((shelfId) => shelfId !== 'main-priority-watchlist' && shelfId !== CHRISTMAS.id));
+      if (data.mainWatchlist) await reorderMainWatchlist(accessToken, ordered.filter((shelfId) => shelfId !== 'main-priority-watchlist' && !isHomeFeatureShelf(shelfId)));
       else if (currentLibrary?.id) await reorderLibraryShelves(accessToken, currentLibrary.id, ordered);
       else throw new Error('Choose a library before reordering shelves.');
       confirmedShelfOrderRef.current = ordered;
@@ -3493,7 +3500,7 @@ function shelfNeedsUniformReactionWrap(shelfElement, currentlyWrapped = false) {
 }
 
 const ShelfPosterSegment = memo(function ShelfPosterSegment({
-  rows, segmentIndex, divided, renderSegment, numbered, datedItems, eagerPoster, canRate, actions, openingPosterSlots, seasonal, virtual,
+  rows, segmentIndex, divided, renderSegment, numbered, datedItems, eagerPoster, canRate, actions, openingPosterSlots, seasonal, animationShelf, virtual,
 }) {
   return <div
     className={cls('poster-segment', divided && 'has-divider', !renderSegment && 'is-deferred')}
@@ -3508,6 +3515,7 @@ const ShelfPosterSegment = memo(function ShelfPosterSegment({
           shelfRank={numbered ? segmentIndex * 14 + rowIndex * 7 + itemIndex + 1 : null}
           showLoggedDate={datedItems}
           watchlisted={seasonal && item.seasonalWatchlisted}
+          audience={animationShelf ? item.animationAudience : null}
           eagerPoster={eagerPoster}
           prioritizePoster={itemIndex < openingPosterSlots}
           onClick={(event) => {
@@ -3542,7 +3550,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
   const mobileScrollEnd = useRef(0);
   const [eagerPosters, setEagerPosters] = useState(false);
   const [uniformReactionWrap, setUniformReactionWrap] = useState(false);
-  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.starRatingPending}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
+  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.starRatingPending}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${item.seasonalWatchlisted ?? ''}:${item.animationAudience ?? ''}:${item.owned ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
   useEffect(() => { setDisplayItems(items); }, [serverOrderKey]);
   const displaySegments = useMemo(() => pairedShelfSegments(displayItems), [displayItems]);
   const segmentCount = displaySegments.length;
@@ -3636,12 +3644,13 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
   const previousEnabled = mobileShelfPaging ? mobilePager.previous : currentSegment > 0;
   const nextEnabled = mobileShelfPaging ? mobilePager.next : currentSegment < segmentCount - 1;
   const isMainWatchlist = shelf.shelf_id === 'main-priority-watchlist';
-  const isChristmasShelf = shelf.shelf_id === 'seasonal-christmas';
+  const isChristmasShelf = shelf.shelf_id === CHRISTMAS.id;
   const displayName = mobileShelfPaging && isMainWatchlist ? 'Watchlist'
     : mobileShelfPaging && isChristmasShelf ? 'Christmas' : shelf.name;
   const displaySubtitle = mobileShelfPaging && isMainWatchlist ? ''
     : mobileShelfPaging && isChristmasShelf ? shelf.subtitle?.replace(/^Christmas\s*·\s*/, '') : shelf.subtitle;
-  return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember || shelf.seasonal || (mobileShelfPaging && isMainWatchlist)) && 'main-watchlist-shelf', shelf.seasonal && 'christmas-shelf', uniformReactionWrap && 'uniform-reaction-wrap')}>
+  return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember || shelf.seasonal || (mobileShelfPaging && isMainWatchlist)) && 'main-watchlist-shelf', isChristmasShelf && 'christmas-shelf', shelf.motif && 'featured-shelf', uniformReactionWrap && 'uniform-reaction-wrap')} style={shelf.motif ? { '--shelf-accent': shelf.colour } : undefined}>
+    {shelf.motif && <div className="featured-shelf-trim" aria-hidden="true"><span>{shelf.motif}</span></div>}
     <div className="shelf-head">
       <div className="shelf-title"><span className="shelf-heading-copy">{shelf.ownerName && <small>{shelf.ownerName}</small>}<h2>{displayName}<span>{items.length}</span></h2>{displaySubtitle && <p className="shelf-subtitle">{displaySubtitle}</p>}{shelf.collaborative && <small className="collaborative-shelf-label"><Users size={12} />Collaborative shelf</small>}</span></div>
       <div className={cls('shelf-actions', pagerOnlyActions && 'pager-only')}>
@@ -3680,6 +3689,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
           numbered={shelf.numbered}
           datedItems={shelf.datedItems}
           seasonal={shelf.seasonal}
+          animationShelf={shelf.shelf_id === 'seasonal-animation'}
           eagerPoster={eagerPosters && segmentIndex === 0}
           openingPosterSlots={segmentIndex === 0 ? openingPosterSlots : 0}
           canRate={canRate}
@@ -3974,7 +3984,7 @@ function TvCardRating({ value, title }) {
   </span>;
 }
 
-function MediaCardDetails({ item, title, loggedDate, watchlisted = false, canRate = false, onRate, readOnly = false, readOnlyReactions = readOnly, currentUserId = item.reactionControl?.currentUserId }) {
+function MediaCardDetails({ item, title, loggedDate, watchlisted = false, audience, canRate = false, onRate, readOnly = false, readOnlyReactions = readOnly, currentUserId = item.reactionControl?.currentUserId }) {
   const tags = mediaCardDisplayTags(item);
   const Metadata = readOnly ? 'div' : 'button';
   return <>
@@ -3995,11 +4005,12 @@ function MediaCardDetails({ item, title, loggedDate, watchlisted = false, canRat
         {item.priorities?.map((person) => <span className="card-interest" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>)}
         <span className={cls('media-owned-tag', !item.owned && 'is-placeholder')} aria-hidden={!item.owned}>{item.owned ? 'Owned' : '\u00a0'}</span>
         {watchlisted && <span className="media-owned-tag media-watchlist-tag">Watchlist</span>}
+        {audience && <span className="featured-audience">{audience}</span>}
       </Metadata>
   </>;
 }
 
-function MediaCard({ item, watchlisted, shelfRank = null, showLoggedDate = false, eagerPoster = false, prioritizePoster = false, onClick, canRate, onRate, readOnlyReactions, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
+function MediaCard({ item, watchlisted, audience, shelfRank = null, showLoggedDate = false, eagerPoster = false, prioritizePoster = false, onClick, canRate, onRate, readOnlyReactions, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
   const title = cleanImportedMediaTitle(item.title);
   const loggedDate = showLoggedDate ? formatLoggedDate(item.logged_on) : '';
   const poster = cardPosterUrl(item.poster_url);
@@ -4013,7 +4024,7 @@ function MediaCard({ item, watchlisted, shelfRank = null, showLoggedDate = false
           : <span className="poster-fallback"><Clapperboard /><span>{title}</span></span>}
         <span className="media-card-title">{title}</span>
       </button>
-      <MediaCardDetails item={item} title={title} loggedDate={loggedDate} watchlisted={watchlisted} canRate={canRate} onRate={onRate} readOnlyReactions={readOnlyReactions} />
+      <MediaCardDetails item={item} title={title} loggedDate={loggedDate} watchlisted={watchlisted} audience={audience} canRate={canRate} onRate={onRate} readOnlyReactions={readOnlyReactions} />
       {shelfRank !== null && <span className="shelf-rank" aria-label={`Shelf position ${shelfRank}`}>#{shelfRank}</span>}
     </article>
   );
@@ -5220,7 +5231,7 @@ function FeaturesLayer(props) {
   return <Suspense fallback={null}><HomeFeaturesDialog {...props} Button={Button} /></Suspense>;
 }
 
-function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, onManageUsers, onOpenFeatures, onOpenChristmas, onOpenPreferences, activityDevicePreview, watchlistRequests = [], collaborationNotifications = [], onOpenWatchlistRequest, onOpenCollaboration, viewAsAdmin, onViewAsAdminChange, onAccountUpdated, notify }) {
+function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, onManageUsers, onOpenFeatures, onOpenShelfMatches, onOpenPreferences, activityDevicePreview, watchlistRequests = [], collaborationNotifications = [], onOpenWatchlistRequest, onOpenCollaboration, viewAsAdmin, onViewAsAdminChange, onAccountUpdated, notify }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -5321,7 +5332,7 @@ function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, 
               <Button type="submit" disabled={submitting}>{submitting ? 'Saving…' : 'Save Account Settings'}</Button>
             </form>}
             {error && <p className="auth-error">{error}</p>}
-            <div className="account-actions">{!tv && account.profile?.role === 'admin' && viewAsAdmin && <Button onClick={onManageUsers}>User Management</Button>}{onOpenPreferences && <Button onClick={onOpenPreferences}>Settings</Button>}{onOpenFeatures && <Button onClick={onOpenFeatures}>Features</Button>}{onOpenChristmas && <Button onClick={onOpenChristmas}>Christmas matches</Button>}<Button icon={LogOut} onClick={leave} disabled={submitting}>Sign Out</Button></div>
+            <div className="account-actions">{!tv && account.profile?.role === 'admin' && viewAsAdmin && <Button onClick={onManageUsers}>User Management</Button>}{onOpenPreferences && <Button onClick={onOpenPreferences}>Settings</Button>}{onOpenFeatures && <Button onClick={onOpenFeatures}>Features</Button>}{onOpenShelfMatches && <Button onClick={onOpenShelfMatches}>Shelf Matches</Button>}<Button icon={LogOut} onClick={leave} disabled={submitting}>Sign Out</Button></div>
             {tv && <div className="account-actions"><Button icon={RotateCw} onClick={() => window.location.reload()}>Refresh Site</Button></div>}
           </>
         ) : (

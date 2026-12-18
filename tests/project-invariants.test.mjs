@@ -3758,3 +3758,66 @@ test('Log Item only offers to remove the actual active membership', () => {
   assert.ok(mediaActivityActions('game').some(([action]) => action === 'replayed'));
   assert.deepEqual(mediaActivityActions('other'), []);
 });
+
+test('Update 3A calendar preserves approved overlap, Sydney weeks and year boundaries', async () => {
+  const { CINEMA_SPOTLIGHTS, SEASONAL_SHELVES } = await import('../src/home-shelf-definitions.js');
+  const { scheduledHomeShelves, seasonalWindow, spotlightForDay } = await import('../src/home-shelf-calendar.js');
+  const { sydneyCalendarDay } = await import('../src/home-update.js');
+  const ids = (day) => scheduledHomeShelves(day).map(({ id }) => id);
+  assert.equal(new Set(SEASONAL_SHELVES.map(({ id }) => id)).size, 35);
+  assert.equal(new Set(CINEMA_SPOTLIGHTS.map(({ id }) => id)).size, 52);
+  assert.deepEqual(ids('2027-04-01').slice(0, 2), ['seasonal-easter', 'seasonal-april-fools']);
+  assert.ok(!ids('2027-03-31').includes('seasonal-april-fools'));
+  assert.ok(ids('2027-04-07').includes('seasonal-april-fools'));
+  assert.ok(!ids('2027-04-08').includes('seasonal-april-fools'));
+  assert.deepEqual(ids('2027-12-27').slice(0, 2), ['seasonal-new-year', 'seasonal-hanukkah']);
+  assert.deepEqual(ids('2028-01-01').slice(0, 2), ['seasonal-new-year', 'seasonal-hanukkah']);
+  assert.ok(!ids('2028-01-02').includes('seasonal-hanukkah'));
+  assert.deepEqual(seasonalWindow('lunar', 2027), ['2027-02-03', '2027-02-09']);
+  assert.deepEqual(seasonalWindow('midAutumn', 2027), ['2027-09-12', '2027-09-18']);
+  assert.deepEqual(seasonalWindow('rosh', 2027), ['2027-09-29', '2027-10-05']);
+  assert.deepEqual(seasonalWindow('oktoberfest', 2027), ['2027-09-15', '2027-09-21']);
+  assert.ok(ids('2028-02-29').some((id) => id.startsWith('spotlight-')));
+  assert.equal(spotlightForDay('2028-01-01'), spotlightForDay('2027-12-31'));
+  assert.equal(spotlightForDay('2027-12-12'), CINEMA_SPOTLIGHTS[51]);
+  assert.equal(spotlightForDay('2027-12-13'), CINEMA_SPOTLIGHTS[0]);
+  for (const [before, after] of [
+    ['2026-12-20T12:59:59Z', '2026-12-20T13:00:00Z'],
+    ['2027-06-06T13:59:59Z', '2027-06-06T14:00:00Z'],
+  ]) {
+    assert.notEqual(spotlightForDay(sydneyCalendarDay(new Date(before))), spotlightForDay(sydneyCalendarDay(new Date(after))));
+  }
+});
+
+test('Home shelf matches deduplicate, preserve ownership, prioritise watchlists and obey editorial exclusions', async () => {
+  const { matchHomeShelves } = await import('../src/home-shelf-matching.js');
+  const { SEASONAL_SHELVES, CINEMA_SPOTLIGHTS } = await import('../src/home-shelf-definitions.js');
+  const spotlight = CINEMA_SPOTLIGHTS[0];
+  const comedy = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-april-fools');
+  const lunar = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-lunar-new-year');
+  const row = (id, workKey, title, details = {}) => ({
+    id, workKey, watchlisted: details.watchlisted ?? false, overrides: details.overrides,
+    card: { title, year: 2000, type: 'film', genres: details.genres ?? ['Comedy'], owned: details.owned, star_rating: details.rating },
+    metadata: details.metadata,
+  });
+  const rows = [
+    row('owned', 'film:tmdb:1', 'Z Comedy', { owned: true }),
+    row('watch', 'title:alias', 'Z Comedy', { watchlisted: true, rating: 5 }),
+    row('other', 'film:tmdb:2', 'A Comedy'),
+    row('exclude', 'film:tmdb:3', 'Excluded', { overrides: { [comedy.id]: false } }),
+    row('forced', 'film:tmdb:4', 'Manual', { genres: [], overrides: { [comedy.id]: true } }),
+  ];
+  const matches = matchHomeShelves([comedy, lunar, spotlight], rows);
+  assert.deepEqual(matches.map(({ id }) => id), [comedy.id, spotlight.id]);
+  assert.deepEqual(matches[0].items.map(({ id }) => id), ['owned', 'other', 'forced']);
+  assert.equal(matches[0].items[0].watchlisted, true);
+  assert.equal(matches[0].items[0].card.owned, true);
+  assert.equal(matches[1].items[0].id, 'owned');
+  assert.deepEqual(matchHomeShelves([lunar], [
+    row('new-year', 'film:tmdb:5', 'Festival', { genres: [], metadata: { keywords: [{ id: 12, name: 'Chinese New Year' }] } }),
+  ])[0].items.map(({ id }) => id), ['new-year']);
+  const beyond = CINEMA_SPOTLIGHTS.find(({ id }) => id === 'spotlight-beyond-hollywood');
+  const valid = row('outside-us', 'film:tmdb:6', 'International', { metadata: { countries: ['FR'] } });
+  const coProduction = row('mixed', 'film:tmdb:7', 'Co-production', { metadata: { countries: ['FR', 'US'] } });
+  assert.deepEqual(matchHomeShelves([beyond], [valid, coProduction])[0].items.map(({ id }) => id), ['outside-us']);
+});

@@ -681,7 +681,7 @@ export default function TvRoom({
     return <article key={meta.slot ?? id} className="tv-poster-card">
       {onOpen ? <button className="tv-poster-open" type="button" data-tv-focus={meta.hidden ? undefined : id} onClick={onOpen}>{face}</button>
         : <div className="tv-poster-open">{face}</div>}
-      <CardDetails item={item} title={title} loggedDate={meta.date} watchlisted={meta.watchlisted} currentUserId={account?.profile?.id} readOnly />
+      <CardDetails item={item} title={title} loggedDate={meta.date} watchlisted={meta.watchlisted} audience={meta.audience} currentUserId={account?.profile?.id} readOnly />
       {meta.rank && <small className="tv-rank" aria-label={`Shelf position ${meta.rank}`}>#{meta.rank}</small>}
     </article>;
   }, [getTitle, getPosterUrl, Poster, CardDetails, account?.profile?.id]);
@@ -693,6 +693,7 @@ export default function TvRoom({
         prepareArtwork: preloadArtwork,
         hidden,
         watchlisted: entry.seasonal && item.seasonalWatchlisted,
+        audience: entry.shelf_id === 'seasonal-animation' ? item.animationAudience : null,
         rank: entry.numbered ? page * 14 + rowIndex * 7 + column + 1 : null,
         date: entry.datedItems ? formatLoggedDate(item.logged_on) : '',
       }))}
@@ -730,10 +731,11 @@ export default function TvRoom({
       </aside>
       <main className="tv-centre" aria-busy={loading}>
         <section className="tv-active-shelf" aria-labelledby="tv-shelf-title">
-          <header className={'tv-shelf-header' + (shelf?.seasonal ? ' christmas-shelf' : '')}>
+          <header className={'tv-shelf-header' + (shelf?.shelf_id === 'seasonal-christmas' ? ' christmas-shelf' : '') + (shelf?.motif ? ' featured-shelf' : '')}
+            style={shelf?.motif ? { '--shelf-accent': shelf.colour } : undefined}>
             <div className="tv-shelf-heading">
               {!data.mainWatchlist && shelf?.ownerName && <span className="tv-nav-label">{shelf.ownerName}</span>}
-              <h1 id="tv-shelf-title">{shelf?.name || library?.name || data.collectionTitle}</h1>
+              <h1 id="tv-shelf-title">{shelf?.motif && <span className="featured-shelf-motif" aria-hidden="true">{shelf.motif}</span>}{shelf?.name || library?.name || data.collectionTitle}</h1>
               {!data.mainWatchlist && shelf?.subtitle && <p>{shelf.subtitle}</p>}
             </div>
             <button className="tv-quiet tv-shelf-pick" data-tv-focus="pick" aria-label={shelf ? `Pick randomly from ${shelf.name}` : 'Pick from shelf'}
@@ -780,9 +782,10 @@ export default function TvRoom({
                 {previews.slice(0, count).map((preview, index) => {
                   const pages = shelfPages.get(preview.shelf_id);
                   const page = shelfPage(pages, position.shelves?.[preview.shelf_id]?.page);
-                  return <section className={'tv-lower-shelf' + (preview.seasonal ? ' christmas-shelf' : '')} key={preview.shelf_id} hidden={visible && index >= lowerShelfCapacity}>
+                  return <section className={'tv-lower-shelf' + (preview.shelf_id === 'seasonal-christmas' ? ' christmas-shelf' : '') + (preview.motif ? ' featured-shelf' : '')}
+                    style={preview.motif ? { '--shelf-accent': preview.colour } : undefined} key={preview.shelf_id} hidden={visible && index >= lowerShelfCapacity}>
                     {preview.ownerName && <span className="tv-nav-label">{preview.ownerName}</span>}
-                    <h2>{preview.name}</h2>
+                    <h2>{preview.motif && <span className="featured-shelf-motif" aria-hidden="true">{preview.motif}</span>}{preview.name}</h2>
                     {pages[page] && <div className="tv-poster-grid">{renderShelfRows(preview, pages[page], page, false)}</div>}
                   </section>;
                 })}
