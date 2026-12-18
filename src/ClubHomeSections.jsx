@@ -5,7 +5,7 @@ import { rotatedClubMemberIds } from './home-update.js';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES } from './club-home.js';
 
 const PAGE_SIZE = 24;
-const ACTIVITY_LIMIT = 50;
+const ACTIVITY_LIMIT = 64;
 const ACTIVITY_ROWS = 4;
 const NARROW_ACTIVITY = '(max-width: 760px)';
 const actions = {
@@ -104,6 +104,9 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
       <div className="club-activity-nav" role="group" aria-label="Club activity navigation">
         <button type="button" aria-label="Newer activity" aria-controls="club-activity-feed"
           disabled={page === 0} onClick={() => setStart((page - 1) * pageSize)}><ChevronUp aria-hidden="true" /></button>
+        <span className="club-activity-page" aria-label={`Page ${page + 1} of ${lastPage + 1}`}>
+          <span>{page + 1}</span><span aria-hidden="true">/</span><span>{lastPage + 1}</span>
+        </span>
         <button type="button" aria-label="Older activity" aria-controls="club-activity-feed"
           disabled={page >= lastPage} onClick={() => setStart((page + 1) * pageSize)}><ChevronDown aria-hidden="true" /></button>
       </div>
