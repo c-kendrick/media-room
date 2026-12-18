@@ -229,42 +229,67 @@ declare
   film constant uuid := 'ab000000-0000-4000-8000-000000000004';
   older constant uuid := 'ab000000-0000-4000-8000-000000000005';
   newer constant uuid := 'ab000000-0000-4000-8000-000000000006';
+  first_log constant uuid := 'ab000000-0000-4000-8000-000000000007';
   earliest_shelf constant uuid := 'ab000000-0000-4000-8000-000000000011';
   recent_shelf constant uuid := 'ab000000-0000-4000-8000-000000000012';
   manual_shelf constant uuid := 'ab000000-0000-4000-8000-000000000013';
   today constant date := (statement_timestamp() at time zone 'Australia/Sydney')::date;
+  watchlist uuid;
+  preferred_shelf uuid;
   shelf_id_to_check uuid;
   snapshot jsonb;
 begin
   update public.shelves set is_dated = true, deleted_at = null
   where id in (earliest_shelf, recent_shelf, manual_shelf);
+  perform public.save_dated_shelf_order(earliest_shelf, array[]::uuid[], 'earliest');
   delete from public.shelf_media_items where shelf_id = recent_shelf and media_item_id = film;
   insert into public.media_items(id, collection_id, library_id, type, title, logged_on)
   select v.id, m.collection_id, m.library_id, m.type, v.title, v.logged_on
   from public.media_items m
-  cross join (values (older, 'Earlier fixture', today - 20), (newer, 'Later fixture', today - 5))
+  cross join (values (older, 'Earlier fixture', today - 20), (newer, 'Later fixture', today - 5),
+    (first_log, 'Title from Watchlist', null::date))
     v(id, title, logged_on)
   where m.id = film;
 
   perform public.append_media_shelf_memberships(older, array[earliest_shelf, recent_shelf, manual_shelf]);
   perform public.append_media_shelf_memberships(newer, array[earliest_shelf, recent_shelf, manual_shelf]);
-  perform public.save_dated_shelf_order(earliest_shelf, array[older, newer], 'earliest');
-  perform public.save_dated_shelf_order(recent_shelf, array[newer, older], 'recent');
   perform public.save_dated_shelf_order(manual_shelf, array[newer, film, older], 'manual');
-  perform public.append_media_shelf_memberships(film, array[earliest_shelf]);
+
+  select s.id into strict watchlist from public.shelves s
+  join public.media_items m on m.library_id = s.library_id and m.id = film
+  where s.is_required and s.name = 'Watchlist';
+  perform public.append_media_shelf_memberships(first_log, array[watchlist]);
+  perform public.append_media_shelf_memberships(film, array[watchlist]);
+  -- Reproduce the reported state: newest-first positions left over from an
+  -- arrangement, but no saved chronological direction on the dated shelf.
+  perform public.save_dated_shelf_order(recent_shelf, array[newer, older], 'manual');
   perform public.save_media_activity_destination('screen', recent_shelf);
-  perform public.log_media_item(film, 'watched', today, gen_random_uuid(), earliest_shelf, recent_shelf);
+  preferred_shelf := (public.get_media_activity(first_log)->'destination'->>'id')::uuid;
+  if preferred_shelf is distinct from recent_shelf then
+    raise exception 'The Watchlist title did not use the designated shelf';
+  end if;
+  perform public.log_media_item(first_log, 'watched', today, gen_random_uuid(), watchlist, preferred_shelf);
   if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = recent_shelf)
-    is distinct from array[film, newer, older]
-    or exists (select 1 from public.shelf_media_items where shelf_id = earliest_shelf and media_item_id = film) then
-    raise exception 'Today''s log did not move into the first position on the recent-first shelf';
+    is distinct from array[newer, older, first_log]
+    or exists (select 1 from public.shelf_media_items where shelf_id = watchlist and media_item_id = first_log) then
+    raise exception 'Log Item did not move the Watchlist title using the manual shelf order';
+  end if;
+
+  -- Arrange Shelf saves both the repaired positions and the selected mode.
+  perform public.save_dated_shelf_order(recent_shelf, array[first_log, newer, older], 'recent');
+  preferred_shelf := (public.get_media_activity(film)->'destination'->>'id')::uuid;
+  perform public.log_media_item(film, 'watched', today, gen_random_uuid(), watchlist, preferred_shelf);
+  if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = recent_shelf)
+    is distinct from array[first_log, film, newer, older]
+    or exists (select 1 from public.shelf_media_items where shelf_id = watchlist and media_item_id = film) then
+    raise exception 'Today''s second log did not follow the saved date order and stable tie positions';
   end if;
 
   perform public.log_media_item(film, 'rewatched', today - 10, gen_random_uuid(), null, earliest_shelf);
   if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = earliest_shelf)
     is distinct from array[older, film, newer]
     or (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = recent_shelf)
-    is distinct from array[newer, film, older] then
+    is distinct from array[first_log, newer, film, older] then
     raise exception 'Backdating did not insert and reposition the item on both chronological shelves';
   end if;
 
@@ -272,7 +297,7 @@ begin
   if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = earliest_shelf)
     is distinct from array[older, newer, film]
     or (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = recent_shelf)
-    is distinct from array[film, newer, older] then
+    is distinct from array[first_log, film, newer, older] then
     raise exception 'Re-logging an existing destination membership did not update both chronological positions';
   end if;
 
