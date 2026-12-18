@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, ChevronUp, Film, Gamepad2, Pencil, Plus, Search, Star, X } from 'lucide-react';
 import { supabaseRpc } from './supabase.js';
-import { rotatedClubMemberIds, sydneyCalendarDay } from './home-update.js';
+import { rotatedClubMemberIds } from './home-update.js';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES } from './club-home.js';
 
 const PAGE_SIZE = 24;
@@ -114,7 +114,6 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
         <ol className="club-activity-grid" start={first + 1}>
           {visible.map((entry) => {
             const logged = new Date(entry.recorded_at);
-            const recordedSeparately = entry.activity_type !== 'media_added' && entry.occurred_on && entry.occurred_on !== sydneyCalendarDay(logged);
             return <li key={entry.id}>
               <button type="button" className="club-activity-card" onClick={() => onOpen(entry.media)}>
                 <Artwork media={entry.media} Poster={Poster} posterUrl={posterUrl} />
@@ -124,7 +123,6 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
                   <small>{mediaTypes[entry.media.type]} · {entry.activity_type === 'media_added' || !entry.occurred_on
                     ? <>{!entry.occurred_on && 'Recorded '}<time dateTime={entry.recorded_at}>{recordedDate.format(logged)}</time></>
                     : <time dateTime={entry.occurred_on}>{dateLabel(entry.occurred_on)}</time>}</small>
-                  {recordedSeparately && <small>Recorded <time dateTime={entry.recorded_at}>{recordedDate.format(logged)}</time></small>}
                 </span>
               </button>
             </li>;

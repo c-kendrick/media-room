@@ -1,8 +1,8 @@
 -- Read-only. Review these proposed rows before running the separate backfill.
 -- The backfill uses the same fixed bounds and evidence query.
 with bounds as (
-  -- Thirty completed Sydney calendar days before the review date.
-  select date '2026-12-18' - 30 as start_day, date '2026-12-18' as end_day
+  -- The preceding 30 Sydney calendar days plus the 18 December review day.
+  select date '2026-12-18' - 30 as start_day, date '2026-12-19' as end_day
 ), kit_collection as (
   -- Use the same Kit collection anchor as the reviewed 2026 shelf mappings.
   select c.id, c.owner_id
