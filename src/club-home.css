@@ -34,6 +34,87 @@
 }
 
 .club-section-nav button:hover { background: #805947; }
+/* Keep both slots sized so the handoff cannot move the shelves or header controls. */
+.club-section-nav[inert] { visibility: hidden; }
+
+.topbar-home-nav { position: relative; display: flex; min-width: 0; }
+.topbar-home-nav:empty { display: none; }
+.club-return-top-tooltip {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% - 3px);
+  inset-inline-start: 3px;
+  visibility: hidden;
+  padding: .4rem .55rem;
+  border: 1px solid #cdbdac;
+  border-radius: 4px;
+  background: #fffaf2;
+  color: #634237;
+  font: 650 .82rem/1.2 var(--brand-serif, Georgia, serif);
+  white-space: nowrap;
+}
+.topbar-home-nav:has(.club-section-nav-sticky:not([inert])):has(.club-return-top:is(:hover, :focus-visible), .club-return-top-tooltip:hover) .club-return-top-tooltip {
+  visibility: visible;
+}
+.club-section-nav-sticky { align-items: center; flex-basis: auto; }
+.club-section-nav .club-return-top {
+  display: grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  padding: 0;
+  border-radius: 50%;
+  border-color: #cdbdac;
+  background: #fffaf2;
+  color: #634237;
+}
+.club-section-nav .club-return-top:hover { background: #f2e4d8; border-color: #936b58; }
+
+@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse))) {
+  .topbar:has(.club-section-nav-sticky) { container: home-header / inline-size; }
+  .top-actions:has(.club-section-nav-sticky) { flex: 0 1 auto; min-width: 0; }
+  .top-actions:has(.club-section-nav-sticky) :is(.share-collection-button, .users-button) { flex: none; }
+  .top-actions:has(.club-section-nav-sticky) .account-button { min-width: 0; max-width: 140px; }
+  .top-actions:has(.club-section-nav-sticky) .account-desktop-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 1071px) and (not ((hover: none) and (pointer: coarse))) {
+  .christmas-room .topbar:has(.club-section-nav-sticky) {
+    grid-template-columns: minmax(0, 1fr) clamp(84px, 9vw, 145px) minmax(0, max-content);
+  }
+}
+
+@container home-header (max-width: 820px) {
+  .club-section-nav-sticky { gap: .3rem; }
+  .club-section-nav-sticky button:not(.club-return-top) { padding-inline: .46rem; }
+}
+
+@container home-header (max-width: 760px) {
+  .search-trigger { min-width: 38px; }
+  .search-trigger kbd, .top-actions .account-desktop-label { display: none; }
+  .top-actions :is(.users-button, .account-button) {
+    width: 40px;
+    padding: 0 !important;
+    justify-content: center;
+    gap: 0;
+  }
+  .top-actions .users-button { font-size: 0 !important; }
+}
+
+@container home-header (max-width: 625px) {
+  .top-actions .share-collection-button {
+    width: 40px;
+    padding: 0 !important;
+    justify-content: center;
+    gap: 0;
+    font-size: 0 !important;
+  }
+}
+
 .club-section-nav button:focus-visible,
 .club-home-section :is(button, [tabindex]):focus-visible {
   outline: 2px solid #9e5944;
@@ -323,7 +404,7 @@ button.club-favourite-card { cursor: pointer; }
 .club-picker-footer button { flex-shrink: 0; }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) {
-  .club-section-nav { display: none; }
+  .club-section-nav, .topbar-home-nav { display: none; }
 }
 
 @media (max-width: 760px) {

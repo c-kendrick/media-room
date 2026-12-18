@@ -3972,6 +3972,25 @@ test('Club Home and its navigation put activity and favourites after the visible
   assert.equal(clubHomeSections([shelves[0], shelves[1]], { favourites: true }).insertion, 2);
 });
 
+test('Home navigation hands off to the sticky bar without changing its targets or mobile visibility', async () => {
+  const [app, navigation, styles] = await Promise.all([
+    read('src/App.jsx'), read('src/ClubSectionNavigation.jsx'), read('src/club-home.css'),
+  ]);
+  const header = app.slice(app.indexOf('<header className="topbar">'), app.indexOf('<main className={cls(collectionLoading'));
+  assert.doesNotMatch(header, /CalendarDays|className="today"/);
+  assert.match(header, /ref=\{setHomeHeaderSlot\}[\s\S]*className="share-collection-button"/);
+  assert.match(app, /showClubSections && clubHome\.navigation \? clubSectionLinks\(visibleShelves, clubSections\) : \[\]/);
+  assert.match(app, /sectionLinks.length > 0 && <ClubSectionNavigation links=\{sectionLinks\}/);
+  assert.match(navigation, /hero\.getBoundingClientRect\(\)\.bottom <= header\.getBoundingClientRect\(\)\.bottom/);
+  assert.match(navigation, /ref=\{heroNav\}[^>]*inert=\{inHeader\}/);
+  assert.match(navigation, /ref=\{headerNav\}[^>]*inert=\{!inHeader\}/);
+  assert.match(navigation, /aria-label="Return to top" aria-describedby=\{tooltipId\}[\s\S]*role="tooltip"/);
+  assert.match(navigation, /prefers-reduced-motion: reduce.*\? 'instant' : 'smooth'/);
+  assert.match(styles, /\.club-section-nav\[inert\] \{ visibility: hidden; \}/);
+  assert.match(styles, /\.main-watchlist-page \.media-shelf \{ scroll-margin-top: 5rem; \}/);
+  assert.match(styles, /@media \(max-width: 760px\), \(hover: none\) and \(pointer: coarse\) \{\s+\.club-section-nav, \.topbar-home-nav \{ display: none; \}/);
+});
+
 test('Club favourites use the same weekly rotation and retain members without watchlists', async () => {
   const { rotatedClubMemberIds, rotatedMemberShelfOrder } = await import('../src/home-update.js');
   const ids = ['d', 'b', 'c', 'a'];
