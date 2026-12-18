@@ -41,12 +41,17 @@ export function eventInSeason(event, day) {
   return monthDay >= event.start && monthDay <= event.end;
 }
 
-export function rotatedMemberShelfOrder(shelves, memberIds, day) {
+export function rotatedClubMemberIds(memberIds, day) {
   const stableMembers = [...new Set(memberIds)].sort();
-  if (!stableMembers.length) return shelves;
+  if (!stableMembers.length) return stableMembers;
   const week = Math.floor((Date.parse(day + 'T00:00:00Z') - rotationAnchor) / weekLength);
   const offset = ((week % stableMembers.length) + stableMembers.length) % stableMembers.length;
-  const rotated = [...stableMembers.slice(offset), ...stableMembers.slice(0, offset)];
+  return [...stableMembers.slice(offset), ...stableMembers.slice(0, offset)];
+}
+
+export function rotatedMemberShelfOrder(shelves, memberIds, day) {
+  const rotated = rotatedClubMemberIds(memberIds, day);
+  if (!rotated.length) return shelves;
   const rank = new Map(rotated.map((id, index) => [id, index]));
   return [...shelves].sort((a, b) => Number(Boolean(b.virtual)) - Number(Boolean(a.virtual))
     || (rank.get(a.sourceOwnerId) ?? rotated.length) - (rank.get(b.sourceOwnerId) ?? rotated.length));

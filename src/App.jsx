@@ -67,6 +67,8 @@ import { LoggedDateField } from './LoggedDateField.jsx';
 import MediaActivity, { containLogDialogFocus } from './MediaActivity.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
 import { mediaActivityActions, mediaActivityOriginShelf } from './media-activity.js';
+import { ClubActivity, ClubFavourites } from './ClubHomeSections.jsx';
+import { CLUB_ACTIVITY, CLUB_FAVOURITES, clubHomeSections, clubMediaItem, clubSectionLinks } from './club-home.js';
 import { CHRISTMAS, isHomeFeatureShelf, presentClubHome } from './home-update.js';
 import { ChristmasHat, ChristmasLights } from './ChristmasDecorations.jsx';
 import { useChristmasItems, useFeaturedShelves, useHomeFeatures, useMediaActivityAvailability, useWrappedArchiveAvailability } from './use-home-features.js';
@@ -618,6 +620,7 @@ export default function App({ tv = false } = {}) {
   const [wrappedDemo, setWrappedDemo] = useState(false);
   const [metadataRevision, setMetadataRevision] = useState(0);
   const [seasonalDetails, setSeasonalDetails] = useState(null);
+  const [clubDrawer, setClubDrawer] = useState(null);
   const [accountOpen, setAccountOpen] = useState(() => new URLSearchParams(window.location.search).get('auth') === 'signin');
   const [shareOpen, setShareOpen] = useState(false);
   const [usersOpen, setUsersOpen] = useState(false);
@@ -799,6 +802,12 @@ export default function App({ tv = false } = {}) {
     clubName: clubName || 'Club', memberIds: clubMemberIds || (viewerId ? [viewerId] : []),
     day: homeDay, christmasItems, featuredShelves: featuredShelves || undefined,
   }) : data, [showClubHome, data, clubName, clubMemberIds, viewerId, homeDay, christmasItems, featuredShelves]);
+  const clubHome = !tv && showClubHome && selectedMainWatchlistClub ? {
+    id: selectedMainWatchlistClub.id, day: homeDay,
+    activity: homeFeatures.enabled('club_activity'), activityPreview: homeFeatures.preview.club_activity === true,
+    favourites: homeFeatures.enabled('club_favourites'), favouritesPreview: homeFeatures.preview.club_favourites === true,
+    navigation: homeFeatures.enabled('club_navigation'),
+  } : null;
   const featuresVisible = featuresOpen && homeFeatures.admin;
   const preferencesVisible = preferencesOpen && homeFeatures.enabled('account_settings');
   const adminMemberClubs = adminClubs.filter((club) => club.member_ids.includes(account?.profile?.id));
@@ -1802,11 +1811,15 @@ export default function App({ tv = false } = {}) {
   }, [toast]);
 
   const selectedOriginalMedia = data?.media?.find((item) => item.item_id === selectedMediaId);
-  const selectedSeasonalMedia = selectedOriginalMedia ? null : viewData?.media?.find((item) => item.item_id === selectedMediaId);
+  const clubDrawerItem = clubHome && clubDrawer?.token === accessToken && clubDrawer.clubId === clubHome.id
+    && clubHome[clubDrawer.feature] && clubDrawer.media.id === selectedMediaId ? clubMediaItem(clubDrawer.media) : null;
+  const selectedSeasonalMedia = selectedOriginalMedia ? null
+    : viewData?.media?.find((item) => item.item_id === selectedMediaId) || clubDrawerItem;
   const loadedSeasonalDetails = seasonalDetails?.key === accessToken ? seasonalDetails?.details : null;
   const selectedMedia = selectedOriginalMedia || (selectedSeasonalMedia && loadedSeasonalDetails?.id === selectedSeasonalMedia.database_id
     ? { ...selectedSeasonalMedia, ...loadedSeasonalDetails } : selectedSeasonalMedia);
   const openMediaDrawer = (itemId, originShelfId = null, sequence = null, randomizerSelected = false) => {
+    setClubDrawer(null);
     const version = ++drawerSequenceVersion.current;
     setLogItem(null);
     setUnavailableDetailId(null);
@@ -1819,6 +1832,10 @@ export default function App({ tv = false } = {}) {
     void playDrawerSequence(sequence, (item) => {
       if (drawerSequenceVersion.current === version) setSelectedMediaId(item.item_id);
     });
+  };
+  const openClubMedia = (media, feature) => {
+    openMediaDrawer(media.id);
+    setClubDrawer({ clubId: clubHome.id, token: accessToken, media, feature });
   };
   const selectedMediaNeedsDetails = Boolean(selectedMedia?.database_id && !selectedMedia.details_loaded && data?.storage === 'supabase');
   useEffect(() => {
@@ -2447,7 +2464,7 @@ export default function App({ tv = false } = {}) {
         {error && <div className="error-banner">{sharedMode ? 'The shared collection could not refresh. Access may have been closed or revoked.' : `The public collection could not refresh: ${error}`}</div>}
 
         <main className={cls(collectionLoading && 'collection-loading')} aria-busy={collectionLoading}>
-          <MediaView key={data.collectionId} data={viewData} onOpenWrapped={wrappedAvailable ? () => openWrapped(false) : null} onOpenWrappedArchive={archiveAvailable ? () => openWrapped(true) : null} itemPlacement={itemPlacement} placementPreview={placementPreview} showClubHome={showClubHome} homeNavLabel={homeNavLabel} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} onCreatedStarRating={syncCreatedStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
+          <MediaView key={data.collectionId} data={viewData} clubHome={clubHome} openClubMedia={openClubMedia} onOpenWrapped={wrappedAvailable ? () => openWrapped(false) : null} onOpenWrappedArchive={archiveAvailable ? () => openWrapped(true) : null} itemPlacement={itemPlacement} placementPreview={placementPreview} showClubHome={showClubHome} homeNavLabel={homeNavLabel} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} onCreatedStarRating={syncCreatedStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
         </main>
         <footer><span>Published from Kit’s Local Media Room.</span><ProviderCredits /></footer>
       </div>
@@ -2800,7 +2817,7 @@ function StarRating({ value, editable = false, pending = false, onChange, label 
   </span>;
 }
 
-function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, placementPreview, showClubHome, homeNavLabel, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onSaveLibraryOrder, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, onCreatedStarRating, isStarRatingPending, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
+function MediaView({ data, clubHome, openClubMedia, onOpenWrapped, onOpenWrappedArchive, itemPlacement, placementPreview, showClubHome, homeNavLabel, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onSaveLibraryOrder, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, onCreatedStarRating, isStarRatingPending, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
   const [section, setSection] = useState(() => data.selectedLibrary?.type || (MEDIA_SECTIONS.has(initialSection) ? initialSection : 'screen'));
   const [query, setQuery] = useState('');
   const [listFilters, setListFilters] = useState([]);
@@ -3214,6 +3231,17 @@ function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, p
     });
   };
 
+  const showClubSections = clubHome && !sectionLoading && !queryLower;
+  const { insertion, sections: clubSections } = clubHomeSections(visibleShelves, showClubSections ? clubHome : {});
+  const sectionLinks = showClubSections && clubHome.navigation ? clubSectionLinks(visibleShelves, clubSections) : [];
+  const homeSections = [...visibleShelves.slice(0, insertion), ...clubSections, ...visibleShelves.slice(insertion)];
+  const openSection = (id) => {
+    const target = document.getElementById(id);
+    if (!target) return;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  };
   return (
     <div className={cls('page media-page', data.mainWatchlist ? 'main-watchlist-page' : 'collection-page')}>
       <div className={cls('media-command public-media-command dotted', data.mainWatchlist && 'has-title-control')}>
@@ -3237,11 +3265,14 @@ function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, p
           {showClubHome && onOpenWrapped && <WrappedInvite onOpen={onOpenWrapped} compact />}
         </div>
 
-        <div className="media-action-row public-actions">
+        <div className={cls('media-action-row public-actions', sectionLinks.length > 0 && 'club-home-actions')}>
           <Button className="random-pick" icon={Shuffle} onClick={pickRandom}>{data.mainWatchlist ? 'Pick an item' : `Pick a ${singularLabel}`}</Button>
           {(listFilters.length || ratingFilters.length || ownershipFilters.length || formatFilters.length || genreFilters.length || typeFilters.length || stampFilters.length || query) && (
             <button className="clear-media-filters" type="button" onClick={clearFilters}><SlidersHorizontal size={14} />Clear filters</button>
           )}
+          {sectionLinks.length > 0 && <nav className="club-section-nav" aria-label="Club page sections">
+            {sectionLinks.map(({ id, label }) => <button key={id} type="button" onClick={() => openSection(id)}>{label}</button>)}
+          </nav>}
         </div>
       </div>
 
@@ -3260,7 +3291,14 @@ function MediaView({ data, onOpenWrapped, onOpenWrappedArchive, itemPlacement, p
       {sectionLoading && <SectionLoadingState branded={data.mainWatchlist} label={homeNavLabel} />}
 
       <div className={cls('dynamic-shelves', queryLower && 'has-search-results', sectionLoading && 'is-loading')}>
-        {visibleShelves.map((shelf, index) => {
+        {homeSections.map((shelf, index) => {
+          if (shelf === CLUB_ACTIVITY) return <ClubActivity key={[clubHome.id, accessToken, clubHome.activityPreview, data.generatedAt].join(':')}
+            scope={{ clubId: clubHome.id, token: accessToken, preview: clubHome.activityPreview }}
+            onOpen={(media) => openClubMedia(media, 'activity')} Poster={ProgressivePoster} posterUrl={cardPosterUrl} />;
+          if (shelf === CLUB_FAVOURITES) return <ClubFavourites key={[clubHome.id, accessToken, clubHome.favouritesPreview].join(':')}
+            scope={{ clubId: clubHome.id, token: accessToken, preview: clubHome.favouritesPreview }}
+            day={clubHome.day} viewerId={currentUserId}
+            onOpen={(media) => openClubMedia(media, 'favourites')} Poster={ProgressivePoster} posterUrl={cardPosterUrl} />;
           const arrangeItems = arrangeItemsByShelf.get(shelf.shelf_id) || [];
           const shelfItems = contentItemsByShelf.get(shelf.shelf_id) || [];
           if (!shelfItems.length && queryLower) return null;

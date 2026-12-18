@@ -1,4 +1,7 @@
 export const FEATURES = [
+  { id: 'club_activity', name: 'Club Activity', description: 'A collection activity feed for each club on Home.', webOnly: true },
+  { id: 'club_favourites', name: 'Club Favourites', description: 'One favourite chosen by each club member.', webOnly: true },
+  { id: 'club_navigation', name: 'Club Section Navigation', description: 'Jump to visible sections from the club page heading.', webOnly: true },
   { id: 'seasonal_spotlights', name: 'Seasonal Shelves & Cinema Spotlights', description: 'Occasion shelves and a new Cinema Spotlight every Monday in Sydney.' },
   { id: 'wrapped_2026', name: 'Wrapped 2026', description: 'The founding-year presentations, statistics and yearbooks.', webOnly: true },
   { id: 'wrapped_archive', name: 'Wrapped Archive', description: 'Replay completed annual editions from Home.', webOnly: true },

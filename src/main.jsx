@@ -8,6 +8,7 @@ import './media-social.css';
 import './home-update.css';
 import './christmas.css';
 import './home-shelves.css';
+import './club-home.css';
 
 function registerMediaRoomServiceWorker() {
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return;
