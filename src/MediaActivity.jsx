@@ -202,7 +202,7 @@ export default function LogItemDialog({
   async function assignShelf(id, knownShelf) {
     const result = await onAssign(id);
     const assigned = result?.destination || result?.shelves?.find((shelf) => shelf.id === id);
-    setDestination(assigned || knownShelf);
+    setDestination(assigned ? { ...knownShelf, ...assigned } : knownShelf);
     setPlaceDestination(true);
   }
 
@@ -335,6 +335,9 @@ export default function LogItemDialog({
                     onClick={showPicker}>Assign logged shelf</button>
                 </div>
               </div>
+              {placeDestination && destination?.datedItems && destination.dateOrder === 'manual' && (
+                <p className="log-item-note">This shelf uses manual order. To place logs by date, choose a direction in Arrange Shelf and save.</p>
+              )}
               {sameShelf && <p className="log-item-note">The item will stay on {sourceShelf.name}.</p>}
             </div>
           </fieldset>

@@ -203,16 +203,19 @@ export async function loadCollectionsLibraries({ collectionIds = [], fresh = fal
   return grouped;
 }
 
-export async function loadCompatibleShelves(collectionId, libraryIds, accessToken) {
+export async function loadCompatibleShelves(collectionId, libraryIds, accessToken, { shelfId } = {}) {
   if (!libraryIds.length) return [];
   const rows = await selectWithOptionalColumn('shelves', {
     collection_id: 'eq.' + collectionId,
     library_id: `in.(${libraryIds.join(',')})`,
+    ...(shelfId ? { id: 'eq.' + shelfId } : {}),
     deleted_at: 'is.null',
     select: 'id,library_id,name,section,position,is_queue_list',
     order: 'position.asc,id.asc',
-  }, 'is_dated', { fresh: true, accessToken });
-  return rows.map(({ id, is_queue_list, is_dated, ...shelf }) => ({ ...shelf, shelf_id: id, queueList: is_queue_list, datedItems: Boolean(is_dated) }));
+  }, ['is_dated', 'date_order'], { fresh: true, accessToken });
+  return rows.map(({ id, is_queue_list, is_dated, date_order, ...shelf }) => ({
+    ...shelf, shelf_id: id, queueList: is_queue_list, datedItems: Boolean(is_dated), dateOrder: date_order,
+  }));
 }
 
 export async function loadLibraryDeletionImpact({ libraryId, fresh = true, accessToken } = {}) {

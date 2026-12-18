@@ -1285,7 +1285,7 @@ export default function App({ tv = false } = {}) {
         setData(invalidated);
       }
     }
-    if (!sharedMode) void deleteCachedSection({ accountScope, collectionId: requestedCollectionId, libraryId });
+    if (!sharedMode) return deleteCachedSection({ accountScope, collectionId: requestedCollectionId, libraryId });
   };
 
   const saveLibraryOrder = async (targetCollectionId, ordered) => {
@@ -2135,7 +2135,16 @@ export default function App({ tv = false } = {}) {
     setLogItem(draft);
     void loadLogLibraries(draft);
   };
-  const loadLogShelves = (libraryId) => loadCompatibleShelves(selectedMediaCollectionId, [libraryId], accessToken);
+  const loadLogShelves = (libraryId, options) => loadCompatibleShelves(selectedMediaCollectionId, [libraryId], accessToken, options);
+  const loadLogActivity = async () => {
+    const result = await supabaseRpc('get_media_activity', {
+      target_media_item_id: selectedMedia.database_id, device_preview: activityPreview,
+    }, { accessToken, fresh: true });
+    if (!result?.destination) return result;
+    const { id, library_id: libraryId } = result.destination;
+    const [shelf] = await loadLogShelves(libraryId, { shelfId: id }).catch(() => []);
+    return { ...result, destination: { ...result.destination, ...shelf } };
+  };
   const createLoggedShelf = async (libraryId, values) => {
     const library = logItem.libraries.find((entry) => entry.id === libraryId);
     if (!activityCanRecord || !library) throw new Error('Choose an available library.');
@@ -2147,7 +2156,7 @@ export default function App({ tv = false } = {}) {
     if (current?.selectedLibrary?.id === libraryId && current.collectionId === selectedMediaCollectionId) {
       void loadLibrary(libraryId, { collection: selectedMediaCollectionId, fresh: true, select: false }).catch(() => undefined);
     }
-    return shelf;
+    return { ...shelf, datedItems: Boolean(shelf.is_dated), dateOrder: shelf.date_order };
   };
   const assignLoggedShelf = (shelfId) => supabaseRpc('save_media_activity_destination', {
     category: logCategory, target_shelf_id: shelfId, device_preview: activityPreview,
@@ -2632,7 +2641,7 @@ export default function App({ tv = false } = {}) {
           libraries={logItem.libraries} librariesLoading={logItem.librariesLoading} onRetryLibraries={() => loadLogLibraries(logItem)}
           canRecord={activityCanRecord} replaceHistoryEntry={logItem.fromConfirmation} useDialogEscape={useEscape}
           onClose={() => setLogItem(null)}
-          onLoad={() => supabaseRpc('get_media_activity', { target_media_item_id: selectedMedia.database_id, device_preview: activityPreview }, { accessToken, fresh: true })}
+          onLoad={loadLogActivity}
           onSave={saveLogItem} onAssign={assignLoggedShelf} onCreateShelf={createLoggedShelf} onLoadShelves={loadLogShelves}
           renderCreateShelf={({ library, libraries, onChangeLibrary, librariesLoading, onRetryLibraries, canCreate, pendingAssignment, onClose, onCreate }) =>
             <CreateShelfDialog section={library?.type} terminology={library} nested library={library} libraries={libraries}
@@ -3316,7 +3325,7 @@ function MediaView({ data, clubHome, openClubMedia, onOpenWrapped, onOpenWrapped
           const arrangeItems = arrangeItemsByShelf.get(shelf.shelf_id) || [];
           const shelfItems = contentItemsByShelf.get(shelf.shelf_id) || [];
           if (!shelfItems.length && queryLower) return null;
-          return <MediaShelf key={shelf.shelf_id} openingPosterSlots={index === 0 && prioritizeOpeningArt ? openingPosterSlots : 0} shelf={{ ...shelf, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id) }} items={shelfItems} arrangeItems={arrangeItems} onOpen={(itemId) => openMedia(itemId, shelf.shelf_id)} onRandomOpen={() => openRandomPick(shelfItems, shelf.shelf_id)} canEdit={canEdit && !shelf.virtual} canAdd={(canEdit || shelf.canCollaborate) && !shelf.virtual} canCopy={Boolean(!canEdit && !data.mainWatchlist && currentUserId && ownCollection && data.ownerId !== currentUserId)} onCopy={() => setShelfTransfer({ mode: 'copy-visitor', shelf, itemCount: arrangeItems.length })} canRate={canEdit} onRate={onStarRatingChange} canReorderShelf={canReorderShelves && !shelf.virtual && (!showClubHome || canMoveShelf(shelf, -1) || canMoveShelf(shelf, 1))} canRemoveMirror={Boolean(data.mainWatchlist && isAdmin && !shelf.virtual)} onRemoveMirror={() => requestConfirmation({ title: 'Remove shelf from Main Watchlist?', message: `${shelf.name} will remain untouched in its owner’s collection.`, confirmLabel: 'Remove from Main', onConfirm: async () => { await updateShelf(accessToken, shelf.shelf_id, { show_in_main_watchlist: false }); await refresh({ fresh: true }); notify(`${shelf.name} removed from Main Watchlist.`); } })} canMoveUp={canMoveShelf(shelf, -1)} canMoveDown={canMoveShelf(shelf, 1)} onMoveShelf={(direction) => moveShelf(shelf.shelf_id, direction)} onAdd={() => { setAddToShelfIds([shelf.shelf_id]); setAddingMedia(true); }} onReorder={async (ordered, dateOrder) => { try { await reorderShelfMedia(accessToken, shelf.shelf_id, ordered, shelf.datedItems || shelf.dateOrder === 'earliest' || shelf.dateOrder === 'recent' ? dateOrder : undefined); notify('Item order saved.'); void refresh({ fresh: true }).catch(() => notify('The order was saved, but the latest collection could not be refreshed. Reload to see the saved order everywhere.')); } catch (error) { notify(error?.message ? `Item order could not be saved: ${error.message}` : 'Item order could not be saved.'); throw error; } }} onRename={(editorActions) => setShelfEditor({ ...shelf, ...editorActions, canCurateMain, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id), onToggleMain: (enabled) => toggleMainWatchlistShelf({ ...shelf, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id) }, enabled) })} onDelete={() => requestConfirmation({ title: `Move ${shelf.name} to Bin?`, message: 'The shelf can be restored later and its media items will remain in the collection.', confirmLabel: 'Move to Bin', tone: 'danger', optimistic: true, onConfirm: async () => { setOptimisticDeletedShelfIds((ids) => [...ids, shelf.shelf_id]); try { const updated = await updateShelf(accessToken, shelf.shelf_id, { deleted_at: new Date().toISOString() }); if (!updated?.some((row) => row.id === shelf.shelf_id && row.deleted_at)) throw new Error('Supabase did not move the shelf to the Bin.'); await refresh({ fresh: true }); notify(`${shelf.name} moved to Bin.`); } catch (error) { setOptimisticDeletedShelfIds((ids) => ids.filter((id) => id !== shelf.shelf_id)); notify('The shelf could not be moved to Bin.'); throw error; } } })} />;
+          return <MediaShelf key={shelf.shelf_id} openingPosterSlots={index === 0 && prioritizeOpeningArt ? openingPosterSlots : 0} shelf={{ ...shelf, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id) }} items={shelfItems} arrangeItems={arrangeItems} onOpen={(itemId) => openMedia(itemId, shelf.shelf_id)} onRandomOpen={() => openRandomPick(shelfItems, shelf.shelf_id)} canEdit={canEdit && !shelf.virtual} canAdd={(canEdit || shelf.canCollaborate) && !shelf.virtual} canCopy={Boolean(!canEdit && !data.mainWatchlist && currentUserId && ownCollection && data.ownerId !== currentUserId)} onCopy={() => setShelfTransfer({ mode: 'copy-visitor', shelf, itemCount: arrangeItems.length })} canRate={canEdit} onRate={onStarRatingChange} canReorderShelf={canReorderShelves && !shelf.virtual && (!showClubHome || canMoveShelf(shelf, -1) || canMoveShelf(shelf, 1))} canRemoveMirror={Boolean(data.mainWatchlist && isAdmin && !shelf.virtual)} onRemoveMirror={() => requestConfirmation({ title: 'Remove shelf from Main Watchlist?', message: `${shelf.name} will remain untouched in its owner’s collection.`, confirmLabel: 'Remove from Main', onConfirm: async () => { await updateShelf(accessToken, shelf.shelf_id, { show_in_main_watchlist: false }); await refresh({ fresh: true }); notify(`${shelf.name} removed from Main Watchlist.`); } })} canMoveUp={canMoveShelf(shelf, -1)} canMoveDown={canMoveShelf(shelf, 1)} onMoveShelf={(direction) => moveShelf(shelf.shelf_id, direction)} onAdd={() => { setAddToShelfIds([shelf.shelf_id]); setAddingMedia(true); }} onReorder={async (ordered, dateOrder) => { try { await reorderShelfMedia(accessToken, shelf.shelf_id, ordered, shelf.datedItems || shelf.dateOrder === 'earliest' || shelf.dateOrder === 'recent' ? dateOrder : undefined); if (shelf.datedItems) await onInvalidateLibrary?.(shelf.library_id, data.collectionId); notify('Item order saved.'); void refresh({ fresh: true }).catch(() => notify('The order was saved, but the latest collection could not be refreshed. Reload to see the saved order everywhere.')); } catch (error) { notify(error?.message ? `Item order could not be saved: ${error.message}` : 'Item order could not be saved.'); throw error; } }} onRename={(editorActions) => setShelfEditor({ ...shelf, ...editorActions, canCurateMain, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id), onToggleMain: (enabled) => toggleMainWatchlistShelf({ ...shelf, showInMainWatchlist: optimisticMainShelfIds.includes(shelf.shelf_id) }, enabled) })} onDelete={() => requestConfirmation({ title: `Move ${shelf.name} to Bin?`, message: 'The shelf can be restored later and its media items will remain in the collection.', confirmLabel: 'Move to Bin', tone: 'danger', optimistic: true, onConfirm: async () => { setOptimisticDeletedShelfIds((ids) => [...ids, shelf.shelf_id]); try { const updated = await updateShelf(accessToken, shelf.shelf_id, { deleted_at: new Date().toISOString() }); if (!updated?.some((row) => row.id === shelf.shelf_id && row.deleted_at)) throw new Error('Supabase did not move the shelf to the Bin.'); await refresh({ fresh: true }); notify(`${shelf.name} moved to Bin.`); } catch (error) { setOptimisticDeletedShelfIds((ids) => ids.filter((id) => id !== shelf.shelf_id)); notify('The shelf could not be moved to Bin.'); throw error; } } })} />;
         })}
       </div>
 
@@ -3702,18 +3711,19 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
     : mobileShelfPaging && isChristmasShelf ? 'Christmas' : shelf.name;
   const displaySubtitle = mobileShelfPaging && isMainWatchlist ? ''
     : mobileShelfPaging && isChristmasShelf ? shelf.subtitle?.replace(/^Christmas\s*·\s*/, '') : shelf.subtitle;
+  const canArrange = canEdit && (shelf.datedItems || arrangeItems.length > 1);
   return <section id={`shelf-${shelf.shelf_id}`} ref={shelfRef} className={cls('media-shelf fixed-set-shelf', (shelf.ownerName || shelf.clubHomeMember || shelf.seasonal || (mobileShelfPaging && isMainWatchlist)) && 'main-watchlist-shelf', isChristmasShelf && 'christmas-shelf', shelf.motif && 'featured-shelf', uniformReactionWrap && 'uniform-reaction-wrap')} style={shelf.motif ? { '--shelf-accent': shelf.colour } : undefined}>
     {shelf.motif && <div className="featured-shelf-trim" aria-hidden="true"><span>{shelf.motif}</span></div>}
     <div className="shelf-head">
       <div className="shelf-title"><span className="shelf-heading-copy">{shelf.ownerName && <small>{shelf.ownerName}</small>}<h2>{displayName}<span>{items.length}</span></h2>{displaySubtitle && <p className="shelf-subtitle">{displaySubtitle}</p>}{shelf.collaborative && <small className="collaborative-shelf-label"><Users size={12} />Collaborative shelf</small>}</span></div>
       <div className={cls('shelf-actions', pagerOnlyActions && 'pager-only')}>
         <span className="shelf-mobile-top-row">
-          <span className="shelf-action-group shelf-edit-actions">{canEdit && <button aria-label={`Edit ${shelf.name}`} onClick={() => onRename({ canArrange: arrangeItems.length > 1, onArrange: () => setArranging(true) })}><Pencil size={15} /></button>}{canEdit && !shelf.required && <button className="delete-shelf" aria-label={`Move ${shelf.name} to Bin`} onClick={onDelete}><Trash2 size={15} /></button>}{canCopy && <button className="copy-foreign-shelf" aria-label={`Copy ${shelf.name} to your collection`} title="Copy shelf" onClick={onCopy}><Copy size={15} /><span>Copy shelf</span></button>}</span>
+          <span className="shelf-action-group shelf-edit-actions">{canEdit && <button aria-label={`Edit ${shelf.name}`} onClick={() => onRename({ canArrange, onArrange: () => setArranging(true) })}><Pencil size={15} /></button>}{canEdit && !shelf.required && <button className="delete-shelf" aria-label={`Move ${shelf.name} to Bin`} onClick={onDelete}><Trash2 size={15} /></button>}{canCopy && <button className="copy-foreign-shelf" aria-label={`Copy ${shelf.name} to your collection`} title="Copy shelf" onClick={onCopy}><Copy size={15} /><span>Copy shelf</span></button>}</span>
           <span className="shelf-action-group shelf-order-actions">{canReorderShelf && <button aria-label={`Move ${shelf.name} up`} title="Move shelf up" disabled={!canMoveUp} onClick={() => moveShelfWithViewport(-1)}><ChevronUp size={15} /></button>}{canReorderShelf && <button aria-label={`Move ${shelf.name} down`} title="Move shelf down" disabled={!canMoveDown} onClick={() => moveShelfWithViewport(1)}><ChevronDown size={15} /></button>}</span>
         </span>
         <span className="shelf-mobile-bottom-row">
           {!virtual && <button type="button" className="button random-pick shelf-pick-action" disabled={!items.length} aria-label={`Pick randomly from ${shelf.name}`} onClick={onRandomOpen}><span>Pick</span><Shuffle size={15} /></button>}
-          <span className="shelf-action-group shelf-content-actions">{canRemoveMirror && <button className="remove-main-mirror" onClick={onRemoveMirror} title="Remove this mirror; the original shelf stays unchanged"><X size={14} /><span>Remove from Main</span></button>}{canEdit && arrangeItems.length > 1 && <button className="shelf-control-button arrange-button" aria-label={`Arrange items in ${shelf.name}`} title="Arrange Shelf" onClick={() => setArranging(true)}><ListOrdered size={15} /><span>Arrange Shelf</span></button>}</span>
+          <span className="shelf-action-group shelf-content-actions">{canRemoveMirror && <button className="remove-main-mirror" onClick={onRemoveMirror} title="Remove this mirror; the original shelf stays unchanged"><X size={14} /><span>Remove from Main</span></button>}{canArrange && <button className="shelf-control-button arrange-button" aria-label={`Arrange items in ${shelf.name}`} title="Arrange Shelf" onClick={() => setArranging(true)}><ListOrdered size={15} /><span>Arrange Shelf</span></button>}</span>
           <span className="shelf-action-group shelf-add-actions">{canAdd && <Button className="shelf-control-button shelf-add-button" icon={Plus} onClick={onAdd}>Add Item</Button>}</span>
           <span className={cls('shelf-action-group shelf-set-actions', mobileShelfPaging && (previousEnabled || nextEnabled) && 'can-page-on-mobile')}>
             <button aria-label={`Show previous sets in ${shelf.name}`} disabled={!previousEnabled} onClick={() => scrollSegment(-1)}><ChevronLeft /></button>
@@ -3803,7 +3813,6 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
   const move = (identity, position) => applyDraft((current) => moveToPosition(current, identity, position));
   const sortByDate = (direction) => applyDraft((current) => sortShelfDraftByLoggedDate(current, direction));
   const sortByStars = (direction) => applyDraft((current) => sortShelfDraftByStars(current, direction));
-  const hasLoggedDates = shelf.datedItems && draft.items.some((item) => normalizeLoggedDate(item.logged_on));
   const hasStarRatings = draft.items.some((item) => normalizeStarRating(item.star_rating) !== null);
   const undo = () => {
     setHistory((current) => current.past.length ? { past: current.past.slice(0, -1), present: current.past.at(-1), future: [current.present, ...current.future] } : current);
@@ -3875,8 +3884,8 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
       </div>
       {shelf.datedItems && <div className="arrange-history arrange-sort-order" role="group" aria-label="Order by date">
         <span>Order by date</span>
-        <button type="button" disabled={saving || !hasLoggedDates} aria-pressed={draft.dateOrder === 'recent'} onClick={() => sortByDate('recent')}>Most recent first</button>
-        <button type="button" disabled={saving || !hasLoggedDates} aria-pressed={draft.dateOrder === 'earliest'} onClick={() => sortByDate('earliest')}>Earliest first</button>
+        <button type="button" disabled={saving} aria-pressed={draft.dateOrder === 'recent'} onClick={() => sortByDate('recent')}>Most recent first</button>
+        <button type="button" disabled={saving} aria-pressed={draft.dateOrder === 'earliest'} onClick={() => sortByDate('earliest')}>Earliest first</button>
       </div>}
     </div>
     <div className="arrange-lanes" ref={orderListRef}>
@@ -4038,7 +4047,7 @@ function TvCardRating({ value, title }) {
 }
 
 function MediaCardDetails({ item, title, loggedDate, seasonal = false, watchlisted = false, audience, canRate = false, onRate, readOnly = false, readOnlyReactions = readOnly, currentUserId = item.reactionControl?.currentUserId }) {
-  const tags = mediaCardDisplayTags(item);
+  const tags = seasonal ? [] : mediaCardDisplayTags(item);
   const Metadata = readOnly ? 'div' : 'button';
   return <>
       <div className="media-card-rating-row">

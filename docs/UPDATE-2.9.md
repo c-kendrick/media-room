@@ -16,6 +16,8 @@ Before the recording boundary, an active administrator can enable **Preview on t
 
 A dated shelf uses the direction saved in **Arrange Shelf → Save order**. Log Item saves Date Logged before inserting the item, so the destination’s existing chronological placement also handles backdated logs and items already on that shelf. A dated log reconciles other chronological memberships after any source removal. Manual shelves retain their normal placement. After logging, the client invalidates every library reported as affected by the operation and refreshes the affected libraries already loaded in the collection.
 
+The **Dated items** setting displays dates. Assigning a logging shelf preserves its saved order. A manually ordered shelf can have chronological-looking positions, so Log Item shows a note when the dated destination uses Manual order. To repair an existing shelf, open **Arrange Shelf**, select **Most recent first** or **Earliest first**, and click **Save order**. This sorts the current items and saves the direction for future logs. You can also save a direction on an empty dated shelf before the first log.
+
 ## Use activity in future reports
 
 Use `recorded_at` in Australia/Sydney for reporting when logs were saved. Explicit consumption logs have a `request_id`, and they count toward that reporting year even if `occurred_on` is null. Use a known `occurred_on` for occurrence-year totals, dated activity timelines and streaks. `media_items.logged_on` stores the item’s last asserted Date Logged for shelf display and ordering. Its current value can differ from the occurrence dates on the append-only activity events.

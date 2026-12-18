@@ -24,6 +24,7 @@ import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayNa
 import {
   buildPriorityStampCounts,
   buildPriorityStampInterests,
+  loadCompatibleShelves,
   loadCollectionFromSupabase,
   mapSnapshot,
   mergeSectionSnapshot,
@@ -1142,7 +1143,7 @@ test('shelf arranging saves every active item independently of filters and treat
   assert.match(app, /<MediaShelf[^>]*items=\{shelfItems\} arrangeItems=\{arrangeItems\}/);
   assert.match(app, /function MediaShelf\(\{ shelf, items, arrangeItems = items,/);
   assert.match(app, /<ArrangeShelfDialog shelf=\{shelf\} items=\{arrangeItems\}/);
-  assert.match(app, /await reorderShelfMedia\([^)]+\); notify\('Item order saved\.'\); void refresh\(\{ fresh: true \}\)\.catch/);
+  assert.match(app, /await reorderShelfMedia\([^)]+\); if \(shelf\.datedItems\) await onInvalidateLibrary\?\.\(shelf\.library_id, data\.collectionId\); notify\('Item order saved\.'\); void refresh\(\{ fresh: true \}\)\.catch/);
   assert.match(app, /Item order could not be saved: \$\{error\.message\}/);
   assert.match(app, /The shelf order could not be saved: \$\{error\.message\}/);
 });
@@ -3754,6 +3755,20 @@ test('Log Item only offers to remove the actual active membership', () => {
   assert.ok(mediaActivityActions('book').some(([action]) => action === 'reread'));
   assert.ok(mediaActivityActions('game').some(([action]) => action === 'replayed'));
   assert.deepEqual(mediaActivityActions('other'), []);
+});
+
+test('the assigned logging shelf lookup reads the saved order independently of dated display', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { searchParams } = new URL(url);
+    assert.equal(searchParams.get('id'), 'eq.logging-shelf');
+    assert.equal(searchParams.get('collection_id'), 'eq.collection');
+    assert.equal(searchParams.get('library_id'), 'in.(film-library)');
+    assert.ok(searchParams.get('select').split(',').includes('date_order'));
+    return Response.json([{ id: 'logging-shelf', name: '2026', is_dated: true, date_order: 'manual' }]);
+  });
+  const [destination] = await loadCompatibleShelves('collection', ['film-library'], 'fixture', { shelfId: 'logging-shelf' });
+  assert.equal(destination.datedItems, true);
+  assert.equal(destination.dateOrder, 'manual');
 });
 
 test('Log Item invalidates every server-reported library before reloading the loaded libraries', async () => {
