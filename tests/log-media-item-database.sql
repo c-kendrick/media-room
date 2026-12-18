@@ -220,4 +220,78 @@ begin
   end if;
 end $$;
 
+-- Verify the persisted positions through the same saved-order and logging RPCs
+-- used by the web client. Dated and manual shelves can contain the same item.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'ab000000-0000-4000-8000-000000000001', true);
+do $$
+declare
+  film constant uuid := 'ab000000-0000-4000-8000-000000000004';
+  older constant uuid := 'ab000000-0000-4000-8000-000000000005';
+  newer constant uuid := 'ab000000-0000-4000-8000-000000000006';
+  earliest_shelf constant uuid := 'ab000000-0000-4000-8000-000000000011';
+  recent_shelf constant uuid := 'ab000000-0000-4000-8000-000000000012';
+  manual_shelf constant uuid := 'ab000000-0000-4000-8000-000000000013';
+  today constant date := (statement_timestamp() at time zone 'Australia/Sydney')::date;
+  shelf_id_to_check uuid;
+  snapshot jsonb;
+begin
+  update public.shelves set is_dated = true, deleted_at = null
+  where id in (earliest_shelf, recent_shelf, manual_shelf);
+  delete from public.shelf_media_items where shelf_id = recent_shelf and media_item_id = film;
+  insert into public.media_items(id, collection_id, library_id, type, title, logged_on)
+  select v.id, m.collection_id, m.library_id, m.type, v.title, v.logged_on
+  from public.media_items m
+  cross join (values (older, 'Earlier fixture', today - 20), (newer, 'Later fixture', today - 5))
+    v(id, title, logged_on)
+  where m.id = film;
+
+  perform public.append_media_shelf_memberships(older, array[earliest_shelf, recent_shelf, manual_shelf]);
+  perform public.append_media_shelf_memberships(newer, array[earliest_shelf, recent_shelf, manual_shelf]);
+  perform public.save_dated_shelf_order(earliest_shelf, array[older, newer], 'earliest');
+  perform public.save_dated_shelf_order(recent_shelf, array[newer, older], 'recent');
+  perform public.save_dated_shelf_order(manual_shelf, array[newer, film, older], 'manual');
+  perform public.append_media_shelf_memberships(film, array[earliest_shelf]);
+  perform public.save_media_activity_destination('screen', recent_shelf);
+  perform public.log_media_item(film, 'watched', today, gen_random_uuid(), earliest_shelf, recent_shelf);
+  if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = recent_shelf)
+    is distinct from array[film, newer, older]
+    or exists (select 1 from public.shelf_media_items where shelf_id = earliest_shelf and media_item_id = film) then
+    raise exception 'Today''s log did not move into the first position on the recent-first shelf';
+  end if;
+
+  perform public.log_media_item(film, 'rewatched', today - 10, gen_random_uuid(), null, earliest_shelf);
+  if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = earliest_shelf)
+    is distinct from array[older, film, newer]
+    or (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = recent_shelf)
+    is distinct from array[newer, film, older] then
+    raise exception 'Backdating did not insert and reposition the item on both chronological shelves';
+  end if;
+
+  perform public.log_media_item(film, 'rewatched', today - 1, gen_random_uuid(), earliest_shelf, earliest_shelf);
+  if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = earliest_shelf)
+    is distinct from array[older, newer, film]
+    or (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = recent_shelf)
+    is distinct from array[film, newer, older] then
+    raise exception 'Re-logging an existing destination membership did not update both chronological positions';
+  end if;
+
+  if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = manual_shelf)
+    is distinct from array[newer, film, older] then
+    raise exception 'Changing Date Logged reordered a manual shelf';
+  end if;
+  foreach shelf_id_to_check in array array[earliest_shelf, recent_shelf] loop
+    select public.load_collection_library(s.collection_id, s.library_id) into snapshot
+    from public.shelves s where s.id = shelf_id_to_check;
+    if (select shelf->>'date_order' from jsonb_array_elements(snapshot->'shelves') shelf
+      where shelf->>'id' = shelf_id_to_check::text)
+      is distinct from (case when shelf_id_to_check = earliest_shelf then 'earliest' else 'recent' end)
+      or (select item->>'logged_on' from jsonb_array_elements(snapshot->'media') item where item->>'id' = film::text)
+      is distinct from (today - 1)::text then
+      raise exception 'Fresh library snapshot lost the saved direction or updated Date Logged';
+    end if;
+  end loop;
+end $$;
+reset role;
+
 rollback;
