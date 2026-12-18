@@ -10,6 +10,21 @@
 * Follow the project’s existing architecture, conventions, components, and visual design. Inspect and reuse established UI patterns before creating new ones. New UI must look intentionally designed: clean, attractive, responsive where relevant, and visually consistent with the brown-walnut, office-desk theme. Do not introduce generic default boxes, unstyled browser controls, arbitrary SaaS-style panels, or components that look disconnected from the rest of Media Room.
 * Where it suits the interaction, reuse the project’s existing **accent bar** pattern, such as the bars used for requests to move an item out of a watchlist or remove a Priority Stamp. An accent bar is a short horizontal decorative area containing dots, with the ordinary message content displayed separately beneath it. Do not place text on the accent bar because it reduces readability.
 
+## Annual Wrapped Compatibility
+
+Wrapped is a permanent, recurring annual feature of Media Room, not a year-specific implementation.
+
+* Every new feature, update or architectural change must consider its implications for future Wrapped editions.
+* Record meaningful user activity, preferences, selections, milestones and historical changes wherever they could contribute to future Wrapped statistics or retrospectives.
+* Preserve relevant historical data when items, shelves, libraries, challenges or preferences are modified or removed, subject to existing privacy and account deletion requirements.
+* Attribute activity to the correct calendar year using Australia/Sydney time.
+* Maintain accurate, persistent, year-independent tracking. Do not introduce unnecessary year-specific hardcoding.
+* Preserve previously archived Wrapped editions.
+* Maintain an automatic annual Wrapped generation, publication and archival process that does not require annual developer intervention.
+* Support administrator previews and optional year-specific presentation changes without disrupting automatic generation or historical data.
+* Include relevant tests and invariants whenever changes affect Wrapped tracking, calculations, permissions, annual boundaries or historical preservation.
+* If a feature has no meaningful implications for Wrapped, no additional tracking is required.
+
 ## Feature releases
 
 * Disabled features can be previewed by an active administrator in the current account session. Public release is explicit. Fully Publish is an audited, irreversible transition in `home_feature_flags` and removes the feature from Features. Dependencies must be published first and fully published before their dependants can become permanent.
