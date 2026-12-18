@@ -3821,3 +3821,34 @@ test('Home shelf matches deduplicate, preserve ownership, prioritise watchlists 
   const coProduction = row('mixed', 'film:tmdb:7', 'Co-production', { metadata: { countries: ['FR', 'US'] } });
   assert.deepEqual(matchHomeShelves([beyond], [valid, coProduction])[0].items.map(({ id }) => id), ['outside-us']);
 });
+
+test('Club Home puts activity and favourites before Spotlight while navigation lists them first', async () => {
+  const { clubHomeSections, clubSectionLinks } = await import('../src/club-home.js');
+  const shelves = [
+    { shelf_id: 'main-priority-watchlist', name: 'The Boys Watchlist' },
+    { shelf_id: 'seasonal-new-year', name: 'A New Beginning' },
+    { shelf_id: 'seasonal-hanukkah', name: 'Festival of Lights' },
+    { shelf_id: 'spotlight-thrillers', name: 'Trust No One' },
+    { shelf_id: 'member-first', name: 'Alice Watchlist', clubHomeMember: true },
+  ];
+  const { insertion, sections } = clubHomeSections(shelves, { activity: true, favourites: true });
+  assert.equal(insertion, 3);
+  assert.deepEqual(clubSectionLinks(shelves, sections).map(({ label }) => label), [
+    'Club Activity', 'Club Favourites', 'A New Beginning', 'Festival of Lights', 'Trust No One', 'Club Watchlists',
+  ]);
+  assert.deepEqual(clubSectionLinks([shelves[0]], []), []);
+  assert.equal(clubHomeSections([shelves[0], shelves[1]], { favourites: true }).insertion, 2);
+});
+
+test('Club favourites use the same weekly rotation and retain members without watchlists', async () => {
+  const { rotatedClubMemberIds, rotatedMemberShelfOrder } = await import('../src/home-update.js');
+  const ids = ['d', 'b', 'c', 'a'];
+  const shelves = ids.filter((id) => id !== 'c').map((id) => ({ sourceOwnerId: id }));
+  for (const day of ['2026-12-20', '2026-12-21', '2027-01-04']) {
+    const members = rotatedClubMemberIds(ids, day);
+    assert.equal(members.length, 4);
+    assert.deepEqual(rotatedMemberShelfOrder(shelves, ids, day).map(({ sourceOwnerId }) => sourceOwnerId),
+      members.filter((id) => id !== 'c'));
+  }
+  assert.deepEqual(rotatedClubMemberIds(ids, '2026-12-21'), ['b', 'c', 'd', 'a']);
+});
