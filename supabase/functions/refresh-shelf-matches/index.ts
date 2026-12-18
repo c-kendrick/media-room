@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { loadTmdbJson, resolveTmdbId, type TmdbType } from '../_shared/tmdb-identity.ts';
+import { tmdbShelfClassification, tmdbShelfResponse, type TmdbShelfDetails } from '../_shared/tmdb-shelf-metadata.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -7,54 +8,17 @@ const cors = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: cors });
-// Same TMDB IDs as the existing Christmas matcher.
-const christmasKeywords = new Set([207317, 260365, 1991, 1441, 255088]);
-
 type Candidate = { work_key: string; kind: 'film' | 'television'; tmdb_id: string | null; title: string; year: number | null };
-type Keyword = { id: number; name: string };
-type Details = {
-  keywords?: { keywords?: Keyword[]; results?: Keyword[] };
-  genres?: { name: string }[];
-  origin_country?: string[];
-  production_countries?: { iso_3166_1: string }[];
-  original_language?: string;
-  runtime?: number;
-  episode_run_time?: number[];
-  release_date?: string;
-  first_air_date?: string;
-  belongs_to_collection?: { id: number };
-  adult?: boolean;
-  content_ratings?: { results: { iso_3166_1: string; rating: string }[] };
-};
 
 async function classify(candidate: Candidate, apiKey: string, checkedAt: string) {
   const type: TmdbType = candidate.kind === 'film' ? 'movie' : 'tv';
   const id = candidate.tmdb_id ? Number(candidate.tmdb_id) : candidate.year
     ? await resolveTmdbId({ type, title: candidate.title, year: candidate.year }, apiKey) : undefined;
   const validId = id && id <= 2147483647 ? id : null;
-  const details = validId ? await loadTmdbJson<Details>(type + '/' + validId, apiKey, {
-    append_to_response: type === 'tv' ? 'keywords,content_ratings' : 'keywords',
+  const details = validId ? await loadTmdbJson<TmdbShelfDetails>(type + '/' + validId, apiKey, {
+    append_to_response: tmdbShelfResponse(type),
   }) : null;
-  const keywords = details?.keywords?.keywords ?? details?.keywords?.results ?? [];
-  const tvRating = details?.content_ratings?.results?.find((entry) => entry.iso_3166_1 === 'US')?.rating;
-  return {
-    work_key: candidate.work_key,
-    tmdb_id: validId ? String(validId) : null,
-    christmas_match: keywords.some(({ id }) => christmasKeywords.has(id)),
-    checked_at: checkedAt,
-    shelf_checked_at: checkedAt,
-    shelf_metadata: details ? {
-      keywords,
-      genres: details.genres?.map(({ name }) => name),
-      countries: [...new Set([...(details.origin_country ?? []),
-        ...(details.production_countries ?? []).map((country) => country.iso_3166_1)])],
-      language: details.original_language,
-      year: Number((details.release_date || details.first_air_date)?.slice(0, 4)) || undefined,
-      runtime: details.runtime || details.episode_run_time?.[0],
-      collection: details.belongs_to_collection?.id,
-      adult: details.adult === true || tvRating === 'TV-MA',
-    } : {},
-  };
+  return { work_key: candidate.work_key, tmdb_id: validId ? String(validId) : null, ...tmdbShelfClassification(details, checkedAt) };
 }
 
 Deno.serve(async (request) => {

@@ -1469,6 +1469,68 @@ test('enrichment requests are cached, server-rate-limited, and return retry timi
   assert.match(migration, /alter table public\.enrichment_token_buckets enable row level security/);
 });
 
+test('Add Item search caches queries and keeps same-numbered Film and TV matches separate', async (t) => {
+  const { searchScreenTitles, loadScreenTitle } = await import('../src/media-write.js');
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = JSON.parse(options.body);
+    reads.push([new URL(url).pathname, options.headers.Authorization, body]);
+    return Response.json(body.screen_title_match ? { match: body.screen_title_match } : { matches: [] });
+  });
+  await Promise.all([
+    searchScreenTitles('add-item-user', '  Space   Story '),
+    searchScreenTitles('add-item-user', 'space story'),
+  ]);
+  const film = { type: 'film', tmdb_id: 42 };
+  const television = { type: 'television', tmdb_id: 42 };
+  await Promise.all([loadScreenTitle('add-item-user', film), loadScreenTitle('add-item-user', film)]);
+  assert.deepEqual((await loadScreenTitle('add-item-user', television)).match, television);
+  assert.deepEqual(reads, [
+    ['/functions/v1/enrich-details', 'Bearer add-item-user', { screen_title_query: 'Space Story' }],
+    ['/functions/v1/enrich-details', 'Bearer add-item-user', { screen_title_match: film }],
+    ['/functions/v1/enrich-details', 'Bearer add-item-user', { screen_title_match: television }],
+  ]);
+});
+
+test('selecting or clearing a title changes provider metadata and preserves unrelated Add Item fields', async () => {
+  const { applyTitleMatch, clearTitleMatch } = await import('../src/add-item-title.js');
+  const entered = { title: 'partial title', type: 'film', notes: 'my notes', owned: true, format: 'Blu-ray', star_rating: 4.5 };
+  const television = { type: 'television', title: 'Space Story', year: 2026, poster_url: 'https://image.tmdb.org/t/p/w780/a.jpg',
+    details: { runtime: 44, genres: ['Science Fiction', 'Drama'], creator: 'Sam', description: 'A space story.' } };
+  const populated = applyTitleMatch(entered, television);
+  assert.deepEqual(populated, { ...entered, title: 'Space Story', type: 'television', year: 2026, poster_url: television.poster_url,
+    runtime: 44, genres: 'Science Fiction, Drama', creator: 'Sam', description: 'A space story.' });
+  const edited = { ...populated, description: 'Edited description' };
+  const film = applyTitleMatch(edited, { title: 'Other Story', type: 'film', year: 2025, details: { director: 'Alex' } }, television);
+  assert.deepEqual(film, { ...entered, title: 'Other Story', type: 'film', year: 2025, director: 'Alex',
+    poster_url: '', creator: '', genres: '', runtime: '', description: 'Edited description' });
+  assert.deepEqual(clearTitleMatch(edited, television), { ...entered, title: 'Space Story', type: 'television',
+    year: '', poster_url: '', creator: '', genres: '', runtime: '', description: 'Edited description' });
+});
+
+test('Add Item search is optional and saves screen identity with the existing shelf transactions', async () => {
+  const [app, panel, edge, tmdb, migration] = await Promise.all([
+    read('src/App.jsx'), read('src/AddItemTitleSearch.jsx'), read('supabase/functions/enrich-details/index.ts'),
+    read('supabase/functions/_shared/tmdb-title-search.ts'), read('supabase/migrations/20261218070000_add_item_tmdb_identity.sql'),
+  ]);
+  const addDialog = app.slice(app.indexOf('function AddMediaDialog'), app.indexOf('function BulkImportDialog'));
+  assert.match(addDialog, /accessToken && section === 'screen' && !importMode/);
+  assert.match(addDialog, /if \(selectedTitle\?\.type === item.type\) item.external_ids = \{ tmdb: String\(selectedTitle.tmdb_id\) \}/);
+  assert.match(addDialog, /await onSave\(item, shelfIds, priorityWatch\)/);
+  assert.match(addDialog, /Enrich details/);
+  assert.match(addDialog, /Enrich poster/);
+  assert.match(panel, /request === version.current/);
+  assert.match(panel, /match\?\.type !== candidate.type \|\| match\?\.tmdb_id !== candidate.tmdb_id/);
+  assert.match(tmdb, /'search\/multi'/);
+  assert.match(tmdb, /append_to_response: 'credits,' \+ tmdbShelfResponse\(endpoint\)/);
+  assert.match(edge, /searchTmdbTitles[\s\S]*getTmdbTitle\(type, id, key\)[\s\S]*cacheTitleShelfMetadata\(result\)/);
+  assert.match(migration, /draft\.star_rating,\s+case when draft\.type in \('film','television'\) then jsonb_strip_nulls/);
+  assert.match(migration, /item_type::text, item_payload->'external_ids'/);
+  assert.match(migration, /public\.change_media_shelf_memberships\(created.id, shelf_ids/);
+  assert.match(migration, /public\.shelf_collaboration_is_active\(target_shelf_id,auth.uid\(\)\)/);
+  assert.match(migration, /public\.reconcile_dated_shelf_positions\(target_shelf_id\)/);
+});
+
 test('enrichment cooldowns format seconds and account for elapsed time when the tab is idle', () => {
   assert.equal(formatEnrichmentCooldown(0), '0s');
   assert.equal(formatEnrichmentCooldown(1), '1s');
@@ -1695,7 +1757,7 @@ test('all single-item additions require a shelf and foreign imports open and sav
   assert.match(app, /initialItem=\{importDraft\.item\}/);
   assert.match(app, /mediaForm\(initialItem \|\| \{\}, section === 'screen' \? 'film' : section\)/);
   assert.match(app, /if \(!shelfIds\.length\) \{ setError\('Choose at least one shelf\.'/);
-  assert.match(app, /disabled=\{saving \|\| shelvesLoading \|\| Boolean\(shelvesError\) \|\| !shelfIds\.length\}/);
+  assert.match(app, /disabled=\{saving \|\| loadingTitleDetails \|\| shelvesLoading \|\| Boolean\(shelvesError\) \|\| !shelfIds\.length\}/);
   assert.match(app, /fixedShelf \? 'Collaborative shelf' : 'Choose at least one shelf'/);
   assert.match(importFlow, /shelfLibraries=\{importDraft\.libraries\}/);
   assert.match(importSave, /draft\.shelves\.find\(\(shelf\) => shelf\.shelf_id === shelfIds\[0\]\)\?\.library_id/);
@@ -3989,6 +4051,13 @@ test('Home navigation hands off to the sticky bar without changing its targets o
   assert.match(styles, /\.club-section-nav\[inert\] \{ visibility: hidden; \}/);
   assert.match(styles, /\.main-watchlist-page \.media-shelf \{ scroll-margin-top: 5rem; \}/);
   assert.match(styles, /@media \(max-width: 760px\), \(hover: none\) and \(pointer: coarse\) \{\s+\.club-section-nav, \.topbar-home-nav \{ display: none; \}/);
+});
+
+test('Christmas ornament centres independently of the sticky navigation and the controls fade with motion enabled', async () => {
+  const [christmas, navigation] = await Promise.all([read('src/christmas.css'), read('src/club-home.css')]);
+  assert.match(christmas, /\.christmas-room \.topbar:has\(\.club-section-nav-sticky\) \.christmas-top-ornament \{[^}]*position: absolute;[^}]*left: 50%;[^}]*transform: translateX\(-50%\)/);
+  assert.match(christmas, /@container home-header \(min-width: \d+px\)[\s\S]*transform: translate\(-50%, -50%\)/);
+  assert.match(navigation, /@media \(prefers-reduced-motion: no-preference\) \{\s+\.club-section-nav-sticky:not\(\[inert\]\) \{ animation: club-sticky-nav-in 160ms ease-out; \}/);
 });
 
 test('Club favourites use the same weekly rotation and retain members without watchlists', async () => {

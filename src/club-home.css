@@ -57,6 +57,13 @@
   visibility: visible;
 }
 .club-section-nav-sticky { align-items: center; flex-basis: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .club-section-nav-sticky:not([inert]) { animation: club-sticky-nav-in 160ms ease-out; }
+}
+@keyframes club-sticky-nav-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 .club-section-nav .club-return-top {
   display: grid;
   place-items: center;
@@ -79,12 +86,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-}
-
-@media (min-width: 1071px) and (not ((hover: none) and (pointer: coarse))) {
-  .christmas-room .topbar:has(.club-section-nav-sticky) {
-    grid-template-columns: minmax(0, 1fr) clamp(84px, 9vw, 145px) minmax(0, max-content);
   }
 }
 

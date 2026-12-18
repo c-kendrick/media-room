@@ -83,6 +83,32 @@
   }
 }
 
+@media (min-width: 1071px) and (not ((hover: none) and (pointer: coarse))) {
+  .christmas-room .topbar:has(.club-section-nav-sticky) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  }
+  .christmas-room .topbar:has(.club-section-nav-sticky) .christmas-top-ornament {
+    position: absolute;
+    z-index: 1;
+    left: 50%;
+    bottom: -26px;
+    width: 98px;
+    height: 32px;
+    transform: translateX(-50%);
+  }
+}
+
+/* Keep the centred ornament in the bar when there is room on both sides. */
+@container home-header (min-width: 1720px) {
+  .christmas-room .topbar:has(.club-section-nav-sticky) .christmas-top-ornament {
+    top: 50%;
+    bottom: auto;
+    width: 190px;
+    height: 46px;
+    transform: translate(-50%, -50%);
+  }
+}
+
 /* Each curved wire supports one lamp with a soft, staggered glow. */
 .christmas-lights {
   position: absolute;
