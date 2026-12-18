@@ -75,7 +75,7 @@
   cursor: pointer;
 }
 .club-activity-card:hover strong,
-button.club-favourite-card:hover .club-favourite-copy > span { text-decoration: underline; text-underline-offset: .16em; }
+:is(button.club-favourite-card, .club-favourite-edit):hover .club-favourite-copy > span { text-decoration: underline; text-underline-offset: .16em; }
 
 .club-activity-copy,
 .club-favourite-copy { display: grid; gap: .2rem; min-width: 0; overflow-wrap: anywhere; }
@@ -99,7 +99,36 @@ button.club-favourite-card:hover .club-favourite-copy > span { text-decoration: 
   color: #493229;
 }
 button.club-favourite-card { cursor: pointer; }
-.club-favourite-copy { padding: .55rem .1rem 0; }
+.club-favourite-cover,
+.club-favourite-edit {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.club-favourite-cover:hover .club-artwork { border-color: #98654d; }
+.club-favourite-copy {
+  position: relative;
+  height: 100%;
+  box-sizing: border-box;
+  align-content: start;
+  border: 1px solid #e1cdb9;
+  border-radius: 0 0 4px 4px;
+  background: #f6ecde;
+  padding: .48rem .55rem;
+}
+.club-favourite-edit .club-favourite-copy { padding-inline-end: 1.75rem; }
+.club-favourite-edit:hover .club-favourite-copy { background: #efe1d0; }
+.club-favourite-edit-icon {
+  position: absolute;
+  inset-block-start: .55rem;
+  inset-inline-end: .5rem;
+  color: #835742;
+}
 .club-favourite-copy b { font: 700 1rem/1.2 var(--brand-serif, Georgia, serif); }
 .club-favourite-copy > span { font-size: .83rem; }
 
@@ -115,7 +144,7 @@ button.club-favourite-card { cursor: pointer; }
   background: #e6d1b5;
   color: #835742;
 }
-.club-favourite-card .club-artwork { aspect-ratio: 4 / 5; }
+.club-favourite-card .club-artwork { aspect-ratio: 4 / 5; border-radius: 4px 4px 0 0; }
 .club-artwork img {
   position: absolute;
   inset: 0;

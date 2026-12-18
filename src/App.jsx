@@ -3237,7 +3237,7 @@ function MediaView({ data, clubHome, openClubMedia, onOpenWrapped, onOpenWrapped
   });
   const showClubSections = clubHome && !sectionLoading && !queryLower;
   const { insertion, sections: clubSections } = clubHomeSections(visibleShelves, showClubSections ? {
-    activity: clubHome.activity && activity.entries.length > 0, favourites: clubHome.favourites,
+    activity: clubHome.activity && (clubHome.activityPreview || activity.entries.length > 0), favourites: clubHome.favourites,
   } : {});
   const sectionLinks = showClubSections && clubHome.navigation ? clubSectionLinks(visibleShelves, clubSections) : [];
   const homeSections = [...visibleShelves.slice(0, insertion), ...clubSections, ...visibleShelves.slice(insertion)];

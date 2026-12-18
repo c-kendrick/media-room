@@ -3815,7 +3815,7 @@ test('Home shelf matches deduplicate, preserve ownership, prioritise watchlists 
   assert.deepEqual(matchHomeShelves([beyond], [valid, coProduction])[0].items.map(({ id }) => id), ['outside-us']);
 });
 
-test('Club Home puts activity and favourites after Spotlight while navigation lists them first', async () => {
+test('Club Home and its navigation put activity and favourites after the visible seasonal shelves and Spotlight', async () => {
   const { clubHomeSections, clubSectionLinks } = await import('../src/club-home.js');
   const shelves = [
     { shelf_id: 'main-priority-watchlist', name: 'The Boys Watchlist' },
@@ -3827,9 +3827,10 @@ test('Club Home puts activity and favourites after Spotlight while navigation li
   const { insertion, sections } = clubHomeSections(shelves, { activity: true, favourites: true });
   assert.equal(insertion, 4);
   assert.deepEqual(clubSectionLinks(shelves, sections).map(({ label }) => label), [
-    'Club Activity', 'Club Favourites', 'A New Beginning', 'Festival of Lights', 'Trust No One', 'Club Watchlists',
+    'A New Beginning', 'Festival of Lights', 'Trust No One', 'Club Activity', 'Club Favourites', 'Club Watchlists',
   ]);
   assert.deepEqual(clubSectionLinks([shelves[0]], []), []);
+  assert.deepEqual(clubSectionLinks([shelves[0]], [sections[0]]).map(({ label }) => label), ['Club Activity']);
   assert.equal(clubHomeSections([shelves[0], shelves[1]], { favourites: true }).insertion, 2);
 });
 

@@ -14,7 +14,7 @@ export function clubSectionLinks(shelves, sections) {
   const shelfLink = (shelf) => ({ id: 'shelf-' + shelf.shelf_id, label: shelf.name });
   const featured = shelves.filter(({ shelf_id }) => /^(seasonal|spotlight)-/.test(shelf_id)).map(shelfLink);
   const watchlist = shelves.find(({ clubHomeMember }) => clubHomeMember);
-  return [...sections, ...featured, ...(watchlist ? [{ ...shelfLink(watchlist), label: CLUB_WATCHLISTS }] : [])];
+  return [...featured, ...sections, ...(watchlist ? [{ ...shelfLink(watchlist), label: CLUB_WATCHLISTS }] : [])];
 }
 
 export function clubMediaItem(media) {
