@@ -10,6 +10,14 @@
 * Follow the project’s existing architecture, conventions, components, and visual design. Inspect and reuse established UI patterns before creating new ones. New UI must look intentionally designed: clean, attractive, responsive where relevant, and visually consistent with the brown-walnut, office-desk theme. Do not introduce generic default boxes, unstyled browser controls, arbitrary SaaS-style panels, or components that look disconnected from the rest of Media Room.
 * Where it suits the interaction, reuse the project’s existing **accent bar** pattern, such as the bars used for requests to move an item out of a watchlist or remove a Priority Stamp. An accent bar is a short horizontal decorative area containing dots, with the ordinary message content displayed separately beneath it. Do not place text on the accent bar because it reduces readability.
 
+## Annual Wrapped Compatibility
+
+All future development must account for recurring annual Wrapped editions. Record and preserve meaningful activity, selections, milestones and historical changes, respecting existing privacy requirements and Australia/Sydney calendar-year boundaries.
+
+Wrapped must support automatic annual generation, publication and archival, with optional administrator previews and presentation changes. Avoid year-specific hardcoding and preserve previous editions.
+
+Include relevant tests and invariants. Do not introduce unnecessary tracking for changes that have no meaningful Wrapped implications.
+
 ## Feature releases
 
 * Disabled features can be previewed by an active administrator in the current account session. Public release is explicit. Fully Publish is an audited, irreversible transition in `home_feature_flags` and removes the feature from Features. Dependencies must be published first and fully published before their dependants can become permanent.
