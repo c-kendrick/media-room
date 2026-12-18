@@ -1,9 +1,9 @@
 import { supabaseRequest } from './supabase.js';
 
-function rpc(accessToken, name, body = {}) {
+function rpc(accessToken, name, body = {}, signal) {
   if (!accessToken) throw new Error('You must be signed in to manage watchlist requests.');
   return supabaseRequest(`/rest/v1/rpc/${name}`, {
-    method: 'POST',
+    method: 'POST', signal,
     fresh: true,
     body,
     headers: {
@@ -14,7 +14,7 @@ function rpc(accessToken, name, body = {}) {
   });
 }
 
-export const loadWatchlistRequests = (accessToken) => rpc(accessToken, 'list_watchlist_requests');
+export const loadWatchlistRequests = (accessToken, signal) => rpc(accessToken, 'list_watchlist_requests', {}, signal);
 
 export const loadWatchlistRequestActions = (accessToken, mediaItemId, clubId = null) => (
   rpc(accessToken, 'watchlist_request_actions', {

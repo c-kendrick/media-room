@@ -7,9 +7,10 @@ function endpoint(path) {
   return new URL(path, SUPABASE_URL).toString();
 }
 
-export async function supabaseRequest(path, { fresh = false, headers = {}, method = 'GET', body } = {}) {
+export async function supabaseRequest(path, { fresh = false, headers = {}, method = 'GET', body, signal } = {}) {
   const response = await fetch(endpoint(path), {
     method,
+    signal,
     cache: fresh ? 'no-store' : 'default',
     headers: {
       apikey: SUPABASE_PUBLISHABLE_KEY,
@@ -34,18 +35,20 @@ export async function supabaseRequest(path, { fresh = false, headers = {}, metho
   return text ? JSON.parse(text) : null;
 }
 
-export function supabaseSelect(path, { fresh = false, accessToken } = {}) {
+export function supabaseSelect(path, { fresh = false, accessToken, signal } = {}) {
   return supabaseRequest('/rest/v1/' + path, {
     fresh,
+    signal,
     headers: { Authorization: 'Bearer ' + (accessToken || SUPABASE_PUBLISHABLE_KEY) },
   });
 }
 
-export function supabaseRpc(name, body, { fresh = false, accessToken } = {}) {
+export function supabaseRpc(name, body, { fresh = false, accessToken, signal } = {}) {
   return supabaseRequest('/rest/v1/rpc/' + name, {
     method: 'POST',
     body,
     fresh,
+    signal,
     headers: { Authorization: 'Bearer ' + (accessToken || SUPABASE_PUBLISHABLE_KEY) },
   });
 }
