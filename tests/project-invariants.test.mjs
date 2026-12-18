@@ -1089,14 +1089,14 @@ test('add and edit share contextual media details while only shelf placement is 
   const styles = await read('src/public.css');
   assert.match(app, /function MediaDetailFields/);
   assert.doesNotMatch(app, /Add as much or as little detail as you like, then choose at least one shelf/);
-  assert.match(app, /<details className="optional-media-section" open=\{importMode\}>[\s\S]*Everything can be left blank\.[\s\S]*<\/details>\s*<div className="add-status-options">/);
+  assert.match(app, /<details ref=\{optionalFieldsRef\} className="optional-media-section" open=\{importMode \|\| initialDraft\?\.detailsOpen\}>[\s\S]*Everything can be left blank\.[\s\S]*<\/details>\s*<div className="add-status-options">/);
   for (const label of ['Director', 'Format', 'Platforms', 'Genres', 'Runtime', 'Poster URL', 'Description', 'Notes']) assert.match(app, new RegExp(`>${label}`));
   assert.match(app, /section === 'book' && <label>\{terminology\?\.creator \|\| 'Author'\}<input value=\{form\.creator\}/);
   assert.match(app, /section === 'game' && <label>\{terminology\?\.creator \|\| 'Developer'\} and\/or Publisher<input value=\{form\.creator\}/);
   assert.match(app, /section === 'other' && <label>\{terminology\?\.creator \|\| 'Creator'\}<input value=\{form\.creator\}/);
   assert.match(app, /Mark as Owned/);
   assert.match(app, /section === 'screen'[\s\S]*Mark Priority Watch/);
-  assert.match(app, /if \(priorityWatch && currentUserId\) await setMediaReaction\(accessToken, created\.id, 'priority', true\)/);
+  assert.match(app, /if \(priorityWatch && account\?\.profile\?\.id\) \{\s+try \{ await setMediaReaction\(accessToken, created\.id, 'priority', true\)/);
   assert.match(app, /fixedShelf \? 'Collaborative shelf' : 'Choose at least one shelf'/);
   assert.match(app, /section === 'game'[\s\S]*Platforms \(comma separated\)[\s\S]*: <label>Format/);
   assert.match(app, /section === 'screen' && <label>Runtime \(minutes\)/);
@@ -1236,7 +1236,7 @@ test('queue shelf metadata remains compatible while shelf dialogs omit its desig
 test('Add Item and Move to Bin use immediate optimistic state with rollback', async () => {
   const app = await read('src/App.jsx');
   assert.match(app, /temporaryId = `optimistic-/);
-  assert.match(app, /setOptimisticMediaItems\(\(rows\) => \[\.\.\.rows, temporaryItem\]\)/);
+  assert.match(app, /active\(visibleMediaWithAdditions\(data\.media, \[\.\.\.optimisticMediaItems, \.\.\.pendingAdditions\]\)\)/);
   assert.match(app, /optimistic: true, onConfirm: async \(\) => \{ const previousData = data/);
   assert.match(app, /setSelectedMediaId\(null\);\s+try \{\s+await setMediaDeleted/);
   assert.match(app, /if \(optimistic\) \{ onClose\(\); Promise\.resolve\(onConfirm\(\)\)/);
@@ -1469,6 +1469,58 @@ test('enrichment requests are cached, server-rate-limited, and return retry timi
   assert.match(migration, /alter table public\.enrichment_token_buckets enable row level security/);
 });
 
+test('Add Item Enter shares the Search action and suppresses implicit submission', async () => {
+  const component = await read('src/AddItemTitleSearch.jsx');
+  assert.match(component, /searchDisabled = saving \|\| !title\.trim\(\) \|\| panel\?\.searching/);
+  assert.match(component, /event\.key !== 'Enter' \|\| event\.nativeEvent\.isComposing \|\| event\.keyCode === 229/);
+  assert.match(component, /event\.preventDefault\(\);\s+if \(!event\.repeat\) searchTitle\(\);/);
+  assert.match(component, /disabled=\{searchDisabled\} onClick=\{searchTitle\}/);
+});
+
+test('pending additions sort on dated shelves and reconcile with one authoritative card', async () => {
+  const { pendingAddedMedia, visibleMediaWithAdditions, reconcileAddedMedia } = await import('../src/add-item-save.js');
+  const { indexShelfItems } = await import('../src/media-index.js');
+  const shelves = [{ shelf_id: 'dated', datedItems: true, dateOrder: 'earliest' }, { shelf_id: 'watchlist' }];
+  const item = {
+    id: 'add-id', library_id: 'screen', collection_id: 'collection', title: 'Matched film', type: 'film',
+    logged_on: '2026-06-10', star_rating: 4.5, external_ids: { tmdb: '12' },
+  };
+  const pending = pendingAddedMedia(item, item.id, ['dated', 'watchlist'], shelves, 'beginning');
+  const later = { database_id: 'later', item_id: 'later', logged_on: '2026-06-11', lists: ['dated'], list_positions: { dated: 1000 } };
+  const optimistic = visibleMediaWithAdditions([later], [pending]);
+  assert.equal(optimistic[1].optimistic, true);
+  assert.deepEqual(indexShelfItems(optimistic, [later], shelves).get('dated').map(({ item_id }) => item_id), [item.id, 'later']);
+  const result = { ...item, replayed: true, description: 'Provider metadata', memberships: [{ shelf_id: 'dated', position: 800 }, { shelf_id: 'watchlist', position: 900 }] };
+  const reconciled = reconcileAddedMedia([later, { ...pending, optimistic: false }], pending, result);
+  assert.equal(reconciled.length, 2);
+  assert.equal(reconciled[1].optimistic, false);
+  assert.equal(reconciled[1].description, 'Provider metadata');
+  assert.equal(reconciled[1].details_loaded, true);
+  assert.deepEqual(reconciled[1].external_ids, { tmdb: '12' });
+  assert.deepEqual(reconciled[1].list_positions, { dated: 800, watchlist: 900 });
+  assert.deepEqual(visibleMediaWithAdditions(reconciled, [pending]), reconciled);
+});
+
+test('Add Item keeps failed drafts across collection navigation and replays saves by UUID', async () => {
+  const [app, sql] = await Promise.all([
+    read('src/App.jsx'), read('supabase/migrations/20261218080000_retry_safe_add_item.sql'),
+  ]);
+  assert.match(app, /const id = retryId \|\| crypto\.randomUUID\(\);/);
+  assert.match(app, /mediaAddRequests\.current\.has\(id\)/);
+  assert.match(app, /const entry = \{ id, accountId: accountScope, collectionId, libraryId: library\.id, draft, pending, status: 'saving' \}/);
+  assert.match(app, /status: 'failed', message/);
+  assert.match(app, /selectCollection\(entry\.collectionId, \{ libraryId: entry\.libraryId \}\)/);
+  assert.match(app, /const snapshot = isCurrent \? dataRef\.current : snapshotCache\.current\.get\(collectionId\)/);
+  assert.match(app, /loadingTitleDetails \|\| shelvesLoading \|\| shelvesError \|\| enrichment/);
+  assert.match(app, /closeAddItem\(\);\s+return onAddMedia/);
+  assert.match(sql, /coalesce\(draft\.id, gen_random_uuid\(\)\)/);
+  assert.match(sql, /coalesce\(item_id, gen_random_uuid\(\)\)/);
+  assert.equal((sql.match(/on conflict \(id\) do nothing/g) || []).length, 2);
+  assert.match(sql, /contributor_id = auth\.uid\(\) and contributed_to_shelf_id = target_shelf_id/);
+  assert.match(sql, /else\s+perform public\.change_media_shelf_memberships/);
+  assert.match(sql, /else\s+insert into public\.shelf_media_items/);
+});
+
 test('Add Item search caches queries and keeps same-numbered Film and TV matches separate', async (t) => {
   const { searchScreenTitles, loadScreenTitle } = await import('../src/media-write.js');
   const reads = [];
@@ -1516,7 +1568,7 @@ test('Add Item search is optional and saves screen identity with the existing sh
   const addDialog = app.slice(app.indexOf('function AddMediaDialog'), app.indexOf('function BulkImportDialog'));
   assert.match(addDialog, /accessToken && section === 'screen' && !importMode/);
   assert.match(addDialog, /if \(selectedTitle\?\.type === item.type\) item.external_ids = \{ tmdb: String\(selectedTitle.tmdb_id\) \}/);
-  assert.match(addDialog, /await onSave\(item, shelfIds, priorityWatch\)/);
+  assert.match(addDialog, /await onSave\(item, shelfIds, priorityWatch, \{ form, loggedDate, selectedTitle, detailsOpen:/);
   assert.match(addDialog, /Enrich details/);
   assert.match(addDialog, /Enrich poster/);
   assert.match(panel, /request === version.current/);
@@ -1756,7 +1808,7 @@ test('all single-item additions require a shelf and foreign imports open and sav
   assert.match(app, /setSelectedMediaId\(null\);[\s\S]*?void loadImportDestination\(draftKey, ownCollection\.id, destinationSection\)/);
   assert.match(app, /initialItem=\{importDraft\.item\}/);
   assert.match(app, /mediaForm\(initialItem \|\| \{\}, section === 'screen' \? 'film' : section\)/);
-  assert.match(app, /if \(!shelfIds\.length\) \{ setError\('Choose at least one shelf\.'/);
+  assert.match(app, /if \(!shelfIds\.length \|\| shelfIds\.some\([^;\n]+setError\('Choose at least one shelf\.'/);
   assert.match(app, /disabled=\{saving \|\| loadingTitleDetails \|\| shelvesLoading \|\| Boolean\(shelvesError\) \|\| !shelfIds\.length\}/);
   assert.match(app, /fixedShelf \? 'Collaborative shelf' : 'Choose at least one shelf'/);
   assert.match(importFlow, /shelfLibraries=\{importDraft\.libraries\}/);

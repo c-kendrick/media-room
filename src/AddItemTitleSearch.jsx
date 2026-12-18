@@ -70,12 +70,21 @@ export function AddItemTitleSearch({ title, onNameChange, placeholder, saving, l
   const panelId = useId();
   const input = useRef(null);
   const { panel, search, choose, dismiss } = lookup;
+  const searchDisabled = saving || !title.trim() || panel?.searching;
+  const searchTitle = () => {
+    if (!searchDisabled) void search(title);
+  };
   return <div className="required-media-title">
     <label className="required-media-name" htmlFor={inputId}>Name <span className="required-media-flag" aria-hidden="true">Required</span></label>
     <div className="add-title-search-row">
-      <input id={inputId} ref={input} value={title} onChange={(event) => onNameChange(event.target.value)} placeholder={placeholder} required />
+      <input id={inputId} ref={input} value={title} onChange={(event) => onNameChange(event.target.value)} placeholder={placeholder} required
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          if (!event.repeat) searchTitle();
+        }} />
       <button type="button" className="button quiet-button add-title-search-button" aria-expanded={Boolean(panel)}
-        aria-controls={panel ? panelId : undefined} disabled={saving || !title.trim() || panel?.searching} onClick={() => void search(title)}>
+        aria-controls={panel ? panelId : undefined} disabled={searchDisabled} onClick={searchTitle}>
         <Search size={15} aria-hidden="true" />Search
       </button>
     </div>

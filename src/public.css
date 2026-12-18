@@ -1351,6 +1351,36 @@
 .add-enrichment-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
 .add-enrichment-actions .quiet-button{padding-inline:4px;white-space:nowrap}
 .add-poster-preview{display:block;width:42px;height:63px;object-fit:cover;border:1px solid var(--line);border-radius:4px;margin-top:12px}
+.toast.add-item-recovery {
+  z-index: 85;
+  display: grid;
+  width: min(30rem, calc(100% - 24px));
+  max-height: 34dvh;
+  overflow: auto;
+  border: 1px solid #cdbdac;
+  background: #fffaf2;
+  color: #51463e;
+}
+.toast + .add-item-recovery { bottom: 68px; }
+.add-item-recovery-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: .5rem;
+}
+.add-item-recovery-row + .add-item-recovery-row { border-top: 1px solid #e3d8cb; padding-top: .5rem; }
+.add-item-recovery-row strong, .add-item-recovery-row span { display: block; overflow-wrap: anywhere; }
+.add-item-recovery-row .quiet-button { white-space: nowrap; }
+.add-item-dismiss {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
 @media(max-width:560px){
   .add-media-dialog{padding-inline:16px!important}
   .add-media-footer{gap:6px}
