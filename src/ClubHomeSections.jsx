@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Check, Film, Gamepad2, Plus, Search, Star, X } from 'lucide-react';
+import { BookOpen, Check, Film, Gamepad2, Pencil, Plus, Search, Star, X } from 'lucide-react';
 import { supabaseRpc } from './supabase.js';
 import { rotatedClubMemberIds, sydneyCalendarDay } from './home-update.js';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES } from './club-home.js';
@@ -124,6 +124,7 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
       </ol>
       <div className="club-feed-footer" ref={sentinel}>
         {status === 'loading' && <span role="status">Loading club activity…</span>}
+        {status === 'ready' && !entries.length && <p>No club activity recorded yet.</p>}
         {status === 'error' && <button type="button" onClick={() => void load(!entries.length)}>Retry loading club activity</button>}
         {status === 'ready' && more && <button type="button" onClick={() => void load()}>Load older activity</button>}
       </div>
@@ -299,16 +300,27 @@ export function ClubFavourites({ scope, day, viewerId, onOpen, Poster, posterUrl
       {orderedIds.map((id) => {
         const { media, member_name: name } = byId.get(id);
         const own = id === viewerId;
-        const contents = <>{media ? <Artwork media={media} Poster={Poster} posterUrl={posterUrl} />
-          : <span className="club-artwork club-favourite-empty" aria-hidden="true">{own ? <Plus /> : <Star />}</span>}
-          <span className="club-favourite-copy"><b>{name}</b>
-            <span>{media?.title || (own ? 'Add your favourite' : 'No favourite yet')}</span>
-          </span></>;
-        return <li key={id}>{own || media
-          ? <button type="button" className="club-favourite-card" ref={own ? trigger : undefined}
-              aria-label={own && media ? 'Replace your favourite: ' + media.title : undefined}
-              onClick={() => own ? setEditing(true) : onOpen(media)}>{contents}</button>
-          : <div className="club-favourite-card">{contents}</div>}</li>;
+        const information = <span className="club-favourite-copy">
+          <b>{name}</b>
+          <span>{media?.title || (own ? 'Add Your Favourite' : 'No favourite yet')}</span>
+          {own && media && <Pencil className="club-favourite-edit-icon" size={13} aria-hidden="true" />}
+        </span>;
+        if (!media) {
+          const contents = <><span className="club-artwork club-favourite-empty" aria-hidden="true">{own ? <Plus /> : <Star />}</span>
+            {information}</>;
+          return <li key={id}>{own
+            ? <button type="button" className="club-favourite-card" ref={trigger} onClick={() => setEditing(true)}>{contents}</button>
+            : <div className="club-favourite-card">{contents}</div>}</li>;
+        }
+        return <li key={id} className="club-favourite-card">
+          <button type="button" className="club-favourite-cover" aria-label={'Open ' + media.title} onClick={() => onOpen(media)}>
+            <Artwork media={media} Poster={Poster} posterUrl={posterUrl} />
+          </button>
+          {own
+            ? <button type="button" className="club-favourite-edit" ref={trigger} aria-label={'Replace your favourite: ' + media.title}
+                onClick={() => setEditing(true)}>{information}</button>
+            : information}
+        </li>;
       })}
     </ul>}
     {editing && <FavouritePicker scope={scope} currentFavourite={byId.get(viewerId)?.media} renderChoice={renderChoice} onClose={close} onChoose={(media) => {
