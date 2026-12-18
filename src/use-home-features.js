@@ -4,7 +4,6 @@ import { scheduledHomeShelves } from './home-shelf-calendar.js';
 import { matchHomeShelves } from './home-shelf-matching.js';
 import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
-import { nextActivityAvailabilityCheck } from './media-activity.js';
 
 const EMPTY = Object.freeze({});
 const NO_ITEMS = Object.freeze([]);
@@ -212,8 +211,10 @@ export function useWrappedArchiveAvailability(options) {
   return useFeatureAvailability('has_accessible_wrapped_archive', options, nextArchiveCheck) === true;
 }
 
+const retryActivityAvailability = (value) => value?.recording_active === true ? null : 60_000;
+
 export function useMediaActivityAvailability(options) {
-  return useFeatureAvailability('get_media_activity_availability', options, nextActivityAvailabilityCheck);
+  return useFeatureAvailability('get_media_activity_availability', options, retryActivityAvailability);
 }
 
 export function refreshShelfMatches(token, clubId, position) {

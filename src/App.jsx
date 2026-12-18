@@ -67,7 +67,7 @@ import { LoggedDateField } from './LoggedDateField.jsx';
 import MediaActivity, { containLogDialogFocus } from './MediaActivity.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
 import { mediaActivityActions, mediaActivityOriginShelf } from './media-activity.js';
-import { ClubActivity, ClubFavourites } from './ClubHomeSections.jsx';
+import { ClubActivity, ClubFavourites, useClubActivityFeed } from './ClubHomeSections.jsx';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES, clubHomeSections, clubMediaItem, clubSectionLinks } from './club-home.js';
 import { CHRISTMAS, isHomeFeatureShelf, presentClubHome } from './home-update.js';
 import { ChristmasHat, ChristmasLights } from './ChristmasDecorations.jsx';
@@ -3231,8 +3231,14 @@ function MediaView({ data, clubHome, openClubMedia, onOpenWrapped, onOpenWrapped
     });
   };
 
+  const activity = useClubActivityFeed({
+    clubId: clubHome?.activity ? clubHome.id : null, preview: clubHome?.activityPreview,
+    token: accessToken, revision: data.generatedAt,
+  });
   const showClubSections = clubHome && !sectionLoading && !queryLower;
-  const { insertion, sections: clubSections } = clubHomeSections(visibleShelves, showClubSections ? clubHome : {});
+  const { insertion, sections: clubSections } = clubHomeSections(visibleShelves, showClubSections ? {
+    activity: clubHome.activity && activity.entries.length > 0, favourites: clubHome.favourites,
+  } : {});
   const sectionLinks = showClubSections && clubHome.navigation ? clubSectionLinks(visibleShelves, clubSections) : [];
   const homeSections = [...visibleShelves.slice(0, insertion), ...clubSections, ...visibleShelves.slice(insertion)];
   const openSection = (id) => {
@@ -3292,13 +3298,17 @@ function MediaView({ data, clubHome, openClubMedia, onOpenWrapped, onOpenWrapped
 
       <div className={cls('dynamic-shelves', queryLower && 'has-search-results', sectionLoading && 'is-loading')}>
         {homeSections.map((shelf, index) => {
-          if (shelf === CLUB_ACTIVITY) return <ClubActivity key={[clubHome.id, accessToken, clubHome.activityPreview, data.generatedAt].join(':')}
-            scope={{ clubId: clubHome.id, token: accessToken, preview: clubHome.activityPreview }}
+          if (shelf === CLUB_ACTIVITY) return <ClubActivity key={[CLUB_ACTIVITY.id, clubHome.id, accessToken, clubHome.activityPreview].join(':')}
+            activity={activity}
             onOpen={(media) => openClubMedia(media, 'activity')} Poster={ProgressivePoster} posterUrl={cardPosterUrl} />;
-          if (shelf === CLUB_FAVOURITES) return <ClubFavourites key={[clubHome.id, accessToken, clubHome.favouritesPreview].join(':')}
+          if (shelf === CLUB_FAVOURITES) return <ClubFavourites key={[CLUB_FAVOURITES.id, clubHome.id, accessToken, clubHome.favouritesPreview].join(':')}
             scope={{ clubId: clubHome.id, token: accessToken, preview: clubHome.favouritesPreview }}
             day={clubHome.day} viewerId={currentUserId}
-            onOpen={(media) => openClubMedia(media, 'favourites')} Poster={ProgressivePoster} posterUrl={cardPosterUrl} />;
+            onOpen={(media) => openClubMedia(media, 'favourites')} Poster={ProgressivePoster} posterUrl={cardPosterUrl}
+            renderChoice={(media, selected, choose) => <MediaCard item={{
+              ...clubMediaItem(media), likes: media.loved ? [{ id: currentUserId, display_name: 'you' }] : [],
+              reactionControl: { currentUserId },
+            }} selected={selected} onClick={choose} readOnlyReactions />} />;
           const arrangeItems = arrangeItemsByShelf.get(shelf.shelf_id) || [];
           const shelfItems = contentItemsByShelf.get(shelf.shelf_id) || [];
           if (!shelfItems.length && queryLower) return null;
@@ -4048,21 +4058,21 @@ function MediaCardDetails({ item, title, loggedDate, watchlisted = false, audien
   </>;
 }
 
-function MediaCard({ item, watchlisted, audience, shelfRank = null, showLoggedDate = false, eagerPoster = false, prioritizePoster = false, onClick, canRate, onRate, readOnlyReactions, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
+function MediaCard({ item, watchlisted, audience, shelfRank = null, showLoggedDate = false, eagerPoster = false, prioritizePoster = false, onClick, canRate, onRate, readOnlyReactions, selected, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
   const title = cleanImportedMediaTitle(item.title);
   const loggedDate = showLoggedDate ? formatLoggedDate(item.logged_on) : '';
   const poster = cardPosterUrl(item.poster_url);
   const priorityPosterUrl = prioritizePoster ? openingPosterPreloadUrl(poster) : null;
   if (priorityPosterUrl) preload(priorityPosterUrl, { as: 'image', fetchPriority: 'high' });
   return (
-    <article className={cls('media-card', dragging && 'is-dragging', item.optimistic && 'is-optimistic')} onClick={onClick} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragOver={(event) => draggable && event.preventDefault()} onDrop={(event) => { event.preventDefault(); onDrop?.(); }}>
-      <button className="media-card-open" type="button" title="Open item">
+    <article className={cls('media-card', dragging && 'is-dragging', item.optimistic && 'is-optimistic', selected && 'is-selected')} onClick={onClick} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragOver={(event) => draggable && event.preventDefault()} onDrop={(event) => { event.preventDefault(); onDrop?.(); }}>
+      <button className="media-card-open" type="button" title={selected == null ? "Open item" : "Select favourite"} aria-pressed={selected}>
         {item.poster_url
           ? <ProgressivePoster src={poster} alt={`${title} poster`} eager={eagerPoster || Boolean(priorityPosterUrl)} />
           : <span className="poster-fallback"><Clapperboard /><span>{title}</span></span>}
         <span className="media-card-title">{title}</span>
       </button>
-      <MediaCardDetails item={item} title={title} loggedDate={loggedDate} watchlisted={watchlisted} audience={audience} canRate={canRate} onRate={onRate} readOnlyReactions={readOnlyReactions} />
+      <MediaCardDetails item={item} title={title} loggedDate={loggedDate} watchlisted={watchlisted} audience={audience} readOnly={selected != null} canRate={canRate} onRate={onRate} readOnlyReactions={readOnlyReactions} />
       {shelfRank !== null && <span className="shelf-rank" aria-label={`Shelf position ${shelfRank}`}>#{shelfRank}</span>}
     </article>
   );
@@ -5362,7 +5372,7 @@ function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, 
             {collaborationNotifications.length > 0 && <AccountShelfCollaborations notifications={collaborationNotifications} onOpen={onOpenCollaboration} />}
             {!tv && account.profile?.role === 'admin' && <label className="admin-view-toggle"><input type="checkbox" checked={viewAsAdmin} onChange={(event) => onViewAsAdminChange(event.target.checked)} /><span><b>View as Admin</b><small>Turn on administrator controls and the full collection view.</small></span></label>}
             {activityDevicePreview && <label className="admin-view-toggle"><input type="checkbox" checked={activityDevicePreview.checked}
-              onChange={(event) => activityDevicePreview.onChange(event.target.checked)} /><span><b>Preview Media Activity</b><small>Open Log Item on this device before recording begins.</small></span></label>}
+              onChange={(event) => activityDevicePreview.onChange(event.target.checked)} /><span><b>Preview Media Activity</b><small>Try Log Item on this device.</small></span></label>}
             <button className="account-settings-toggle" type="button" onClick={() => { setSettingsOpen((current) => !current); setError(''); }}>{settingsOpen ? 'Hide account settings' : 'Display name & password'}</button>
             {settingsOpen && <form className="account-settings" onSubmit={async (event) => { event.preventDefault(); setSubmitting(true); setError(''); try { let profile = account.profile; if (nextDisplayName.trim() !== account.profile.display_name) profile = await updateDisplayName(account.session.access_token, nextDisplayName.trim()); if (nextPassword) { if (nextPassword.length < 8) throw new Error('short-password'); await updatePassword(account.session.access_token, nextPassword); setNextPassword(''); } await onAccountUpdated(profile); } catch (settingsError) { setError(settingsError?.message === 'short-password' ? 'Use at least 8 characters for the new password.' : 'Those account settings could not be saved. Apply the latest Supabase migration and try again.'); } finally { setSubmitting(false); } }}>
               <label>Display name<input value={nextDisplayName} minLength="2" maxLength="80" onChange={(event) => setNextDisplayName(event.target.value)} required /></label>

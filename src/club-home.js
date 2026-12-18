@@ -5,7 +5,7 @@ const TOPMOST = 'main-priority-watchlist';
 
 export function clubHomeSections(shelves, { activity, favourites }) {
   const sections = [activity && CLUB_ACTIVITY, favourites && CLUB_FAVOURITES].filter(Boolean);
-  const index = shelves.findIndex(({ shelf_id: id }) => id !== TOPMOST && !id.startsWith('seasonal-'));
+  const index = shelves.findIndex(({ shelf_id: id }) => id !== TOPMOST && !/^(seasonal|spotlight)-/.test(id));
   const insertion = index < 0 ? shelves.length : index;
   return { insertion, sections };
 }

@@ -11,7 +11,7 @@ import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from '../src/ownership-fil
 import { parseCollectionBackup, validateCollectionBackup } from '../src/backup-import.js';
 import { supabaseRequest } from '../src/supabase.js';
 import { loadMediaSocial } from '../src/social.js';
-import { mediaActivityActions, mediaActivityDate, mediaActivityOriginShelf, nextActivityAvailabilityCheck } from '../src/media-activity.js';
+import { mediaActivityActions, mediaActivityDate, mediaActivityOriginShelf } from '../src/media-activity.js';
 import { matchesMediaFacets } from '../src/media-search.js';
 import { directionalTarget, moveShelfItem } from '../src/tv/navigation.js';
 import { libraryPosterPages, railPosterPages } from '../src/tv/poster-order.js';
@@ -3735,13 +3735,6 @@ test('personal media activity uses the Sydney date and permits historical loggin
   assert.equal(mediaActivityDate('2026-02-29', newYear), null);
 });
 
-test('media activity checks at the server-reported Sydney boundary with a bounded retry', () => {
-  const recording_starts_at = '2026-12-31T13:00:00Z';
-  assert.equal(nextActivityAvailabilityCheck({ recording_starts_at, checked_at: '2026-12-31T12:59:59Z' }), 1000);
-  assert.equal(nextActivityAvailabilityCheck({ recording_starts_at, checked_at: '2026-12-30T13:00:00Z' }), 60_000);
-  assert.equal(nextActivityAvailabilityCheck(null), 60_000);
-  assert.equal(nextActivityAvailabilityCheck({ recording_starts_at, checked_at: recording_starts_at, recording_active: true }), null);
-});
 
 test('Log Item only offers to remove the actual active membership', () => {
   const item = { type: 'book', library_id: 'books', lists: ['current', 'unrelated'] };
@@ -3822,7 +3815,7 @@ test('Home shelf matches deduplicate, preserve ownership, prioritise watchlists 
   assert.deepEqual(matchHomeShelves([beyond], [valid, coProduction])[0].items.map(({ id }) => id), ['outside-us']);
 });
 
-test('Club Home puts activity and favourites before Spotlight while navigation lists them first', async () => {
+test('Club Home puts activity and favourites after Spotlight while navigation lists them first', async () => {
   const { clubHomeSections, clubSectionLinks } = await import('../src/club-home.js');
   const shelves = [
     { shelf_id: 'main-priority-watchlist', name: 'The Boys Watchlist' },
@@ -3832,7 +3825,7 @@ test('Club Home puts activity and favourites before Spotlight while navigation l
     { shelf_id: 'member-first', name: 'Alice Watchlist', clubHomeMember: true },
   ];
   const { insertion, sections } = clubHomeSections(shelves, { activity: true, favourites: true });
-  assert.equal(insertion, 3);
+  assert.equal(insertion, 4);
   assert.deepEqual(clubSectionLinks(shelves, sections).map(({ label }) => label), [
     'Club Activity', 'Club Favourites', 'A New Beginning', 'Festival of Lights', 'Trust No One', 'Club Watchlists',
   ]);

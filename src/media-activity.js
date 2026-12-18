@@ -31,11 +31,6 @@ export function mediaActivityDate(value, now = new Date()) {
   return date && date <= sydneyCalendarDay(now) ? date : null;
 }
 
-export function nextActivityAvailabilityCheck(result) {
-  if (result?.recording_active === true) return null;
-  const remaining = Date.parse(result?.recording_starts_at) - Date.parse(result?.checked_at);
-  return Number.isFinite(remaining) && remaining > 0 ? Math.min(60_000, Math.ceil(remaining)) : 60_000;
-}
 
 export function mediaActivityOriginShelf(item, shelves, originId, collectionId, mainWatchlist) {
   if (!originId || !item.lists?.includes(originId)) return null;
