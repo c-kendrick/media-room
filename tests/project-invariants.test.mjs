@@ -33,7 +33,7 @@ import {
 import { completeShelfOrder, enrichSectionDetails, enrichSectionPosters, searchDetailCandidates, searchDraftEnrichment, searchPosterCandidates } from '../src/media-write.js';
 import { enrichmentCooldownRemaining, formatEnrichmentCooldown } from '../src/enrichment-cooldown.js';
 import { canPersistSnapshot, invalidateLibrarySnapshot, librarySnapshot, sectionSnapshot } from '../src/section-cache.js';
-import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, sortShelfDraftByLoggedDate, sortShelfDraftByStars, validateShelfDraft } from '../src/shelf-order.js';
+import { canonicalSets, createShelfDraft, legacyVisualOrderToCanonical, moveToPosition, pairedShelfSegments, serializeShelfDraft, setShelfDraftDateOrder, sortShelfDraftByStars, validateShelfDraft } from '../src/shelf-order.js';
 import { formatLoggedDate, normalizeLoggedDate, parseLoggedDateInput, todayLoggedDate } from '../src/logged-date.js';
 import { sortLibraries } from '../src/library-system.js';
 import { watchProviderLookup } from '../src/watch-providers.js';
@@ -3124,16 +3124,55 @@ test('shelf date ordering is stable for ties and appends undated entries in thei
   const dates = [null, '2026-02-10', '2025-02-10', null, '2026-02-10', '2026-11-10', '', '2026-02-30'];
   const initial = createShelfDraft(items.map((item, index) => ({ ...item, logged_on: dates[index] })));
   const ranks = (draft) => serializeShelfDraft(draft).map((item) => item.database_id);
-  const recent = sortShelfDraftByLoggedDate(initial, 'recent');
-  const earliest = sortShelfDraftByLoggedDate(initial, 'earliest');
+  const recent = setShelfDraftDateOrder(initial, 'recent');
+  const earliest = setShelfDraftDateOrder(initial, 'earliest');
   assert.deepEqual(ranks(recent), ['media-6', 'media-2', 'media-5', 'media-3', 'media-1', 'media-4', 'media-7', 'media-8']);
   assert.deepEqual(ranks(earliest), ['media-3', 'media-2', 'media-5', 'media-6', 'media-1', 'media-4', 'media-7', 'media-8']);
   assert.deepEqual(ranks(initial), items.map((item) => item.database_id));
-  assert.equal(sortShelfDraftByLoggedDate(recent, 'recent'), recent);
+  assert.equal(setShelfDraftDateOrder(recent, 'recent'), recent);
   assert.equal(recent.dateOrder, 'recent');
   assert.equal(earliest.dateOrder, 'earliest');
-  assert.equal(moveToPosition(recent, 'media-6', 2).dateOrder, 'manual');
-  assert.equal(sortShelfDraftByStars(recent, 'highest').dateOrder, 'manual');
+  assert.equal(moveToPosition(recent, 'media-6', 2), recent);
+  assert.equal(sortShelfDraftByStars(recent, 'highest'), recent);
+});
+
+test('same-date arrangement retains the chronological mode and survives direction changes and reload', () => {
+  const shelfId = '2026';
+  const items = [
+    { item_id: 'part-two', logged_on: '2026-12-18' },
+    { item_id: 'dune', logged_on: '2026-12-18' },
+    { item_id: 'earlier', logged_on: '2026-12-16' },
+    { item_id: 'undated-a', logged_on: null },
+    { item_id: 'undated-b', logged_on: null },
+  ];
+  const recent = createShelfDraft(items, 'recent');
+  const arranged = moveToPosition(recent, 'dune', 1);
+  const ids = (draft) => serializeShelfDraft(draft).map((item) => item.item_id);
+  assert.equal(arranged.dateOrder, 'recent');
+  assert.deepEqual(ids(arranged), ['dune', 'part-two', 'earlier', 'undated-a', 'undated-b']);
+  assert.equal(moveToPosition(arranged, 'dune', 3), arranged);
+  assert.equal(moveToPosition(arranged, 'earlier', 4), arranged);
+  assert.deepEqual(ids(moveToPosition(arranged, 'undated-b', 4)).slice(-2), ['undated-b', 'undated-a']);
+
+  const oldest = setShelfDraftDateOrder(arranged, 'earliest');
+  assert.deepEqual(ids(oldest), ['earlier', 'dune', 'part-two', 'undated-a', 'undated-b']);
+  assert.equal(moveToPosition(oldest, 'dune', 1), oldest);
+  assert.equal(moveToPosition(oldest, 'part-two', 2).dateOrder, 'earliest');
+  assert.deepEqual(ids(setShelfDraftDateOrder(oldest, 'recent')), ids(arranged));
+
+  const manual = setShelfDraftDateOrder(arranged, 'manual');
+  assert.equal(manual.items, arranged.items);
+  assert.deepEqual(ids(moveToPosition(manual, 'earlier', 1)), ['earlier', 'dune', 'part-two', 'undated-a', 'undated-b']);
+
+  const persisted = arranged.items.map((item, index) => ({
+    ...item, lists: [shelfId], list_positions: { [shelfId]: (index + 1) * 1000 },
+  }));
+  const laterLog = { item_id: 'third-log', logged_on: '2026-12-18', lists: [shelfId], list_positions: { [shelfId]: 5001 } };
+  const incoming = [laterLog, ...persisted.toReversed()];
+  const readShelf = (dateOrder) => indexShelfItems(incoming, incoming, [{ shelf_id: shelfId, datedItems: true, dateOrder }])
+    .get(shelfId).map((item) => item.item_id);
+  assert.deepEqual(readShelf('recent'), ['dune', 'part-two', 'third-log', 'earlier', 'undated-a', 'undated-b']);
+  assert.deepEqual(readShelf('earliest'), ['earlier', 'dune', 'part-two', 'third-log', 'undated-a', 'undated-b']);
 });
 
 test('new dated items follow each saved shelf direction, including same-day ties', () => {

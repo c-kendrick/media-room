@@ -16,7 +16,9 @@ Before the recording boundary, an active administrator can enable **Preview on t
 
 A dated shelf uses the direction saved in **Arrange Shelf → Save order**. Log Item saves Date Logged before inserting the item, so the destination’s existing chronological placement also handles backdated logs and items already on that shelf. A dated log reconciles other chronological memberships after any source removal. Manual shelves retain their normal placement. After logging, the client invalidates every library reported as affected by the operation and refreshes the affected libraries already loaded in the collection.
 
-The **Dated items** setting displays dates. Assigning a logging shelf preserves its saved order. A manually ordered shelf can have chronological-looking positions, so Log Item shows a note when the dated destination uses Manual order. To repair an existing shelf, open **Arrange Shelf**, select **Most recent first** or **Earliest first**, and click **Save order**. This sorts the current items and saves the direction for future logs. You can also save a direction on an empty dated shelf before the first log.
+The **Dated items** setting displays dates. Assigning a logging shelf preserves its saved order. A manually ordered shelf can have chronological-looking positions, so Log Item shows a note when the dated destination uses Manual order. To repair an existing shelf, open **Arrange Shelf**, select **Most recent first** or **Oldest first**, and click **Save order**. This sorts the current items and saves the direction for future logs. You can also save a direction on an empty dated shelf before the first log.
+
+In either chronological mode, items with the same Date Logged can be rearranged by dragging, using the arrow buttons, or entering a position within the group. Saved shelf positions determine their order within that date. Changing direction keeps each date group's order, and new logs join the end of their date group. Undated items form their own group at the end. Choose **Manual** to move items across dates or sort by stars.
 
 ## Use activity in future reports
 

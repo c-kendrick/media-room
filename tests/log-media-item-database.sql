@@ -230,6 +230,7 @@ declare
   older constant uuid := 'ab000000-0000-4000-8000-000000000005';
   newer constant uuid := 'ab000000-0000-4000-8000-000000000006';
   first_log constant uuid := 'ab000000-0000-4000-8000-000000000007';
+  same_day_log constant uuid := 'ab000000-0000-4000-8000-000000000008';
   earliest_shelf constant uuid := 'ab000000-0000-4000-8000-000000000011';
   recent_shelf constant uuid := 'ab000000-0000-4000-8000-000000000012';
   manual_shelf constant uuid := 'ab000000-0000-4000-8000-000000000013';
@@ -247,7 +248,7 @@ begin
   select v.id, m.collection_id, m.library_id, m.type, v.title, v.logged_on
   from public.media_items m
   cross join (values (older, 'Earlier fixture', today - 20), (newer, 'Later fixture', today - 5),
-    (first_log, 'Title from Watchlist', null::date))
+    (first_log, 'Title from Watchlist', null::date), (same_day_log, 'Third log on the same date', null::date))
     v(id, title, logged_on)
   where m.id = film;
 
@@ -285,11 +286,27 @@ begin
     raise exception 'Today''s second log did not follow the saved date order and stable tie positions';
   end if;
 
+  -- Arrange the two titles within today's group, retaining Most recent first.
+  perform public.save_dated_shelf_order(recent_shelf, array[film, first_log, newer, older], 'recent');
+  perform public.append_media_shelf_memberships(same_day_log, array[watchlist]);
+  preferred_shelf := (public.get_media_activity(same_day_log)->'destination'->>'id')::uuid;
+  perform public.log_media_item(same_day_log, 'watched', today, gen_random_uuid(), watchlist, preferred_shelf);
+  select public.load_collection_library(s.collection_id, s.library_id) into snapshot
+  from public.shelves s where s.id = recent_shelf;
+  if (select shelf->>'date_order' from jsonb_array_elements(snapshot->'shelves') shelf
+    where shelf->>'id' = recent_shelf::text) is distinct from 'recent'
+    or (select array_agg((membership->>'media_item_id')::uuid order by (membership->>'position')::numeric)
+      from jsonb_array_elements(snapshot->'memberships') membership
+      where membership->>'shelf_id' = recent_shelf::text) is distinct from array[film, first_log, same_day_log, newer, older]
+    or exists (select 1 from public.shelf_media_items where shelf_id = watchlist and media_item_id = same_day_log) then
+    raise exception 'A third same-day log failed to preserve the saved tie order on a fresh library read';
+  end if;
+
   perform public.log_media_item(film, 'rewatched', today - 10, gen_random_uuid(), null, earliest_shelf);
   if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = earliest_shelf)
     is distinct from array[older, film, newer]
     or (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = recent_shelf)
-    is distinct from array[first_log, newer, film, older] then
+    is distinct from array[first_log, same_day_log, newer, film, older] then
     raise exception 'Backdating did not insert and reposition the item on both chronological shelves';
   end if;
 
@@ -297,7 +314,7 @@ begin
   if (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = earliest_shelf)
     is distinct from array[older, newer, film]
     or (select array_agg(media_item_id order by position) from public.shelf_media_items where shelf_id = recent_shelf)
-    is distinct from array[first_log, film, newer, older] then
+    is distinct from array[first_log, same_day_log, film, newer, older] then
     raise exception 'Re-logging an existing destination membership did not update both chronological positions';
   end if;
 

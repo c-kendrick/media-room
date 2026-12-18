@@ -58,7 +58,7 @@ import { acknowledgeShelfCollaboration, cancelFriendRequest, createMemberClub, i
 import { applyMainWatchlistInterest, applyReactionToSnapshot, mediaReactionIdentity, priorityInterestPresentation, setMediaLoveBatch, setMediaReaction } from './media-reactions.js';
 import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayName, personInitial } from './identity.js';
 import { clearCachedAccount, deleteCachedSection, invalidateLibrarySnapshot, readCachedSection, writeCachedSnapshot } from './section-cache.js';
-import { canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, SHELF_SET_SIZE, sortShelfDraftByLoggedDate, sortShelfDraftByStars, validateShelfDraft } from './shelf-order.js';
+import { canMoveShelfItem, canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, setShelfDraftDateOrder, SHELF_SET_SIZE, sortShelfDraftByStars, validateShelfDraft } from './shelf-order.js';
 import { formatLoggedDate, normalizeLoggedDate } from './logged-date.js';
 import { AccountPreferences, useAccountPreferences } from './AccountPreferences.jsx';
 import LoggedDatePrompt from './LoggedDatePrompt.jsx';
@@ -3811,8 +3811,9 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
     setFeedback([]);
   };
   const move = (identity, position) => applyDraft((current) => moveToPosition(current, identity, position));
-  const sortByDate = (direction) => applyDraft((current) => sortShelfDraftByLoggedDate(current, direction));
+  const setDateOrder = (dateOrder) => applyDraft((current) => setShelfDraftDateOrder(current, dateOrder));
   const sortByStars = (direction) => applyDraft((current) => sortShelfDraftByStars(current, direction));
+  const chronological = draft.dateOrder !== 'manual';
   const hasStarRatings = draft.items.some((item) => normalizeStarRating(item.star_rating) !== null);
   const undo = () => {
     setHistory((current) => current.past.length ? { past: current.past.slice(0, -1), present: current.past.at(-1), future: [current.present, ...current.future] } : current);
@@ -3824,12 +3825,14 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
     setPositionDrafts({});
     setFeedback([]);
   };
-  const commitPosition = (identity) => {
+  const commitPosition = (identity, currentPosition) => {
     const raw = positionDrafts[identity];
     if (raw === undefined) return;
     const position = Number(raw);
     if (!/^\d+$/.test(raw) || position < 1 || position > draft.items.length) setFeedback([`Enter a whole position from 1 to ${draft.items.length}.`]);
-    else move(identity, position);
+    else if (!canMoveShelfItem(draft, currentPosition - 1, position - 1)) {
+      setFeedback(['Enter a position within the same date group.']);
+    } else move(identity, position);
     setPositionDrafts((current) => { const next = { ...current }; delete next[identity]; return next; });
   };
   const renderSet = (set, setIndex) => {
@@ -3841,17 +3844,20 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
         const title = cleanImportedMediaTitle(item.title);
         const position = start + slotIndex;
         const loggedDate = shelf.datedItems ? formatLoggedDate(item.logged_on) : '';
+        const canMoveUp = canMoveShelfItem(draft, position - 1, position - 2);
+        const canMoveDown = canMoveShelfItem(draft, position - 1, position);
+        const canDrop = drag && canMoveShelfItem(draft, drag.position - 1, position - 1);
         const dropMarker = drag?.target === position && drag.position !== position
           ? drag.position < position ? 'drop-after' : 'drop-before'
           : '';
         return <li key={identity} data-arrange-item={identity} className={cls('arrange-entry', drag?.identity === identity && 'dragging', dropMarker)}
-          draggable={!saving} onDragStart={(event) => {
+          draggable={!saving && (canMoveUp || canMoveDown)} onDragStart={(event) => {
             event.dataTransfer.setData('text/plain', identity);
             event.dataTransfer.effectAllowed = 'move';
             setDrag({ identity, position });
           }} onDragEnd={() => setDrag(null)}
           onDragOver={(event) => {
-            if (!drag || saving) return;
+            if (!canDrop || saving) return;
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';
             if (drag.target !== position) setDrag({ ...drag, target: position });
@@ -3859,16 +3865,16 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
             if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
             setDrag((current) => current?.target === position ? { ...current, target: null } : current);
           }} onDrop={(event) => {
-            if (!drag || saving) return;
+            if (!canDrop || saving) return;
             event.preventDefault();
             move(drag.identity, position);
             setDrag(null);
           }}>
           <GripVertical className="arrange-grip" size={14} aria-hidden="true" />
-          <input className="arrange-position" aria-label={`Position for ${title}`} inputMode="numeric" disabled={saving} value={positionDrafts[identity] ?? position} onChange={(event) => setPositionDrafts((current) => ({ ...current, [identity]: event.target.value.replace(/\D/g, '') }))} onBlur={() => commitPosition(identity)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+          <input className="arrange-position" aria-label={`Position for ${title}`} inputMode="numeric" disabled={saving || !(canMoveUp || canMoveDown)} value={positionDrafts[identity] ?? position} onChange={(event) => setPositionDrafts((current) => ({ ...current, [identity]: event.target.value.replace(/\D/g, '') }))} onBlur={() => commitPosition(identity, position)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
           {item.poster_url ? <img src={cardPosterUrl(item.poster_url)} alt="" draggable={false} /> : <span className="arrange-poster-fallback"><Clapperboard size={13} /></span>}
           <span className="arrange-item-label"><strong title={title}>{title}</strong>{loggedDate && <time dateTime={item.logged_on}>{loggedDate}</time>}</span>
-          <OrderButtons label={title} canMoveUp={position > 1} canMoveDown={position < draft.items.length} disabled={saving} onMove={(direction, event) => moveByButton(identity, position, direction, event)} />
+          <OrderButtons label={title} canMoveUp={canMoveUp} canMoveDown={canMoveDown} disabled={saving} onMove={(direction, event) => moveByButton(identity, position, direction, event)} />
         </li>;
       })}</ol>
     </section>;
@@ -3879,14 +3885,16 @@ function ArrangeShelfDialog({ shelf, items, onClose, onSave }) {
     <div className="arrange-history" role="toolbar" aria-label="Arrangement history"><button type="button" disabled={saving || !history.past.length} onClick={undo}><Undo2 size={14} />Undo</button><button type="button" disabled={saving || !history.future.length} onClick={redo}><Redo2 size={14} />Redo</button></div>
       <div className="arrange-history arrange-sort-order" role="group" aria-label="Order by stars">
         <span>Order by stars:</span>
-        <button type="button" disabled={saving || !hasStarRatings} onClick={() => sortByStars('highest')}>Highest first</button>
-        <button type="button" disabled={saving || !hasStarRatings} onClick={() => sortByStars('lowest')}>Lowest first</button>
+        <button type="button" disabled={saving || chronological || !hasStarRatings} onClick={() => sortByStars('highest')}>Highest first</button>
+        <button type="button" disabled={saving || chronological || !hasStarRatings} onClick={() => sortByStars('lowest')}>Lowest first</button>
       </div>
       {shelf.datedItems && <div className="arrange-history arrange-sort-order" role="group" aria-label="Order by date">
         <span>Order by date</span>
-        <button type="button" disabled={saving} aria-pressed={draft.dateOrder === 'recent'} onClick={() => sortByDate('recent')}>Most recent first</button>
-        <button type="button" disabled={saving} aria-pressed={draft.dateOrder === 'earliest'} onClick={() => sortByDate('earliest')}>Earliest first</button>
+        <button type="button" disabled={saving} aria-pressed={draft.dateOrder === 'recent'} onClick={() => setDateOrder('recent')}>Most recent first</button>
+        <button type="button" disabled={saving} aria-pressed={draft.dateOrder === 'earliest'} onClick={() => setDateOrder('earliest')}>Oldest first</button>
+        <button type="button" disabled={saving} aria-pressed={!chronological} onClick={() => setDateOrder('manual')}>Manual</button>
       </div>}
+      {chronological && <p className="arrange-date-hint">Move items within the same date. Choose Manual to move across dates or sort by stars.</p>}
     </div>
     <div className="arrange-lanes" ref={orderListRef}>
       <div className="arrange-lane-headings"><h3>ROW 1 SETS</h3><h3>ROW 2 SETS</h3></div>

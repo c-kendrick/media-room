@@ -22,15 +22,21 @@ export function createShelfDraft(items, dateOrder = 'manual') {
   return { items, dateOrder, originalIdentities: items.map(membershipIdentity) };
 }
 
+export function canMoveShelfItem(draft, fromIndex, toIndex) {
+  const from = draft.items[fromIndex];
+  const to = draft.items[toIndex];
+  return Boolean(from && to && (draft.dateOrder === 'manual'
+    || normalizeLoggedDate(from.logged_on) === normalizeLoggedDate(to.logged_on)));
+}
+
 export function moveToPosition(draft, identity, position) {
   const target = position - 1;
-  if (!Number.isInteger(target) || target < 0 || target >= draft.items.length) return draft;
   const source = draft.items.findIndex((item) => membershipIdentity(item) === identity);
-  if (source < 0 || source === target) return draft;
+  if (source === target || !canMoveShelfItem(draft, source, target)) return draft;
   const items = [...draft.items];
   const [item] = items.splice(source, 1);
   items.splice(target, 0, item);
-  return { ...draft, items, dateOrder: 'manual' };
+  return { ...draft, items };
 }
 
 function sortShelfValues(items, valueForItem, compare) {
@@ -48,16 +54,17 @@ export function sortShelfItemsByLoggedDate(items, direction) {
   ));
 }
 
-export function sortShelfDraftByLoggedDate(draft, direction) {
-  const items = sortShelfItemsByLoggedDate(draft.items, direction);
-  return items === draft.items && draft.dateOrder === direction ? draft : { ...draft, items, dateOrder: direction };
+export function setShelfDraftDateOrder(draft, dateOrder) {
+  const items = dateOrder === 'manual' ? draft.items : sortShelfItemsByLoggedDate(draft.items, dateOrder);
+  return items === draft.items && draft.dateOrder === dateOrder ? draft : { ...draft, items, dateOrder };
 }
 
 export function sortShelfDraftByStars(draft, direction) {
+  if (draft.dateOrder !== 'manual') return draft;
   const items = sortShelfValues(draft.items, (item) => normalizeStarRating(item.star_rating), (left, right) => (
     direction === 'highest' ? right - left : left - right
   ));
-  return items === draft.items && draft.dateOrder === 'manual' ? draft : { ...draft, items, dateOrder: 'manual' };
+  return items === draft.items ? draft : { ...draft, items };
 }
 
 export function validateShelfDraft(draft) {
