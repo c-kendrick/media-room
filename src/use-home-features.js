@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay } from './home-update.js';
+import { scheduledHomeShelves } from './home-shelf-calendar.js';
+import { matchHomeShelves } from './home-shelf-matching.js';
 import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
 import { nextActivityAvailabilityCheck } from './media-activity.js';
@@ -127,6 +129,43 @@ export function useChristmasItems({ clubId, token, enabled, revision }) {
   return result?.key === key ? result.items : NO_ITEMS;
 }
 
+export function useFeaturedShelves({ clubId, token, enabled, preview, day, revision }) {
+  const [result, setResult] = useState(null);
+  const scope = useMemo(() => ({ clubId, token, enabled, preview }), [clubId, token, enabled, preview]);
+  useEffect(() => {
+    if (!enabled || !clubId || !token) return;
+    let active = true;
+    let request = 0;
+    const refresh = async () => {
+      if (document.hidden) return;
+      const latest = ++request;
+      try {
+        const rows = await supabaseRpc('get_home_shelf_catalogue', {
+          target_club_id: clubId, device_preview: preview,
+        }, { accessToken: token, fresh: true });
+        if (active && latest === request) setResult({ scope, rows: Array.isArray(rows) ? rows : [] });
+      } catch {
+        if (active && latest === request) setResult(null);
+      }
+    };
+    void refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [scope, clubId, token, enabled, preview, day, revision]);
+
+  return useMemo(() => {
+    if (result?.scope !== scope) return null;
+    const scheduled = scheduledHomeShelves(day);
+    if (eventInSeason(CHRISTMAS, day)) scheduled.unshift(CHRISTMAS);
+    return matchHomeShelves(scheduled, result.rows);
+  }, [result, scope, day]);
+}
+
 function useFeatureAvailability(rpc, { token, enabled, preview, clubId }, nextCheck) {
   const [result, setResult] = useState(null);
   const scope = useMemo(() => ({ token, preview, clubId, enabled }), [token, preview, clubId, enabled]);
@@ -177,8 +216,8 @@ export function useMediaActivityAvailability(options) {
   return useFeatureAvailability('get_media_activity_availability', options, nextActivityAvailabilityCheck);
 }
 
-export function updateChristmasMetadata(token, clubId) {
-  return supabaseRequest('/functions/v1/refresh-christmas-metadata', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: { clubId },
+export function refreshShelfMatches(token, clubId, position) {
+  return supabaseRequest('/functions/v1/refresh-shelf-matches', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: { clubId, ...position },
   });
 }

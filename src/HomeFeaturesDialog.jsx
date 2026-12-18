@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { RotateCw, X } from 'lucide-react';
 import { FEATURES } from './feature-releases.js';
-import { updateChristmasMetadata } from './use-home-features.js';
+import { refreshShelfMatches } from './use-home-features.js';
 
 export default function HomeFeaturesDialog({ settings, club, accessToken, catalogue, confirming, allowPublishedActivityPreview, onConfirm, onMetadataChange, onOpenDemo, onClose, Button }) {
   const [refreshing, setRefreshing] = useState(false);
   const [status, setStatus] = useState('');
   const refreshVersion = useRef(0);
   const dialog = useRef(null);
+  const refreshStart = useRef(null);
   useEffect(() => {
     dialog.current?.querySelector('button')?.focus();
     return () => { refreshVersion.current += 1; };
@@ -21,17 +22,22 @@ export default function HomeFeaturesDialog({ settings, club, accessToken, catalo
     let checked = 0;
     try {
       let more;
+      let afterKey = null;
+      if (refreshStart.current?.clubId !== club.id) refreshStart.current = null;
       do {
-        const batch = await updateChristmasMetadata(accessToken, club.id);
+        const batch = await refreshShelfMatches(accessToken, club.id, { startedAt: refreshStart.current?.startedAt, afterKey });
         if (version !== refreshVersion.current) return;
+        refreshStart.current = { clubId: club.id, startedAt: batch.startedAt };
+        afterKey = batch.afterKey;
         checked += batch.checked;
         setStatus(checked + ' catalogue entries checked.');
         if (batch.interrupted) throw new Error('TMDB is temporarily unavailable.');
         more = batch.more;
       } while (more);
-      setStatus(checked ? checked + ' catalogue entries checked. Matches are ready.' : 'Christmas matches are up to date.');
+      refreshStart.current = null;
+      setStatus(checked ? checked + ' catalogue entries checked. Matches are ready.' : 'Shelf matches are up to date.');
     } catch (error) {
-      if (version === refreshVersion.current) setStatus(error.message + ' Select Refresh matches to resume.');
+      if (version === refreshVersion.current) setStatus(error.message + ' Select Refresh Shelf Matches to resume.');
     } finally {
       if (version === refreshVersion.current) {
         setRefreshing(false);
@@ -58,12 +64,12 @@ export default function HomeFeaturesDialog({ settings, club, accessToken, catalo
       <div className="account-dialog-body">
         <header className="home-features-heading">
           <div className="home-accent-bar" aria-hidden="true" />
-          <h2 id="home-features-title">{catalogue ? 'Christmas matches' : 'Features'}</h2>
-          <p>{catalogue ? 'Refresh the Christmas classifications for films and series in ' + club.name + '.' : 'Preview on this device or publish for everyone.'}</p>
+          <h2 id="home-features-title">{catalogue ? 'Shelf Matches' : 'Features'}</h2>
+          <p>{catalogue ? 'Refresh Christmas, seasonal and Cinema Spotlight matches for films and series in ' + club.name + '.' : 'Preview on this device or publish for everyone.'}</p>
         </header>
-        {catalogue ? <section className="home-settings-section" aria-label="Christmas metadata">
+        {catalogue ? <section className="home-settings-section" aria-label="Shelf metadata">
           <div className="home-feature-actions"><Button icon={RotateCw} className="quiet-button" disabled={refreshing}
-            onClick={refreshMatches}>{refreshing ? 'Checking…' : 'Refresh matches'}</Button></div>
+            onClick={refreshMatches}>{refreshing ? 'Checking…' : 'Refresh Shelf Matches'}</Button></div>
           {status && <small role="status">{status}</small>}
         </section> : <div className="home-feature-list">
           {!available.length && <p>No features to configure here.</p>}

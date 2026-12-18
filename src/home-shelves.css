@@ -1,0 +1,32 @@
+.featured-shelf-trim {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  padding-inline: .7rem;
+  color: var(--shelf-accent);
+  font-size: 1rem;
+  line-height: 1.25;
+  user-select: none;
+  pointer-events: none;
+}
+
+.featured-shelf-trim::before,
+.featured-shelf-trim::after {
+  content: "";
+  flex: 1;
+  height: 2px;
+  background: repeating-linear-gradient(90deg, currentColor 0 3px, transparent 3px 7px);
+}
+
+.featured-shelf-motif {
+  color: var(--shelf-accent);
+  margin-inline-end: .45em;
+  font-size: .8em;
+}
+
+.featured-audience {
+  flex-basis: 100%;
+  font-size: .73em;
+  font-weight: 600;
+  line-height: 1.15;
+}

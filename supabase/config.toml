@@ -387,6 +387,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/refresh-christmas-metadata/index.ts"
 
+[functions.refresh-shelf-matches]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/refresh-shelf-matches/index.ts"
+
 [functions.watch-providers]
 # Also used by visitors viewing a public or shared collection.
 verify_jwt = false
