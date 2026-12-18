@@ -43,7 +43,7 @@ import {
 } from 'lucide-react';
 import { loadMediaSnapshot } from './data.js';
 import { appSiteUrl, consumeRecoverySessionFromUrl, loadAuthenticatedAccount, registerWithPassword, requestPasswordRecovery, signInWithPassword, signOut, signupRateLimitDetails, updateDisplayName, updatePassword } from './auth.js';
-import { loadCollectionLibraries, loadCollectionsLibraries, loadCompatibleShelves, loadLibraryDeletionImpact, loadMediaDetails, loadPublicCollections, loadSectionDetails, mergeSectionSnapshot } from './supabase-data.js';
+import { loadCollectionLibraries, loadCollectionsLibraries, loadCompatibleShelves, loadLibraryDeletionImpact, loadMediaDetails, loadPublicCollections, loadSectionDetails, loadViewerScreenRatings, mergeSectionSnapshot } from './supabase-data.js';
 import { bulkImportMedia, chooseDetailCandidate, choosePosterCandidate, copyShelfToLibrary, createCollaborativeShelfItem, createLibrary, createMediaOnShelves, createShelf, deleteShelf, enrichSectionDetails, enrichSectionPosters, importCollectionBackup, moveMediaToShelf, moveShelfToLibrary, permanentlyDeleteLibrary, permanentlyDeleteMedia, replaceMediaShelfMemberships, reorderCollectionLibraries, reorderCollections, reorderLibraryShelves, reorderMainWatchlist, reorderShelfMedia, searchDetailCandidates, searchDraftEnrichment, searchPosterCandidates, setMediaDeleted, setMediaStarRating, updateLibrary, updateMediaItem, updateShelf } from './media-write.js';
 import { enrichmentCooldownRemaining, formatEnrichmentCooldown } from './enrichment-cooldown.js';
 import { approveProfile, createClub, deactivateProfile, deleteClub, listClubs, listProfiles, rejectProfile, renameClub, restoreProfile, setUserClubs } from './admin.js';
@@ -76,7 +76,7 @@ import { ChristmasHat, ChristmasLights } from './ChristmasDecorations.jsx';
 import { useHomeFeatures, useMediaActivityAvailability, useWrappedArchiveAvailability } from './use-home-features.js';
 import { readHomeSection, useHomeSection } from './use-home-section.js';
 import { scheduledHomeShelves } from './home-shelf-calendar.js';
-import { matchHomeShelves } from './home-shelf-matching.js';
+import { attachViewerRatingsToSeasonalRows, matchHomeShelves } from './home-shelf-matching.js';
 import { supabaseRpc } from './supabase.js';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
 import { observeNearbyPoster, openingPosterPreloadUrl, prefersReducedData } from './poster-observer.js';
@@ -825,16 +825,36 @@ export default function App({ tv = false } = {}) {
   });
   // The catalogue already includes Christmas. The standalone RPC is only a
   // fallback when the catalogue is disabled or failed without usable data.
+  const christmasFallback = homeFeatures.shelf && (!seasonalsEnabled || (catalogue.status === 'error' && !catalogue.rows));
+  const viewerCollectionId = viewerId
+    ? (
+      (ownCollection?.owner_id === viewerId && ownCollection.id)
+      || collections.find((collection) => collection.owner_id === viewerId)?.id
+      || Object.entries(data?.collectionOwnerIds || {}).find(([, ownerId]) => ownerId === viewerId)?.[0]
+      || null
+    )
+    : null;
   const christmas = useHomeSection('get_christmas_shelf', {
-    ...homeScope, enabled: homeFeatures.shelf && (!seasonalsEnabled || (catalogue.status === 'error' && !catalogue.rows)),
+    ...homeScope, enabled: christmasFallback, revision: shelfRevision,
+  });
+  const viewerChristmasRatings = useHomeSection('viewer_screen_ratings', {
+    ...homeScope,
+    enabled: Boolean(christmasFallback && viewerCollectionId),
+    scopeKey: viewerCollectionId,
     revision: shelfRevision,
+    load: (signal) => loadViewerScreenRatings({ collectionId: viewerCollectionId, accessToken, signal }),
   });
   const featuredShelves = useMemo(() => {
     if (!catalogue.rows) return undefined;
     const scheduled = scheduledHomeShelves(homeDay);
     if (eventInSeason(CHRISTMAS, homeDay)) scheduled.unshift(CHRISTMAS);
-    return matchHomeShelves(scheduled, catalogue.rows);
-  }, [catalogue.rows, homeDay]);
+    return matchHomeShelves(scheduled, catalogue.rows, { viewerCollectionId });
+  }, [catalogue.rows, homeDay, viewerCollectionId]);
+  const christmasItems = useMemo(() => (
+    christmas.rows && !catalogue.rows
+      ? attachViewerRatingsToSeasonalRows(christmas.rows, viewerChristmasRatings.rows || [], viewerCollectionId)
+      : undefined
+  ), [christmas.rows, catalogue.rows, viewerChristmasRatings.rows, viewerCollectionId]);
 
   const activityEnabled = !tv && homeFeatures.enabled('club_activity');
   const favouritesEnabled = !tv && homeFeatures.enabled('club_favourites');
@@ -850,16 +870,16 @@ export default function App({ tv = false } = {}) {
     && data.loadedSections?.includes('screen');
   const homeLoading = openingHome && (
     homeClubPending || (!homeSnapshotReady && !error) || (homeSnapshotReady && clubId && (homeFeatures.pending || archive.pending
-      || [catalogue, christmas, activity, favourites].some(({ status }) => status === 'pending')))
+      || [catalogue, christmas, viewerChristmasRatings, activity, favourites].some(({ status }) => status === 'pending')))
   );
   const viewData = useMemo(() => {
     if (!showClubHome) return data;
     if (homeLoading || !homeSnapshotReady) return collectionShell({ id: MAIN_WATCHLIST_ID });
     return presentClubHome(data, {
       clubName: clubName || 'Club', memberIds: clubMemberIds || (viewerId ? [viewerId] : []),
-      day: homeDay, christmasItems: christmas.rows || undefined, featuredShelves,
+      day: homeDay, christmasItems, featuredShelves, viewerCollectionId,
     });
-  }, [showClubHome, homeLoading, homeSnapshotReady, data, clubName, clubMemberIds, viewerId, homeDay, christmas.rows, featuredShelves]);
+  }, [showClubHome, homeLoading, homeSnapshotReady, data, clubName, clubMemberIds, viewerId, homeDay, christmasItems, featuredShelves, viewerCollectionId]);
   const clubHome = !tv && homeSnapshotReady && clubId ? {
     id: clubId, day: homeDay, activity, activityEnabled, activityPreview: clubActivityPreview,
     favourites, favouritesEnabled, favouritesPreview, navigation: homeFeatures.enabled('club_navigation'),
@@ -2306,6 +2326,7 @@ export default function App({ tv = false } = {}) {
   };
   const invalidateStarRatingCaches = (collection, item) => {
     snapshotCache.current.delete(MAIN_WATCHLIST_ID);
+    if (mediaSection(item) === 'screen') setHomeRefresh((current) => current + 1);
     return Promise.all([
       clearUnloadedShelfCaches(collection, mediaSection(item)),
       deleteCachedSection({ accountScope, collectionId: MAIN_WATCHLIST_ID, section: 'screen', scope: mainWatchlistCacheScope }),
@@ -3668,7 +3689,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
   const mobileScrollEnd = useRef(0);
   const [eagerPosters, setEagerPosters] = useState(false);
   const [uniformReactionWrap, setUniformReactionWrap] = useState(false);
-  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.starRatingPending}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${item.seasonalWatchlisted ?? ''}:${item.seasonalCollectionOwner ?? ''}:${item.animationAudience ?? ''}:${item.owned ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
+  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.starRatingPending}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${item.seasonalWatchlisted ?? ''}:${item.seasonalCollectionOwner ?? ''}:${item.seasonalStarRating ?? ''}:${item.animationAudience ?? ''}:${item.owned ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
   useEffect(() => { setDisplayItems(items); }, [serverOrderKey]);
   const displaySegments = useMemo(() => pairedShelfSegments(displayItems), [displayItems]);
   const segmentCount = displaySegments.length;
@@ -4112,11 +4133,12 @@ function TvCardRating({ value, title }) {
 
 function MediaCardDetails({ item, title, loggedDate, seasonal = false, watchlisted = false, audience, canRate = false, onRate, readOnly = false, readOnlyReactions = readOnly, currentUserId = item.reactionControl?.currentUserId }) {
   const tags = seasonal ? [] : mediaCardDisplayTags(item);
+  const ratingValue = seasonal ? item.seasonalStarRating : item.star_rating;
   const Metadata = readOnly ? 'div' : 'button';
   return <>
       <div className="media-card-rating-row">
-        {readOnly ? <TvCardRating value={item.star_rating} title={title} />
-          : <StarRating value={item.star_rating} editable={!readOnly && canRate} pending={item.starRatingPending} onChange={onRate} label={`${title} rating`} />}
+        {readOnly ? <TvCardRating value={ratingValue} title={title} />
+          : <StarRating value={ratingValue} editable={!readOnly && canRate} pending={item.starRatingPending} onChange={onRate} label={`${title} rating`} />}
         <ReactionControls item={item} {...item.reactionControl} readOnly={readOnlyReactions} currentUserId={currentUserId} />
       </div>
       <Metadata className={cls('media-card-meta', !readOnly && 'media-card-open-meta')} {...(readOnly ? {} : { type: 'button', title: 'Open item' })}>

@@ -1,3 +1,6 @@
+import { mediaReactionIdentity } from './media-reactions.js';
+import { normalizeStarRating } from './star-rating.js';
+
 export const CHRISTMAS = {
   id: 'seasonal-christmas',
   title: 'Home for Christmas',
@@ -57,7 +60,7 @@ export function rotatedMemberShelfOrder(shelves, memberIds, day) {
     || (rank.get(a.sourceOwnerId) ?? rotated.length) - (rank.get(b.sourceOwnerId) ?? rotated.length));
 }
 
-export function presentClubHome(snapshot, { clubName, memberIds, day, christmasItems = [], featuredShelves = [] }) {
+export function presentClubHome(snapshot, { clubName, memberIds, day, christmasItems = [], featuredShelves = [], viewerCollectionId = null }) {
   const mediaShelves = rotatedMemberShelfOrder(snapshot.mediaShelves, memberIds, day).map((shelf) => {
     if (shelf.shelf_id === 'main-priority-watchlist') return { ...shelf, ownerName: null, name: clubName + ' Watchlist' };
     if (!shelf.ownerName) return shelf;
@@ -73,18 +76,50 @@ export function presentClubHome(snapshot, { clubName, memberIds, day, christmasI
     section: 'screen', virtual: true, seasonal: true,
   }));
   const itemById = new Map(snapshot.media.map((item) => [item.database_id, item]));
+  const mediaByWork = new Map();
+  for (const item of snapshot.media) {
+    const workKey = mediaReactionIdentity(item);
+    if (!mediaByWork.has(workKey)) mediaByWork.set(workKey, item);
+  }
   const copies = new Map();
   for (const { id, items } of featured) {
     items.forEach((row, index) => {
-      const item = copies.get(row.id) || itemById.get(row.id) || {
-        ...row.card, item_id: row.id, database_id: row.id,
-      };
+      let item = copies.get(row.id) || itemById.get(row.id);
+      if (!item) {
+        const reactionKey = mediaReactionIdentity(row.card);
+        const workReactions = snapshot.reactionsByWork?.[reactionKey];
+        const matchingSnapshotItem = mediaByWork.get(reactionKey);
+        const likes = workReactions?.like ?? matchingSnapshotItem?.likes;
+        const priorities = workReactions?.priority ?? matchingSnapshotItem?.priorities;
+        item = {
+          ...row.card,
+          item_id: row.id,
+          database_id: row.id,
+          ...(likes ? { likes } : {}),
+          ...(priorities ? { priorities } : {}),
+          ...(matchingSnapshotItem?.watchDemand ? {
+            watchDemand: matchingSnapshotItem.watchDemand,
+            watchlistedBy: matchingSnapshotItem.watchlistedBy || [],
+            ...(matchingSnapshotItem.interestPriorities ? { interestPriorities: matchingSnapshotItem.interestPriorities } : {}),
+            demandCount: matchingSnapshotItem.demandCount,
+          } : {}),
+        };
+      }
+      const collectionId = row.card?.collection_id ?? item.collection_id;
+      const seasonalStarRating = Object.hasOwn(row, 'viewerStarRating')
+        ? normalizeStarRating(row.viewerStarRating)
+        : Object.hasOwn(item, 'seasonalStarRating')
+          ? item.seasonalStarRating
+          : (viewerCollectionId && collectionId === viewerCollectionId
+            ? normalizeStarRating(row.card?.star_rating ?? item.star_rating)
+            : null);
       copies.set(row.id, {
         ...item,
         lists: [...(item.lists || []), id],
         list_positions: { ...item.list_positions, [id]: index },
         seasonalWatchlisted: row.watchlisted,
-        seasonalCollectionOwner: snapshot.collectionOwnerNames?.[row.card?.collection_id ?? item.collection_id],
+        seasonalCollectionOwner: snapshot.collectionOwnerNames?.[collectionId],
+        seasonalStarRating,
         animationAudience: row.audience || item.animationAudience,
       });
     });

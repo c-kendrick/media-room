@@ -16,11 +16,13 @@ export function homeAccessDenied(error) {
 }
 
 // Owned by App so switching to a library or searching Home keeps settled data.
-export function useHomeSection(rpc, { clubId, token, enabled, active, preview, members, revision }) {
-  const scope = useMemo(() => ({ clubId, token, enabled, preview, members }), [clubId, token, enabled, preview, members]);
+export function useHomeSection(rpc, { clubId, token, enabled, active, preview, members, revision, scopeKey, load }) {
+  const scope = useMemo(() => ({ clubId, token, enabled, preview, members, scopeKey }), [clubId, token, enabled, preview, members, scopeKey]);
   const [result, setResult] = useState(null);
   const [retry, setRetry] = useState(0);
   const updateVersion = useRef(0);
+  const loadRef = useRef(load);
+  loadRef.current = load;
   const current = result?.scope === scope ? result : null;
 
   useEffect(() => {
@@ -32,10 +34,15 @@ export function useHomeSection(rpc, { clubId, token, enabled, active, preview, m
       pending = true;
       const version = updateVersion.current;
       try {
-        const rows = await readHomeSection(rpc, {
-          target_club_id: clubId,
-          ...(preview === undefined ? {} : { device_preview: preview }),
-        }, token);
+        const requestArgs = scopeKey !== undefined
+          ? scopeKey
+          : { target_club_id: clubId, ...(preview === undefined ? {} : { device_preview: preview }) };
+        const rows = await readHomeSection(
+          rpc,
+          requestArgs,
+          token,
+          loadRef.current ? (signal) => loadRef.current(signal) : undefined,
+        );
         if (subscribed && updateVersion.current === version) {
           setResult({ scope, rows: Array.isArray(rows) ? rows : EMPTY, status: 'ready', revision, retry, checkedAt: Date.now() });
         }

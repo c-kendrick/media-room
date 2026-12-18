@@ -750,7 +750,19 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
     const name = profileNameById.get(owner_id)?.trim();
     return name ? [[id, name]] : [];
   }));
-  return { ...snapshot, collectionOwnerNames, mainWatchlist: true, media: snapshot.media.map((item) => {
+  const collectionOwnerIds = Object.fromEntries(collections.map(({ id, owner_id }) => [id, owner_id]));
+  const profileById = new Map(publicProfiles.map((profile) => [profile.id, profile]));
+  const reactionsByWork = {};
+  for (const reaction of scopedReactions) {
+    if (reaction.state && reaction.state !== 'active') continue;
+    const person = profileById.get(reaction.user_id);
+    if (!person) continue;
+    const current = reactionsByWork[reaction.work_key] || (reactionsByWork[reaction.work_key] = { like: [], priority: [] });
+    if (current[reaction.kind] && !current[reaction.kind].some((entry) => entry.id === person.id)) {
+      current[reaction.kind].push(person);
+    }
+  }
+  return { ...snapshot, collectionOwnerNames, collectionOwnerIds, reactionsByWork, mainWatchlist: true, media: snapshot.media.map((item) => {
     const watchDemand = demandByMediaId.get(item.database_id) || [];
     const watchlistedBy = watchlistedByMediaId.get(item.database_id) || [];
     return {
@@ -760,6 +772,27 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
       demandCount: qualifyingInterestCount(watchDemand.length, item.priorities?.length || 0),
     };
   }) };
+}
+
+export async function loadViewerScreenRatings({ collectionId, accessToken, signal } = {}) {
+  if (!collectionId || !accessToken) return [];
+  const options = { fresh: true, accessToken, signal };
+  const libraries = await supabaseSelect(query('libraries', {
+    collection_id: 'eq.' + collectionId,
+    type: 'eq.screen',
+    deleted_at: 'is.null',
+    select: 'id',
+  }), options);
+  const libraryIds = (libraries || []).map((library) => library.id).filter(Boolean);
+  if (!libraryIds.length) return [];
+  return selectWithOptionalColumn('media_items', {
+    collection_id: 'eq.' + collectionId,
+    library_id: 'in.(' + libraryIds.join(',') + ')',
+    type: 'in.(film,television)',
+    deleted_at: 'is.null',
+    star_rating: 'not.is.null',
+    select: 'id,type,title,year,star_rating',
+  }, 'external_ids', options);
 }
 
 export const loadKitCollectionFromSupabase = (options) => loadCollectionFromSupabase(options);

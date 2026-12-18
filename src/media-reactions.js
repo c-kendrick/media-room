@@ -135,8 +135,20 @@ export function setMediaLoveBatch(accessToken, changes) {
 export function applyReactionToSnapshot(snapshot, targetItem, kind, enabled, person) {
   const field = kind === 'like' ? 'likes' : 'priorities';
   const targetIdentity = mediaReactionIdentity(targetItem);
+  let reactionsByWork = snapshot.reactionsByWork;
+  if (reactionsByWork) {
+    const currentWork = reactionsByWork[targetIdentity] || { like: [], priority: [] };
+    const updatedWorkPeople = enabled
+      ? [...(currentWork[kind] || []).filter((entry) => entry.id !== person.id), person]
+      : (currentWork[kind] || []).filter((entry) => entry.id !== person.id);
+    reactionsByWork = {
+      ...reactionsByWork,
+      [targetIdentity]: { ...currentWork, [kind]: updatedWorkPeople },
+    };
+  }
   return {
     ...snapshot,
+    ...(reactionsByWork ? { reactionsByWork } : {}),
     media: snapshot.media.map((item) => {
       if (mediaReactionIdentity(item) !== targetIdentity) return item;
       const people = (item[field] || []).filter((entry) => entry.id !== person.id);
