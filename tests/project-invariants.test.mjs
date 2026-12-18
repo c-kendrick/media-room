@@ -3932,7 +3932,7 @@ test('Home shelf matches deduplicate, preserve ownership, prioritise watchlists 
   assert.deepEqual(matches[0].items.map(({ id }) => id), ['owned', 'other', 'forced']);
   assert.equal(matches[0].items[0].watchlisted, true);
   assert.equal(matches[0].items[0].card.owned, true);
-  assert.equal(matches[1].items[0].id, 'owned');
+  assert.equal(matches[1].items[0].id, 'watch');
   assert.deepEqual(matchHomeShelves([lunar], [
     row('new-year', 'film:tmdb:5', 'Festival', { genres: [], metadata: { keywords: [{ id: 12, name: 'Chinese New Year' }] } }),
   ])[0].items.map(({ id }) => id), ['new-year']);
@@ -4106,4 +4106,278 @@ test('manual Club Activity preview and backfill use identical candidate rules', 
   };
   assert.equal(candidates(preview, '\nselect occurred_on'), candidates(backfill, '\ninsert into public.media_activity_events'));
   assert.doesNotMatch(preview, /^\s*(insert|update|delete|alter|create|drop|truncate)\b/im);
+});
+
+
+test('rating-based Cinema Spotlights source from qualifying members and preserve existing prioritisation', async () => {
+  const { matchHomeShelves } = await import('../src/home-shelf-matching.js');
+  const { CINEMA_SPOTLIGHTS, SEASONAL_SHELVES } = await import('../src/home-shelf-definitions.js');
+  const { CHRISTMAS, presentClubHome } = await import('../src/home-update.js');
+  const spotlight = CINEMA_SPOTLIGHTS.find(({ id }) => id === 'spotlight-home-runs');
+  const comedy = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-april-fools');
+  const makeRow = (id, collectionId, workKey, title, details = {}) => ({
+    id,
+    workKey,
+    watchlisted: details.watchlisted ?? false,
+    christmasMatch: details.christmasMatch ?? false,
+    card: {
+      collection_id: collectionId,
+      title,
+      year: details.year ?? 2020,
+      type: details.type ?? 'film',
+      genres: details.genres ?? ['Comedy'],
+      owned: details.owned ?? false,
+      poster_url: details.poster_url ?? null,
+      star_rating: details.rating ?? null,
+      external_ids: details.external_ids,
+    },
+  });
+
+  // Person A watchlisted & owned (unrated); Person B watched & rated 5 stars; Person C rated 3 stars.
+  const rows = [
+    makeRow('item-a', 'col-a', 'film:tmdb:100', 'Shared Masterpiece', {
+      owned: true, watchlisted: true, christmasMatch: true, rating: null, poster_url: 'a.jpg',
+    }),
+    makeRow('item-b', 'col-b', 'film:tmdb:100', 'Shared Masterpiece', {
+      owned: false, watchlisted: false, christmasMatch: true, rating: 5, poster_url: 'b.jpg',
+    }),
+    makeRow('item-c', 'col-c', 'film:tmdb:100', 'Shared Masterpiece', {
+      owned: false, watchlisted: false, christmasMatch: true, rating: 3, poster_url: 'c.jpg',
+    }),
+  ];
+  const shelves = matchHomeShelves([spotlight, CHRISTMAS, comedy], rows, { viewerCollectionId: 'col-c' });
+  assert.deepEqual(shelves.map(({ id }) => id), [spotlight.id, CHRISTMAS.id, comedy.id]);
+
+  // Rating-based Spotlight must source from Person B (5 stars), while non-rating shelves keep Person A (owned + watchlisted).
+  assert.equal(shelves[0].items[0].id, 'item-b');
+  assert.equal(shelves[0].items[0].card.collection_id, 'col-b');
+  assert.equal(shelves[0].items[0].watchlisted, true);
+  assert.equal(shelves[0].items[0].viewerStarRating, 3);
+  assert.equal(shelves[1].items[0].id, 'item-a');
+  assert.equal(shelves[1].items[0].viewerStarRating, 3);
+  assert.equal(shelves[2].items[0].id, 'item-a');
+  assert.equal(shelves[2].items[0].viewerStarRating, 3);
+
+  const presented = presentClubHome({
+    mediaShelves: [{ shelf_id: 'main-priority-watchlist', name: 'Watchlist', virtual: true }],
+    media: [],
+    collectionOwnerNames: { 'col-a': 'Person A', 'col-b': 'Person B', 'col-c': 'Person C' },
+  }, {
+    clubName: 'Film Club', memberIds: ['a', 'b', 'c'], day: '2026-12-21',
+    featuredShelves: shelves, viewerCollectionId: 'col-c',
+  });
+  const spotlightItem = presented.media.find((item) => item.database_id === 'item-b');
+  const seasonalItem = presented.media.find((item) => item.database_id === 'item-a');
+  assert.equal(spotlightItem.seasonalCollectionOwner, 'Person B');
+  assert.equal(spotlightItem.seasonalStarRating, 3);
+  assert.equal(spotlightItem.seasonalWatchlisted, true);
+  assert.equal(seasonalItem.seasonalCollectionOwner, 'Person A');
+  assert.equal(seasonalItem.seasonalStarRating, 3);
+
+  // Among multiple qualifying 5-star items, existing owned > watchlisted > poster_url > id prioritisation still holds.
+  const multiQualifying = [
+    makeRow('a-unrated-owned', 'col-a', 'film:tmdb:200', 'Prioritised Five', { owned: true, watchlisted: true, rating: null }),
+    makeRow('b-five-plain', 'col-b', 'film:tmdb:200', 'Prioritised Five', { owned: false, watchlisted: false, rating: 5 }),
+    makeRow('d-five-owned', 'col-d', 'film:tmdb:200', 'Prioritised Five', { owned: true, watchlisted: false, rating: 5 }),
+    makeRow('e-four-owned', 'col-e', 'film:tmdb:200', 'Prioritised Five', { owned: true, watchlisted: true, rating: 4 }),
+  ];
+  assert.equal(matchHomeShelves([spotlight], multiQualifying)[0].items[0].id, 'd-five-owned');
+
+  const watchlistTiebreak = [
+    makeRow('a-five-poster', 'col-a', 'film:tmdb:201', 'Watchlist Five', { poster_url: 'p.jpg', rating: 5 }),
+    makeRow('b-five-watchlisted', 'col-b', 'film:tmdb:201', 'Watchlist Five', { watchlisted: true, rating: 5 }),
+  ];
+  assert.equal(matchHomeShelves([spotlight], watchlistTiebreak)[0].items[0].id, 'b-five-watchlisted');
+});
+
+test('Home Spotlight and Seasonal Shelves display the viewer personal rating independently across members and canonical identities', async () => {
+  const { attachViewerRatingsToSeasonalRows, matchHomeShelves } = await import('../src/home-shelf-matching.js');
+  const { CINEMA_SPOTLIGHTS, SEASONAL_SHELVES } = await import('../src/home-shelf-definitions.js');
+  const { CHRISTMAS, presentClubHome } = await import('../src/home-update.js');
+  const spotlight = CINEMA_SPOTLIGHTS.find(({ id }) => id === 'spotlight-home-runs');
+  const comedy = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-april-fools');
+  const row = (id, collectionId, workKey, title, details = {}) => ({
+    id,
+    workKey,
+    watchlisted: details.watchlisted ?? false,
+    christmasMatch: true,
+    card: {
+      collection_id: collectionId,
+      title,
+      year: details.year ?? 1999,
+      type: 'film',
+      genres: ['Comedy'],
+      owned: details.owned ?? false,
+      star_rating: details.rating ?? null,
+      external_ids: details.external_ids,
+    },
+  });
+  const catalogue = [
+    row('a-watch', 'col-a', 'film:tmdb:603', 'The Matrix', { watchlisted: true, owned: true, rating: null }),
+    row('b-five', 'col-b', 'film:tmdb:603', 'The Matrix', { owned: true, rating: 5 }),
+    row('c-three', 'col-c', 'film:tmdb:603', 'The Matrix', { rating: 3 }),
+    row('d-five', 'col-d', 'film:tmdb:603', 'The Matrix', { owned: false, rating: 5 }),
+    row('e-unrated', 'col-e', 'film:tmdb:603', 'The Matrix', { watchlisted: true, rating: null }),
+    // Canonical edge cases: leading article without TMDB ID, localized TMDB match, conflicting TMDB ID.
+    row('b-article', 'col-b', 'film:tmdb:777', 'Grand Illusion', { year: 1937, rating: 5 }),
+    row('c-article', 'col-c', 'item:c-article', 'The Grand Illusion', { year: 1937, rating: 4.5 }),
+    row('b-frozen', 'col-b', 'film:tmdb:109445', 'Frozen', { year: 2013, rating: 5, external_ids: { tmdb: '109445' } }),
+    row('c-frozen-other', 'col-c', 'film:tmdb:200001', 'Frozen', { year: 2013, rating: 2, external_ids: { tmdb: '200001' } }),
+    // Viewer E has film:tmdb:888 unrated in their collection plus a separate un-TMDB item of the same title rated 2.
+    row('b-unrated-tmdb', 'col-b', 'film:tmdb:888', 'Ambiguous Night', { year: 2005, rating: 5 }),
+    row('e-unrated-tmdb', 'col-e', 'film:tmdb:888', 'Ambiguous Night', { year: 2005, rating: null }),
+  ];
+
+  const baseSnapshot = {
+    mediaShelves: [{ shelf_id: 'main-priority-watchlist', name: 'Watchlist', virtual: true }],
+    media: [],
+    collectionOwnerNames: {
+      'col-a': 'Person A', 'col-b': 'Person B', 'col-c': 'Person C',
+      'col-d': 'Person D', 'col-e': 'Person E', 'col-f': 'Person F',
+    },
+  };
+  const viewFor = (viewerCollectionId) => {
+    const featuredShelves = matchHomeShelves([spotlight, CHRISTMAS, comedy], catalogue, { viewerCollectionId });
+    return presentClubHome(baseSnapshot, {
+      clubName: 'Club', memberIds: ['a', 'b', 'c', 'd', 'e', 'f'], day: '2026-12-21',
+      featuredShelves, viewerCollectionId,
+    });
+  };
+  const itemOn = (view, shelfId, databaseId) => view.media.find((item) => item.database_id === databaseId && item.lists.includes(shelfId));
+
+  for (const [viewerCol, expectedMatrixRating] of [
+    ['col-c', 3],
+    ['col-d', 5],
+    ['col-e', null],
+    ['col-f', null],
+    ['col-b', 5],
+  ]) {
+    const view = viewFor(viewerCol);
+    const spot = itemOn(view, spotlight.id, 'b-five');
+    const major = itemOn(view, CHRISTMAS.id, 'a-watch');
+    const minor = itemOn(view, comedy.id, 'a-watch');
+    assert.equal(spot.seasonalCollectionOwner, 'Person B');
+    assert.equal(spot.seasonalStarRating, expectedMatrixRating);
+    assert.equal(major.seasonalStarRating, expectedMatrixRating);
+    assert.equal(minor.seasonalStarRating, expectedMatrixRating);
+  }
+
+  const viewC = viewFor('col-c');
+  assert.equal(itemOn(viewC, spotlight.id, 'b-article').seasonalStarRating, 4.5);
+  assert.equal(itemOn(viewC, spotlight.id, 'b-frozen').seasonalStarRating, null);
+  const viewE = viewFor('col-e');
+  assert.equal(itemOn(viewE, spotlight.id, 'b-unrated-tmdb').seasonalStarRating, null);
+
+  // Standalone get_christmas_shelf fallback attaches viewer personal ratings without leaking source ratings.
+  const christmasRows = [
+    { id: 'x1', watchlisted: true, card: { collection_id: 'col-b', title: 'Grand Illusion', type: 'film', year: 1937, star_rating: 5, external_ids: { tmdb: '777' } } },
+    { id: 'x2', watchlisted: false, card: { collection_id: 'col-b', title: 'Frozen', type: 'film', year: 2013, star_rating: 5, external_ids: { tmdb: '109445' } } },
+    { id: 'x3', watchlisted: false, card: { collection_id: 'col-b', title: 'The Matrix', type: 'film', year: 1999, star_rating: 5 } },
+    { id: 'x4', watchlisted: false, card: { collection_id: 'col-c', title: 'Own Christmas', type: 'film', year: 2001, star_rating: 3.5 } },
+  ];
+  const viewerItems = [
+    { id: 'vc1', type: 'film', title: 'Different Title', year: 1937, star_rating: 4, external_ids: { tmdb: { movie: 777 } } },
+    { id: 'vc2', type: 'film', title: 'Frozen', year: 2013, star_rating: 2, external_ids: { tmdb: 'movie:200001' } },
+    { id: 'vc3', type: 'film', title: 'Matrix', year: 1999, star_rating: 4.5 },
+  ];
+  const annotated = attachViewerRatingsToSeasonalRows(christmasRows, viewerItems, 'col-c');
+  assert.deepEqual(annotated.map((entry) => entry.viewerStarRating), [4, null, 4.5, 3.5]);
+  assert.deepEqual(attachViewerRatingsToSeasonalRows(christmasRows, viewerItems, null).map((entry) => entry.viewerStarRating), [null, null, null, null]);
+});
+
+test('Home seasonal ratings preserve ordinary Watchlists, reactions, interest and UI card wiring', async () => {
+  const { presentClubHome } = await import('../src/home-update.js');
+  const { loadViewerScreenRatings } = await import('../src/supabase-data.js');
+
+  // Ordinary mirrored Watchlist item keeps its owner rating even when the same database_id also appears on a seasonal shelf.
+  const personAWatchlistItem = {
+    database_id: 'item-a', item_id: 'item-a', collection_id: 'col-a',
+    title: 'Shared Film', type: 'film', year: 2010, star_rating: 2,
+    lists: ['shelf-a'], list_positions: { 'shelf-a': 10 },
+    likes: [{ id: 'u-b', display_name: 'Person B' }],
+    priorities: [{ id: 'u-a', display_name: 'Person A' }],
+    watchDemand: [{ id: 'u-a', display_name: 'Person A' }, { id: 'u-c', display_name: 'Person C' }],
+    watchlistedBy: [{ id: 'u-a', display_name: 'Person A' }],
+    demandCount: 2,
+  };
+  const snapshot = {
+    mediaShelves: [
+      { shelf_id: 'main-priority-watchlist', name: 'Watchlist', virtual: true },
+      { shelf_id: 'shelf-a', name: 'Watchlist', sourceOwnerId: 'a', sourceOwnerName: 'Person A', ownerName: 'Person A' },
+    ],
+    media: [personAWatchlistItem],
+    collectionOwnerNames: { 'col-a': 'Person A', 'col-b': 'Person B' },
+    reactionsByWork: {
+      'film|shared film|2010': {
+        like: [{ id: 'u-b', display_name: 'Person B' }],
+        priority: [{ id: 'u-a', display_name: 'Person A' }],
+      },
+      'film|unwatchlisted five|2012': {
+        like: [{ id: 'u-c', display_name: 'Person C' }],
+        priority: [],
+      },
+    },
+  };
+  const home = presentClubHome(snapshot, {
+    clubName: 'Club', memberIds: ['a', 'b', 'c'], day: '2026-12-21', viewerCollectionId: 'col-c',
+    featuredShelves: [
+      {
+        id: 'seasonal-april-fools', title: 'Comedy', subtitle: 'Sub', colour: '#fff', motif: '*',
+        items: [{ id: 'item-a', watchlisted: true, viewerStarRating: 4, card: personAWatchlistItem }],
+      },
+      {
+        id: 'spotlight-home-runs', title: 'Home Runs', subtitle: 'Sub', colour: '#fff', motif: '*',
+        items: [
+          {
+            id: 'item-b', watchlisted: true, viewerStarRating: null,
+            card: { collection_id: 'col-b', title: 'Shared Film', type: 'film', year: 2010, star_rating: 5 },
+          },
+          {
+            id: 'item-b-only', watchlisted: false, viewerStarRating: 5,
+            card: { collection_id: 'col-b', title: 'Unwatchlisted Five', type: 'film', year: 2012, star_rating: 5 },
+          },
+        ],
+      },
+    ],
+  });
+  const sharedA = home.media.find((item) => item.database_id === 'item-a');
+  const spotlightB = home.media.find((item) => item.database_id === 'item-b');
+  const spotlightOnly = home.media.find((item) => item.database_id === 'item-b-only');
+  assert.equal(sharedA.star_rating, 2);
+  assert.equal(sharedA.seasonalStarRating, 4);
+  assert.equal(spotlightB.seasonalCollectionOwner, 'Person B');
+  assert.equal(spotlightB.seasonalStarRating, null);
+  assert.deepEqual(spotlightB.likes.map(({ id }) => id), ['u-b']);
+  assert.deepEqual(spotlightB.priorities.map(({ id }) => id), ['u-a']);
+  assert.equal(spotlightB.demandCount, 2);
+  assert.deepEqual(spotlightOnly.likes.map(({ id }) => id), ['u-c']);
+
+  // Optimistic Love toggle keeps reactionsByWork synchronized and rolls back cleanly.
+  const toggled = applyReactionToSnapshot(snapshot, spotlightOnly, 'like', false, { id: 'u-c', display_name: 'Person C' });
+  assert.deepEqual(toggled.reactionsByWork['film|unwatchlisted five|2012'].like, []);
+  const restored = applyReactionToSnapshot(toggled, spotlightOnly, 'like', true, { id: 'u-c', display_name: 'Person C' });
+  assert.deepEqual(restored.reactionsByWork['film|unwatchlisted five|2012'].like.map(({ id }) => id), ['u-c']);
+
+  // loadViewerScreenRatings skips media query when no screen library exists.
+  const originalFetch = globalThis.fetch;
+  const requestedTables = [];
+  globalThis.fetch = async (url) => {
+    requestedTables.push(new URL(url).pathname.split('/').pop());
+    return new Response('[]');
+  };
+  try {
+    assert.deepEqual(await loadViewerScreenRatings({ collectionId: 'col-c', accessToken: 'tok' }), []);
+    assert.deepEqual(requestedTables, ['libraries']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Desktop, mobile and TV cards all consume seasonalStarRating when seasonal is true.
+  const [app, tvRoom] = await Promise.all([read('src/App.jsx'), read('src/tv/TvRoom.jsx')]);
+  assert.match(app, /const ratingValue = seasonal \? item\.seasonalStarRating : item\.star_rating;/);
+  assert.match(app, /<TvCardRating value=\{ratingValue\} title=\{title\} \/>/);
+  assert.match(app, /<StarRating value=\{ratingValue\} editable=\{!readOnly && canRate\}/);
+  assert.match(app, /\$\{item\.seasonalStarRating \?\? ''\}/);
+  assert.match(app, /if \(mediaSection\(item\) === 'screen'\) setHomeRefresh\(\(current\) => current \+ 1\);/);
+  assert.match(tvRoom, /seasonal:\s*entry\.seasonal/);
 });

@@ -1,3 +1,6 @@
+import { mediaReactionIdentity } from './media-reactions.js';
+import { normalizeStarRating } from './star-rating.js';
+
 // Editorial inclusions are intersections with the permitted catalogue. Use
 // typed provider IDs where available, or exact official title and release year.
 const curated = {
@@ -28,13 +31,86 @@ const byId = (a, b) => a.id.localeCompare(b.id, 'en');
 const representatives = (a, b) => Number(Boolean(b.card.owned)) - Number(Boolean(a.card.owned))
   || Number(b.watchlisted) - Number(a.watchlisted)
   || Number(Boolean(b.card.poster_url)) - Number(Boolean(a.card.poster_url)) || byId(a, b);
+const pickRepresentative = (rows) => rows.reduce((best, row) => representatives(best, row) <= 0 ? best : row);
+const hasRatingRule = (rules) => /(?:^|[;&])r:/.test(rules || '');
+
+function extractTmdbKey(card) {
+  const type = card?.type;
+  const tmdbType = type === 'film' ? 'movie' : type === 'television' ? 'tv' : null;
+  if (!tmdbType) return null;
+  const raw = card?.external_ids?.tmdb ?? card?.external_ids?.tmdb_id;
+  if (raw == null) return null;
+  const value = typeof raw === 'object' ? (raw[tmdbType] ?? raw.id) : raw;
+  if (value == null) return null;
+  const match = String(value).trim().match(new RegExp(`^(?:${tmdbType}:)?([1-9][0-9]{0,9})$`));
+  return match ? `${type}:tmdb:${match[1]}` : null;
+}
+
+function tmdbKeyOf(row) {
+  return typeof row?.workKey === 'string' && row.workKey.includes(':tmdb:')
+    ? row.workKey
+    : extractTmdbKey(row?.card ?? row);
+}
+
+function recordUnique(map, key, entry) {
+  if (!map.has(key)) {
+    map.set(key, entry);
+    return;
+  }
+  const existing = map.get(key);
+  if (existing === null) return;
+  if (existing.rating !== entry.rating || (existing.tmdbKey && entry.tmdbKey && existing.tmdbKey !== entry.tmdbKey)) {
+    map.set(key, null);
+    return;
+  }
+  if (!existing.tmdbKey && entry.tmdbKey) map.set(key, { ...existing, tmdbKey: entry.tmdbKey });
+}
+
+function buildViewerRatingIndex(viewerEntries) {
+  const byTmdb = new Map();
+  const byTitle = new Map();
+  const byReaction = new Map();
+  const sorted = [...viewerEntries]
+    .filter((entry) => normalizeStarRating(entry?.card?.star_rating) !== null)
+    .sort(representatives);
+  for (const entry of sorted) {
+    const card = entry.card;
+    const rating = normalizeStarRating(card.star_rating);
+    const tmdbKey = tmdbKeyOf(entry);
+    const record = { rating, tmdbKey };
+    if (tmdbKey && !byTmdb.has(tmdbKey)) byTmdb.set(tmdbKey, rating);
+    if (card.year != null && card.year !== '') {
+      recordUnique(byTitle, titleIdentity(card), record);
+      recordUnique(byReaction, mediaReactionIdentity(card), record);
+    }
+  }
+  return { byTmdb, byTitle, byReaction };
+}
+
+function lookupViewerRating(index, card, explicitTmdbKey = null) {
+  const tmdbKey = explicitTmdbKey || extractTmdbKey(card);
+  if (tmdbKey && index.byTmdb.has(tmdbKey)) return index.byTmdb.get(tmdbKey);
+  if (card?.year != null && card.year !== '') {
+    const titleKey = titleIdentity(card);
+    const candidate = index.byTitle.has(titleKey)
+      ? index.byTitle.get(titleKey)
+      : index.byReaction.get(mediaReactionIdentity(card));
+    if (candidate && !(tmdbKey && candidate.tmdbKey && tmdbKey !== candidate.tmdbKey)) {
+      return candidate.rating;
+    }
+  }
+  return null;
+}
 
 const predicates = {
   g: (terms, row) => intersects(row.genres, terms),
   k: (terms, row) => intersects(row.keywords, terms),
   c: (terms, row) => intersects(row.countries, terms),
   t: (terms, row) => terms.includes(row.card.type),
-  r: (terms, row) => Number(row.card.star_rating) === Number(terms[0]),
+  r: (terms, row) => {
+    const rating = normalizeStarRating(row.card.star_rating);
+    return rating !== null && terms.some((term) => rating === Number(term));
+  },
   y: (terms, row) => {
     const [before, after] = terms[0].split(' ').map(Number);
     const year = row.card.year || row.metadata.year;
@@ -60,7 +136,21 @@ function matchingRow(shelf, row, rules) {
   return rules.some((alternative) => alternative.every((predicate) => predicate(row)));
 }
 
-export function matchHomeShelves(definitions, catalogue) {
+export function attachViewerRatingsToSeasonalRows(rows, viewerItems = [], viewerCollectionId = null) {
+  if (!Array.isArray(rows)) return rows;
+  if (!viewerCollectionId) return rows.map((row) => ({ ...row, viewerStarRating: null }));
+  const index = buildViewerRatingIndex(
+    (viewerItems || []).map((item) => ({ id: String(item.id || ''), watchlisted: false, workKey: extractTmdbKey(item), card: item })),
+  );
+  return rows.map((row) => ({
+    ...row,
+    viewerStarRating: row.card?.collection_id === viewerCollectionId
+      ? normalizeStarRating(row.card.star_rating)
+      : lookupViewerRating(index, row.card || {}, tmdbKeyOf(row)),
+  }));
+}
+
+export function matchHomeShelves(definitions, catalogue, { viewerCollectionId = null } = {}) {
   const works = new Map();
   const known = new Map();
   for (const row of catalogue) {
@@ -82,19 +172,50 @@ export function matchHomeShelves(definitions, catalogue) {
     });
   }
 
-  const groups = Array.from(works.values(), (rows) => {
-    const representative = rows.reduce((best, row) => representatives(best, row) <= 0 ? best : row);
+  const viewerIndex = viewerCollectionId
+    ? buildViewerRatingIndex([...works.values()].flat().filter((row) => row.card?.collection_id === viewerCollectionId))
+    : null;
+
+  const groups = Array.from(works.entries(), ([key, rows]) => {
+    const representative = pickRepresentative(rows);
     const animationAudience = rows.some((row) => row.metadata.adult || row.genres.includes('adult animation'))
       ? 'Adult animation' : rows.some((row) => row.genres.includes('family') || row.genres.includes('kids'))
         ? 'Family animation' : null;
-    return { rows, representative, animationAudience, watchlisted: rows.some((row) => row.watchlisted) };
+    let viewerStarRating = null;
+    if (viewerCollectionId) {
+      const viewerRows = rows.filter((row) => row.card?.collection_id === viewerCollectionId);
+      const ratedViewerRows = viewerRows.filter((row) => normalizeStarRating(row.card?.star_rating) !== null);
+      if (ratedViewerRows.length) {
+        viewerStarRating = normalizeStarRating(pickRepresentative(ratedViewerRows).card.star_rating);
+      } else if (!viewerRows.length && viewerIndex) {
+        const explicitTmdbKey = key.includes(':tmdb:') ? key : null;
+        for (const row of rows) {
+          const matched = lookupViewerRating(viewerIndex, row.card, explicitTmdbKey);
+          if (matched !== null) {
+            viewerStarRating = matched;
+            break;
+          }
+        }
+      }
+    }
+    return { rows, representative, animationAudience, viewerStarRating, watchlisted: rows.some((row) => row.watchlisted) };
   });
   return definitions.flatMap((shelf) => {
     const rules = compile(shelf.rules);
-    const items = groups.flatMap(({ rows, representative, animationAudience, watchlisted }) => {
+    const ratingBased = hasRatingRule(shelf.rules);
+    const items = groups.flatMap(({ rows, representative, animationAudience, viewerStarRating, watchlisted }) => {
       const overrides = rows.map((row) => row.overrides?.[shelf.id]);
-      if (overrides.includes(false) || (!overrides.includes(true) && !rows.some((row) => matchingRow(shelf, row, rules)))) return [];
-      return [{ id: representative.id, card: representative.card, watchlisted,
+      if (overrides.includes(false)) return [];
+      let chosen;
+      if (ratingBased) {
+        const matchingRows = rows.filter((row) => matchingRow(shelf, row, rules));
+        if (!overrides.includes(true) && !matchingRows.length) return [];
+        chosen = matchingRows.length ? pickRepresentative(matchingRows) : representative;
+      } else {
+        if (!overrides.includes(true) && !rows.some((row) => matchingRow(shelf, row, rules))) return [];
+        chosen = representative;
+      }
+      return [{ id: chosen.id, card: chosen.card, watchlisted, viewerStarRating,
         audience: shelf.id === 'seasonal-animation' ? animationAudience : null }];
     });
     items.sort((a, b) => Number(b.watchlisted) - Number(a.watchlisted)
