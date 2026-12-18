@@ -3852,6 +3852,26 @@ test('Club favourites use the same weekly rotation and retain members without wa
   assert.deepEqual(rotatedClubMemberIds(ids, '2026-12-21'), ['b', 'c', 'd', 'a']);
 });
 
+test('Club Activity offers 64 items across eight desktop pages with a visible page counter', async () => {
+  const [component, styles, migration] = await Promise.all([
+    read('src/ClubHomeSections.jsx'),
+    read('src/club-home.css'),
+    read('supabase/migrations/20261218060000_club_activity_64_entries.sql'),
+  ]);
+  assert.match(component, /const ACTIVITY_LIMIT = 64;/);
+  assert.match(component, /const ACTIVITY_ROWS = 4;/);
+  assert.match(component, /const pageSize = ACTIVITY_ROWS \* \(narrow \? 1 : 2\);/);
+  assert.match(component, /entries\.slice\(0, ACTIVITY_LIMIT\)/);
+  assert.match(component, /className="club-activity-page"/);
+  assert.match(component, /Page \$\{page \+ 1\} of \$\{lastPage \+ 1\}/);
+  assert.match(component, /disabled=\{page === 0\}/);
+  assert.match(component, /disabled=\{page >= lastPage\}/);
+  assert.match(styles, /\.club-activity-nav \{[^}]*border-right: 1px solid/);
+  assert.match(styles, /\.club-activity-page \{/);
+  assert.match(migration, /limit 64/);
+  assert.doesNotMatch(migration, /limit 50/);
+});
+
 test('manual Club Activity preview and backfill use identical candidate rules', async () => {
   const readScript = (name) => readFile(new URL('../supabase/manual/' + name, import.meta.url), 'utf8');
   const [preview, backfill] = await Promise.all([
