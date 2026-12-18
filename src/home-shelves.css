@@ -24,6 +24,16 @@
   font-size: .8em;
 }
 
+.media-card-meta .media-collection-tag {
+  flex: 0 0 100%;
+  border-inline-start: 2px solid #a87961;
+  padding-inline-start: .4em;
+  color: #634237;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
 .featured-audience {
   flex-basis: 100%;
   font-size: .73em;
