@@ -1,9 +1,11 @@
-.media-action-row.club-home-actions {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .55rem;
+@media (min-width: 761px) {
+  .media-action-row.club-home-actions {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .55rem;
+  }
 }
 
 .club-section-nav {
@@ -307,8 +309,11 @@ button.club-favourite-card { cursor: pointer; }
 .club-picker-selection strong { overflow-wrap: anywhere; }
 .club-picker-footer button { flex-shrink: 0; }
 
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  .club-section-nav { display: none; }
+}
+
 @media (max-width: 760px) {
-  .club-section-nav { flex: 0 0 100%; max-width: 100%; box-sizing: border-box; justify-content: flex-start; }
   .club-activity-grid { grid-template-columns: minmax(0, 1fr); }
   .club-activity-layout.is-full { block-size: 24rem; }
   .club-favourites-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
