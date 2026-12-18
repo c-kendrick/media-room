@@ -339,11 +339,12 @@ export function importCollectionBackup(accessToken, collectionId, backup) {
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
 }
 
-async function requestEnrichment(accessToken, kind, body) {
+async function requestEnrichment(accessToken, kind, body, signal) {
   try {
     return await supabaseRequest(`/functions/v1/enrich-${kind}`, {
       method: 'POST',
       fresh: true,
+      signal,
       body,
       headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
     });
@@ -379,6 +380,21 @@ export function searchDetailCandidates(accessToken, mediaItemId) {
 export function searchDraftEnrichment(accessToken, kind, draft) {
   const key = JSON.stringify(['draft', kind, accessToken, draft.type, draft.title, draft.year]);
   return cachedEnrichmentRequest(key, () => requestEnrichment(accessToken, kind, { draft }));
+}
+
+export function searchScreenTitles(accessToken, title) {
+  const query = title.trim().replace(/\s+/g, ' ');
+  const key = JSON.stringify(['screen-title-search', accessToken, query.toLowerCase()]);
+  return cachedEnrichmentRequest(key, () => requestEnrichment(
+    accessToken, 'details', { screen_title_query: query }, AbortSignal.timeout?.(15_000),
+  ));
+}
+
+export function loadScreenTitle(accessToken, { type, tmdb_id }) {
+  const key = JSON.stringify(['screen-title-match', accessToken, type, tmdb_id]);
+  return cachedEnrichmentRequest(key, () => requestEnrichment(
+    accessToken, 'details', { screen_title_match: { type, tmdb_id } }, AbortSignal.timeout?.(15_000),
+  ));
 }
 
 export function chooseDetailCandidate(accessToken, mediaItemId, candidate) {

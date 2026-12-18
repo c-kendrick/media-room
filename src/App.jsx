@@ -67,6 +67,8 @@ import MediaActivity, { containLogDialogFocus } from './MediaActivity.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
 import { mediaActivityActions, mediaActivityOriginShelf } from './media-activity.js';
 import { ClubActivity, ClubFavourites } from './ClubHomeSections.jsx';
+import { AddItemTitleSearch, useAddItemTitleSearch } from './AddItemTitleSearch.jsx';
+import { applyTitleMatch, clearTitleMatch } from './add-item-title.js';
 import { ClubSectionNavigation } from './ClubSectionNavigation.jsx';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES, clubHomeSections, clubMediaItem, clubSectionLinks } from './club-home.js';
 import { CHRISTMAS, eventInSeason, isHomeFeatureShelf, presentClubHome } from './home-update.js';
@@ -2541,7 +2543,7 @@ export default function App({ tv = false } = {}) {
         {error && <div className="error-banner">{sharedMode ? 'The shared collection could not refresh. Access may have been closed or revoked.' : `The public collection could not refresh: ${error}`}</div>}
 
         <main className={cls(collectionLoading && 'collection-loading')} aria-busy={collectionLoading || homeLoading}>
-          <MediaView key={data.collectionId} data={viewData} clubHome={clubHome} homeHeaderSlot={homeHeaderSlot} openClubMedia={openClubMedia} onOpenWrapped={!homeLoading && wrappedAvailable ? () => openWrapped(false) : null} onOpenWrappedArchive={!homeLoading && archiveAvailable ? () => openWrapped(true) : null} itemPlacement={itemPlacement} placementPreview={placementPreview} showClubHome={showClubHome} homeNavLabel={homeNavLabel} loading={collectionLoading || homeLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={clubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} onCreatedStarRating={syncCreatedStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
+          <MediaView key={data.collectionId} data={viewData} clubHome={clubHome} homeHeaderSlot={homeHeaderSlot} onHomeCatalogueChange={() => setMetadataRevision((current) => current + 1)} openClubMedia={openClubMedia} onOpenWrapped={!homeLoading && wrappedAvailable ? () => openWrapped(false) : null} onOpenWrappedArchive={!homeLoading && archiveAvailable ? () => openWrapped(true) : null} itemPlacement={itemPlacement} placementPreview={placementPreview} showClubHome={showClubHome} homeNavLabel={homeNavLabel} loading={collectionLoading || homeLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={clubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} onCreatedStarRating={syncCreatedStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
         </main>
         <footer><span>Published from Kit’s Local Media Room.</span><ProviderCredits /></footer>
       </div>
@@ -2894,7 +2896,7 @@ function StarRating({ value, editable = false, pending = false, onChange, label 
   </span>;
 }
 
-function MediaView({ data, clubHome, homeHeaderSlot, openClubMedia, onOpenWrapped, onOpenWrappedArchive, itemPlacement, placementPreview, showClubHome, homeNavLabel, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onSaveLibraryOrder, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, onCreatedStarRating, isStarRatingPending, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
+function MediaView({ data, clubHome, homeHeaderSlot, onHomeCatalogueChange, openClubMedia, onOpenWrapped, onOpenWrappedArchive, itemPlacement, placementPreview, showClubHome, homeNavLabel, loading = false, loadError = '', libraryLoadState = null, initialSection, onLoadSection, onLoadLibrary, onRetryLibrary, onInvalidateLibrary, onSaveLibraryOrder, onEnsureSectionDetails, onSectionChange, onDataChange, notify, openMedia, canEdit, canReact, currentUserId, onReaction, isAdmin, accessToken, refresh, requestConfirmation, mainWatchlistTitle, mainWatchlistClubs, mainWatchlistClubId, onMainWatchlistClubChange, onExport, onStarRatingChange, onCreatedStarRating, isStarRatingPending, ownCollection, loadCopyDestinations, onViewCopiedShelf, sourceOwnerName, collaborationCandidates = [], collaborativeShelfIds = new Set(), shareToken }) {
   const [section, setSection] = useState(() => data.selectedLibrary?.type || (MEDIA_SECTIONS.has(initialSection) ? initialSection : 'screen'));
   const [query, setQuery] = useState('');
   const [listFilters, setListFilters] = useState([]);
@@ -3457,6 +3459,7 @@ function MediaView({ data, clubHome, homeHeaderSlot, openClubMedia, onOpenWrappe
               return created;
             });
         saveItem.then(async (created) => {
+          if (item.external_ids?.tmdb) onHomeCatalogueChange();
           if (priorityWatch && currentUserId) await setMediaReaction(accessToken, created.id, 'priority', true);
           await onLoadLibrary(currentLibrary.id, { fresh: true });
           setOptimisticMediaItems((rows) => rows.filter((row) => row.database_id !== temporaryId));
@@ -5510,14 +5513,15 @@ function mediaFormPayload(form) {
   };
 }
 
-function MediaDetailFields({ form, setForm, section, terminology, compact = false }) {
+function MediaDetailFields({ form, setForm, section, terminology, compact = false, onScreenTypeChange }) {
   const set = (name) => (event) => setForm((current) => ({ ...current, [name]: event.target.value }));
   return <div className="media-edit-grid optional-detail-grid">
-    {section === 'screen' && <label>Type<select value={form.type} onChange={set('type')}><option value="film">Film</option><option value="television">Television</option></select></label>}
+    {section === 'screen' && <label>Type<select value={form.type} onChange={onScreenTypeChange || set('type')}><option value="film">Film</option><option value="television">Television</option></select></label>}
     <label>Year<input type="number" min="1000" max="3000" placeholder="YYYY" value={form.year} onChange={set('year')} /></label>
     {section === 'book' && <label>{terminology?.creator || 'Author'}<input value={form.creator} onChange={set('creator')} /></label>}
     {section === 'game' && <label>{terminology?.creator || 'Developer'} and/or Publisher<input value={form.creator} onChange={set('creator')} /></label>}
     {section === 'other' && <label>{terminology?.creator || 'Creator'}<input value={form.creator} onChange={set('creator')} /></label>}
+    {onScreenTypeChange && form.type === 'television' && <label>Creator<input value={form.creator} onChange={set('creator')} /></label>}
     {section === 'screen' && <label>Director<input value={form.director} onChange={set('director')} /></label>}
     {section === 'game'
       ? <label>Platforms (comma separated)<input value={form.platforms} onChange={set('platforms')} placeholder="PC, PlayStation 5…" /></label>
@@ -5584,6 +5588,28 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [enrichment, setEnrichment] = useState(null);
+  const [selectedTitle, setSelectedTitle] = useState(null);
+  const titleSearch = useAddItemTitleSearch(accessToken, (match) => {
+    setForm((current) => applyTitleMatch(current, match, selectedTitle));
+    setSelectedTitle(match);
+  });
+  const titleSearchEnabled = Boolean(accessToken && section === 'screen' && !importMode);
+  const loadingTitleDetails = Boolean(titleSearch.panel?.loading);
+  const changeTitle = (title) => {
+    titleSearch.dismiss();
+    setForm((current) => ({ ...current, title }));
+  };
+  const clearMatch = () => {
+    titleSearch.dismiss();
+    if (!selectedTitle) return;
+    setForm((current) => clearTitleMatch(current, selectedTitle));
+    setSelectedTitle(null);
+  };
+  const changeScreenType = (event) => {
+    const type = event.target.value;
+    clearMatch();
+    setForm((current) => ({ ...current, type }));
+  };
   const canRate = !fixedShelf && !importMode;
   useEscape(onClose, !enrichment);
   const startEnrichment = (kind) => {
@@ -5593,6 +5619,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
       return;
     }
     setError('');
+    titleSearch.dismiss();
     setEnrichment({ kind, item: { title: form.title.trim(), type: form.type, year } });
   };
   const closeEnrichment = () => setEnrichment(null);
@@ -5612,6 +5639,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     const loggedOn = showLoggedDate ? normalizeLoggedDate(loggedDate) : null;
     if (showLoggedDate && loggedDate && !loggedOn) { setError('Enter a valid date.'); return; }
     if (loggedOn) item.logged_on = loggedOn;
+    if (selectedTitle?.type === item.type) item.external_ids = { tmdb: String(selectedTitle.tmdb_id) };
     if (canRate && form.star_rating !== null) item.star_rating = form.star_rating;
     setSaving(true); setError('');
     try { await onSave(item, shelfIds, priorityWatch); }
@@ -5627,14 +5655,16 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
       <h2>Import to Your Collection</h2>
       <p className="dialog-intro">The source details are ready to use. Edit anything you like, then choose a shelf to save your own copy.</p>
     </>}
-    <label className="required-media-title"><span className="required-media-name">Name <span className="required-media-flag" aria-hidden="true">Required</span></span><input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} placeholder={namePlaceholder} required /></label>
+    {titleSearchEnabled ? <AddItemTitleSearch title={form.title} onNameChange={changeTitle} placeholder={namePlaceholder}
+      saving={saving} lookup={titleSearch} selected={selectedTitle} poster={form.poster_url} onClear={clearMatch} />
+      : <label className="required-media-title"><span className="required-media-name">Name <span className="required-media-flag" aria-hidden="true">Required</span></span><input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} placeholder={namePlaceholder} required /></label>}
     <details className="optional-media-section" open={importMode}>
       <summary>
         <span className="eyebrow">{importMode ? 'Details & Destination' : 'Optional'}</span>
         <span className="optional-media-hint">{importMode ? 'The copied details are editable.' : 'Everything can be left blank.'}</span>
         <ChevronDown size={15} aria-hidden="true" />
       </summary>
-      <MediaDetailFields form={form} setForm={setForm} section={section} terminology={terminology} compact />
+      <MediaDetailFields form={form} setForm={setForm} section={section} terminology={terminology} compact onScreenTypeChange={titleSearchEnabled ? changeScreenType : undefined} />
     </details>
     <div className="add-status-options">
       <MediaRatingAndOwnership form={form} setForm={setForm} canRate={canRate} saving={saving} />
@@ -5654,14 +5684,14 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
           })}</div> : <p className="shelf-picker-state">No compatible shelves in your collection.</p>
         ) : shelfOptions(shelves)}</fieldset>
     {showLoggedDate && <LoggedDateField value={loggedDate} onChange={setLoggedDate} />}
-    {accessToken && section !== 'other' && form.poster_url && <img className="add-poster-preview" src={cardPosterUrl(form.poster_url)} alt="Draft poster" />}
+    {accessToken && section !== 'other' && form.poster_url && !selectedTitle && <img className="add-poster-preview" src={cardPosterUrl(form.poster_url)} alt="Draft poster" />}
     {error && <p className="auth-error">{error}</p>}
     <div className="add-media-footer">
       {accessToken && section !== 'other' && <div className="add-enrichment-actions">
         <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('details')}>Enrich details</Button>
         <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('poster')}>Enrich poster</Button>
       </div>}
-      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><Button type="submit" icon={importMode ? Download : Plus} disabled={saving || shelvesLoading || Boolean(shelvesError) || !shelfIds.length}>{saving ? (importMode ? 'Importing…' : 'Adding…') : (importMode ? 'Import to Your Collection' : 'Add Item')}</Button></div>
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><Button type="submit" icon={importMode ? Download : Plus} disabled={saving || loadingTitleDetails || shelvesLoading || Boolean(shelvesError) || !shelfIds.length}>{saving ? (importMode ? 'Importing…' : 'Adding…') : (importMode ? 'Import to Your Collection' : 'Add Item')}</Button></div>
     </div>
   </form></div>
     {enrichment?.kind === 'poster' && <DraftPosterReview item={enrichment.item} onClose={closeEnrichment} onLoad={() => searchDraftEnrichment(accessToken, 'poster', enrichment.item)} onChoose={(candidate) => { setForm((current) => ({ ...current, poster_url: candidate.poster_url })); closeEnrichment(); }} />}

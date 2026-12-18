@@ -2,6 +2,8 @@
 // Protected secrets: TMDB_API_KEY, RAWG_API_KEY; GOOGLE_BOOKS_API_KEY is optional.
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { enrichmentDraft } from '../_shared/enrichment-draft.ts';
+import { getTmdbTitle, isTmdbItemId, searchTmdbTitles, tmdbItemFields } from '../_shared/tmdb-title-search.ts';
+import { tmdbShelfClassification } from '../_shared/tmdb-shelf-metadata.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type' };
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(value), { status, headers: { ...cors, 'Content-Type': 'application/json', ...headers } });
@@ -77,13 +79,12 @@ async function tmdbCandidates(item: ProviderItem, manualReview = false): Promise
     const response = await fetch(`https://api.themoviedb.org/3/${endpoint}/${match.id}?api_key=${encodeURIComponent(key)}&append_to_response=credits`);
     if (!response.ok) throw new Error('TMDB details failed');
     const detail = await response.json();
-    const directors = (detail.credits?.crew || []).filter((person: { job?: string }) => person.job === 'Director').map((person: { name?: string }) => person.name).filter(Boolean);
-    const creators = (detail.created_by || []).map((person: { name?: string }) => person.name).filter(Boolean);
-    return { id: `${endpoint}:${match.id}`, title: match.title || match.name || '', year: yearFrom(match.release_date || match.first_air_date), provider: endpoint === 'movie' ? 'TMDB Film' : 'TMDB Television', year_fallback: yearFallback, details: {
-      year: yearFrom(match.release_date || match.first_air_date), director: directors.join(', ') || null, creator: creators.join(', ') || null,
-      description: detail.overview || null, genres: (detail.genres || []).map((genre: { name?: string }) => genre.name).filter(Boolean),
-      runtime: endpoint === 'tv' ? detail.episode_run_time?.[0] || null : detail.runtime || null,
-    } };
+    const year = yearFrom(match.release_date || match.first_air_date);
+    return {
+      id: endpoint + ':' + match.id, title: match.title || match.name || '', year,
+      provider: endpoint === 'movie' ? 'TMDB Film' : 'TMDB Television', year_fallback: yearFallback,
+      details: tmdbItemFields(detail, endpoint, year),
+    };
   }));
 }
 
@@ -140,6 +141,21 @@ function confidentCandidate(item: MediaItem, candidates: Candidate[]) {
   return exact.length === 1 ? exact[0] : null;
 }
 
+async function cacheTitleShelfMetadata(result: NonNullable<Awaited<ReturnType<typeof getTmdbTitle>>>) {
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!serviceKey) return;
+  const { match, detail } = result;
+  const service = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey);
+  // Only cache the exact provider response. No user-supplied metadata or
+  // collection data enters this shared cache, and editorial overrides are omitted.
+  const { error } = await service.from('seasonal_media_metadata').upsert({
+    work_key: match.type + ':tmdb:' + match.tmdb_id,
+    tmdb_id: String(match.tmdb_id),
+    ...tmdbShelfClassification(detail, new Date().toISOString()),
+  }, { defaultToNull: false }).abortSignal(AbortSignal.timeout(2500));
+  if (error) console.warn('Could not cache shelf metadata for the selected title.', error.code);
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -150,6 +166,33 @@ Deno.serve(async (request) => {
     if (!user) return json({ error: 'Session expired.' }, 401);
     const body = await request.json();
     const { data: profile } = await client.from('profiles').select('role,approved_at,deactivated_at').eq('id', user.id).single();
+    if (body.screen_title_query !== undefined || body.screen_title_match !== undefined) {
+      if (!profile?.approved_at || profile.deactivated_at) return json({ error: 'An approved account is required to search for titles.' }, 403);
+      const key = Deno.env.get('TMDB_API_KEY');
+      if (!key) return json({ error: 'Title search is currently unavailable.' }, 503);
+      if (body.screen_title_query !== undefined) {
+        const query = typeof body.screen_title_query === 'string' ? body.screen_title_query.trim() : '';
+        if (!query || query.length > 300) return json({ error: 'Enter a title of up to 300 characters.' }, 400);
+        // The initial lookup lists titles and their posters. The exact detail
+        // lookup uses the separate existing details budget.
+        const limited = await enforceRateLimit(client, 'poster-search');
+        if (limited) return limited;
+        try { return json({ matches: await searchTmdbTitles(query, key) }); }
+        catch { return json({ error: 'Title search is temporarily unavailable. Try again.' }, 503); }
+      }
+      const { type, tmdb_id: id } = body.screen_title_match || {};
+      if ((type !== 'film' && type !== 'television') || !isTmdbItemId(id)) {
+        return json({ error: 'Choose a valid film or television result.' }, 400);
+      }
+      const limited = await enforceRateLimit(client, 'details-search');
+      if (limited) return limited;
+      try {
+        const result = await getTmdbTitle(type, id, key);
+        if (!result) return json({ error: 'The selected title is no longer available.' }, 404);
+        await cacheTitleShelfMetadata(result).catch(() => console.warn('Could not cache shelf metadata for the selected title.'));
+        return json({ match: result.match });
+      } catch { return json({ error: 'Details for the selected title could not be loaded. Try again.' }, 503); }
+    }
     if (body.draft !== undefined) {
       if (!profile?.approved_at || profile.deactivated_at) return json({ error: 'An approved account is required to enrich drafts.' }, 403);
       const draft = enrichmentDraft(body.draft);
