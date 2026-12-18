@@ -2167,7 +2167,11 @@ export default function App({ tv = false } = {}) {
     setToast('Item logged.');
     snapshotCache.current.delete(MAIN_WATCHLIST_ID);
     const current = dataRef.current;
-    const libraryIds = unique([selectedMedia.library_id, result?.destination_library_id]);
+    const libraryIds = unique([
+      selectedMedia.library_id,
+      result?.destination_library_id,
+      ...(result?.affected_library_ids || []),
+    ]);
     const visibleLibraries = new Set([current?.selectedLibrary?.id, ...(current?.loadedLibraries || [])]);
     for (const libraryId of libraryIds) invalidateLibrary(libraryId, selectedMediaCollectionId);
     void deleteCachedSection({ accountScope, collectionId: MAIN_WATCHLIST_ID, section: 'screen', scope: mainWatchlistCacheScope });

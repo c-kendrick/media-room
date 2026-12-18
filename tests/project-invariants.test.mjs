@@ -3756,6 +3756,13 @@ test('Log Item only offers to remove the actual active membership', () => {
   assert.deepEqual(mediaActivityActions('other'), []);
 });
 
+test('Log Item invalidates every server-reported library before reloading the loaded libraries', async () => {
+  const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const save = app.slice(app.indexOf('const saveLogItem ='), app.indexOf('const confirmDeleteSelectedMedia ='));
+  assert.match(save, /const libraryIds = unique\(\[[\s\S]*?\.\.\.\(result\?\.affected_library_ids \|\| \[\]\)[\s\S]*?\]\);/);
+  assert.match(save, /for \(const libraryId of libraryIds\) invalidateLibrary\(libraryId, selectedMediaCollectionId\);[\s\S]*?libraryIds\.filter\(\(id\) => visibleLibraries\.has\(id\)\)\s*\.map\(\(id\) => loadLibrary\(id, \{ collection: selectedMediaCollectionId, fresh: true, select: false \}\)\)/);
+});
+
 test('Update 3A calendar preserves approved overlap, Sydney weeks and year boundaries', async () => {
   const { CINEMA_SPOTLIGHTS, SEASONAL_SHELVES } = await import('../src/home-shelf-definitions.js');
   const { scheduledHomeShelves, seasonalWindow, spotlightForDay } = await import('../src/home-shelf-calendar.js');
