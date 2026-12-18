@@ -45,8 +45,8 @@
 
 .club-activity-layout {
   display: grid;
-  grid-template-columns: 1.9rem minmax(0, 1fr);
-  gap: .45rem;
+  grid-template-columns: 2.8rem minmax(0, 1fr);
+  gap: .65rem;
 }
 .club-activity-layout.is-full { block-size: clamp(25rem, calc(42cqw + 4rem), 39rem); }
 .club-activity-nav {
@@ -54,7 +54,20 @@
   display: grid;
   justify-items: center;
   gap: .18rem;
+  border-right: 1px solid #c5ac97;
+  padding-right: .65rem;
 }
+.club-activity-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .05rem;
+  padding-block: .3rem;
+  color: #734b39;
+  font: 650 .72rem/1.1 var(--brand-serif, Georgia, serif);
+  font-variant-numeric: tabular-nums;
+}
+.club-activity-page [aria-hidden] { color: #ac8974; }
 .club-activity-nav button {
   display: grid;
   place-items: center;
