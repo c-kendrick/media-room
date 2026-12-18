@@ -1,0 +1,13 @@
+# Club Activity navigation and history
+
+Apply [the feed migration](../supabase/migrations/20261218040000_club_activity_history_limit.sql) after the existing Club Activity migrations and before deploying the frontend. Run the complete file once in the intended Supabase project's SQL Editor, or use that project's normal migration workflow. The existing Features settings continue to control preview and publication. The migration changes the feed response only. It retains every stored event and requires no Edge Function deployment.
+
+## Review and run Kit's one-time backfill
+
+1. In Supabase Studio, confirm the project and run [the read-only preview query](../supabase/manual/preview_kit_activity_2026.sql) in SQL Editor. Review the title, source shelf and its classification, activity type and occurrence date for each proposed row. Both scripts use the same fixed window, **18 November through 17 December 2026 inclusive**, the 30 completed Sydney calendar days preceding 18 December. A zero-row result means there is nothing to import from the eligible sources. It can also mean the project does not have the reviewed Kit collection anchor.
+2. If the results look correct, run [the backfill SQL](../supabase/manual/backfill_kit_activity_2026.sql) in the same project. This is a separate manual action and does not run when the migration or frontend deploys. The script checks for equivalent activity again before inserting. It briefly locks the activity table to serialize with live event inserts. If the lock times out, roll back the transaction if SQL Editor still has it open, then run the preview again before retrying.
+3. Run the preview again. Expected result is zero rows. Open Club Activity as an eligible member or in the existing admin preview. Only the newest 50 accessible events appear, so some imported records may already fall outside the Home feed.
+
+The backfill uses the saved item-level logged date and a dated shelf with a reviewed watched, read or played classification. It skips private, deleted and unclassified shelves, mismatched history years, and entries with missing dates. It does not infer repeat watches, reading starts, or game completions from memberships. Equivalent dated events and duplicate work copies on the same date are skipped. An undated log does not assert an occurrence date.
+
+Inserted events retain the original occurrence date and the actual recording timestamp. The stored source marker and `new_value.exclude_from_wrapped = true` designate these rows as display history. A future Wrapped activity reader should exclude them from both occurrence and recording aggregates, including if the SQL is executed in 2027. The existing Wrapped 2026 preservation, cutoff, and scheduled job are unchanged.
