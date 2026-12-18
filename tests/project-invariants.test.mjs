@@ -3827,8 +3827,13 @@ test('Club Home and its navigation put activity and favourites after the visible
   const { insertion, sections } = clubHomeSections(shelves, { activity: true, favourites: true });
   assert.equal(insertion, 4);
   assert.deepEqual(clubSectionLinks(shelves, sections).map(({ label }) => label), [
-    'A New Beginning', 'Festival of Lights', 'Trust No One', 'Club Activity', 'Club Favourites', 'Club Watchlists',
+    'Club Activity', 'Club Favourites', 'Club Watchlists',
   ]);
+  assert.deepEqual(clubSectionLinks(shelves, sections).map(({ id }) => id), [
+    'club-activity', 'club-favourites', 'shelf-member-first',
+  ]);
+  assert.deepEqual(clubSectionLinks(shelves, []).map(({ label }) => label), ['Club Watchlists']);
+  assert.deepEqual(clubSectionLinks(shelves.slice(0, 4), []).map(({ label }) => label), []);
   assert.deepEqual(clubSectionLinks([shelves[0]], []), []);
   assert.deepEqual(clubSectionLinks([shelves[0]], [sections[0]]).map(({ label }) => label), ['Club Activity']);
   assert.equal(clubHomeSections([shelves[0], shelves[1]], { favourites: true }).insertion, 2);
