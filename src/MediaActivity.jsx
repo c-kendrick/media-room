@@ -300,7 +300,7 @@ export default function LogItemDialog({
                 {options.map((entry) => <option key={entry.shelf_id} value={entry.shelf_id}>{entry.name}</option>)}
               </select>
             </label> : <p className="shelf-picker-state">This library has no shelves yet.</p>}
-          {!active && <p className="log-item-note">Shelf setup becomes available when logging opens.</p>}
+          {!active && <p className="log-item-note">Shelf setup is currently unavailable.</p>}
           {error && <p className="auth-error" role="alert">{error}</p>}
           <div className="dialog-actions log-item-picker-actions">
             <button type="button" className="text-button log-item-back" onClick={closePicker} disabled={busy}><ArrowLeft size={15} aria-hidden="true" />Back</button>
@@ -313,9 +313,7 @@ export default function LogItemDialog({
           {loadError ? <p className="shelf-picker-state error" role="status">Logging details could not be loaded.
             <button type="button" className="text-button" onClick={() => { setLoadError(false); setLoadAttempt(loadAttempt + 1); }}>Try again</button>
           </p> : !state ? <p className="log-item-note" role="status">Loading logging details…</p> :
-            !active && <p className="log-item-note" role="status">{state.recording_starts_at
-              ? `Logging opens ${formatLoggedDate(sydneyCalendarDay(new Date(state.recording_starts_at)))} (Sydney time).`
-              : 'Logging is currently available to preview.'}</p>}
+            !active && <p className="log-item-note" role="status">Logging is currently unavailable.</p>}
           <fieldset className="optional-media-section log-item-optional" disabled={busy}>
             <legend>Optional</legend>
             <LoggedDateField label="Date logged" showOptional={false} todayValue={sydneyCalendarDay} value={date} onChange={setDate} />

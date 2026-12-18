@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Film, Gamepad2, Plus, Search, Star, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, Check, Film, Gamepad2, Plus, Search, Star, X } from 'lucide-react';
 import { supabaseRpc } from './supabase.js';
 import { rotatedClubMemberIds, sydneyCalendarDay } from './home-update.js';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES } from './club-home.js';
@@ -32,47 +32,65 @@ function Artwork({ media, Poster, posterUrl }) {
 }
 
 function ClubSection({ section, children }) {
-  return <section id={section.id} className="club-home-section" aria-labelledby={section.id + '-title'}>
-    <div className="home-accent-bar" aria-hidden="true" />
-    <h2 id={section.id + '-title'}>{section.label}</h2>
+  return <section id={section.id} className="media-shelf fixed-set-shelf main-watchlist-shelf club-home-section" aria-labelledby={section.id + '-title'}>
+    <div className="shelf-head"><div className="shelf-title"><span className="shelf-heading-copy">
+      <h2 id={section.id + '-title'}>{section.label}</h2>
+    </span></div></div>
     {children}
   </section>;
 }
 
-export function ClubActivity({ scope, onOpen, Poster, posterUrl }) {
-  const [entries, setEntries] = useState([]);
-  const [status, setStatus] = useState('loading');
-  const [more, setMore] = useState(false);
+const EMPTY_ACTIVITY = Object.freeze({ entries: [], status: 'loading', more: false });
+
+export function useClubActivityFeed({ clubId, preview, token, revision }) {
+  const scope = useMemo(() => ({ clubId, preview, token }), [clubId, preview, token]);
+  const [result, setResult] = useState(null);
   const requestState = useRef({ busy: false, version: 0 });
-  const feed = useRef(null);
-  const sentinel = useRef(null);
+  const current = result?.scope === scope ? result : EMPTY_ACTIVITY;
+  const { entries, status, more } = current;
 
   const load = async (initial = false) => {
     const state = requestState.current;
-    if (state.busy) return;
+    if (state.busy || !clubId || !token) return;
     const version = ++state.version;
     state.busy = true;
-    setStatus('loading');
+    setResult((old) => old?.scope === scope ? { ...old, status: 'loading' } : { scope, ...EMPTY_ACTIVITY });
     const last = initial ? null : entries.at(-1);
     try {
       const page = await request('get_club_activity', scope, last ? {
         before_day: last.occurred_on, before_recorded_at: last.recorded_at, before_id: last.id,
       } : {});
-      if (version !== state.version) return;
-      setEntries((existing) => initial ? page : [...existing, ...page]);
-      setMore(page.length === PAGE_SIZE);
-      setStatus('ready');
+      if (version === state.version) setResult({
+        scope, entries: initial ? page : [...entries, ...page], more: page.length === PAGE_SIZE, status: 'ready',
+      });
     } catch {
-      if (version === state.version) setStatus('error');
+      if (version === state.version) setResult((old) => ({ ...(initial ? { scope, ...EMPTY_ACTIVITY } : old), status: 'error' }));
     } finally {
       if (version === state.version) state.busy = false;
     }
   };
 
   useEffect(() => {
-    void load(true);
-    return () => { requestState.current.version += 1; requestState.current.busy = false; };
-  }, []);
+    if (!clubId || !token) return;
+    const check = () => { if (!document.hidden) void load(true); };
+    check();
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('online', check);
+    return () => {
+      requestState.current.version += 1;
+      requestState.current.busy = false;
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('online', check);
+    };
+  }, [scope, revision]);
+
+  return { entries, status, more, load };
+}
+
+export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
+  const { entries, status, more, load } = activity;
+  const feed = useRef(null);
+  const sentinel = useRef(null);
 
   useEffect(() => {
     if (!more || status !== 'ready' || !sentinel.current || !('IntersectionObserver' in window)) return;
@@ -107,23 +125,34 @@ export function ClubActivity({ scope, onOpen, Poster, posterUrl }) {
       <div className="club-feed-footer" ref={sentinel}>
         {status === 'loading' && <span role="status">Loading club activity…</span>}
         {status === 'error' && <button type="button" onClick={() => void load(!entries.length)}>Retry loading club activity</button>}
-        {status === 'ready' && !entries.length && <p>No club activity recorded yet.</p>}
         {status === 'ready' && more && <button type="button" onClick={() => void load()}>Load older activity</button>}
       </div>
     </div>
   </ClubSection>;
 }
 
-function FavouritePicker({ scope, onChoose, onClose, Poster, posterUrl }) {
+function FavouritePicker({ scope, currentFavourite, onChoose, onClose, renderChoice }) {
   const dialog = useRef(null);
+  const grid = useRef(null);
+  const [library, setLibrary] = useState('');
+  const [shelf, setShelf] = useState('');
   const [query, setQuery] = useState('');
-  const [result, setResult] = useState({ query: null, items: [], more: false });
+  const [sort, setSort] = useState('title');
+  const [selected, setSelected] = useState(currentFavourite || null);
+  const [result, setResult] = useState({ key: null, items: [], total: 0 });
+  const [options, setOptions] = useState({ libraries: [], shelves: [] });
   const [paging, setPaging] = useState(false);
   const [error, setError] = useState('');
+  const [saveError, setSaveError] = useState('');
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
   const requestVersion = useRef(0);
   const active = useRef(true);
+  const key = JSON.stringify([library, shelf, query, sort, retry]);
+  const requestPage = (offset = 0) => request('browse_club_favourite_choices', scope, {
+    target_library_id: library || null, target_shelf_id: shelf || null,
+    title_query: query, sort_by: sort, page_offset: offset,
+  });
 
   useEffect(() => {
     active.current = true;
@@ -136,16 +165,20 @@ function FavouritePicker({ scope, onChoose, onClose, Poster, posterUrl }) {
     const version = ++requestVersion.current;
     setError('');
     setPaging(false);
+    if (grid.current) grid.current.scrollTop = 0;
     const timer = setTimeout(async () => {
       try {
-        const items = await request('club_favourite_choices', scope, { title_query: query });
-        if (active.current && version === requestVersion.current) setResult({ query, items, more: items.length === PAGE_SIZE });
+        const { items, total, libraries, shelves } = await requestPage();
+        if (active.current && version === requestVersion.current) {
+          setOptions({ libraries, shelves });
+          setResult({ key, items, total });
+        }
       } catch {
         if (active.current && version === requestVersion.current) setError('Your collection could not be loaded.');
       }
-    }, 200);
+    }, query ? 180 : 0);
     return () => { clearTimeout(timer); requestVersion.current += 1; };
-  }, [query, retry]);
+  }, [key]);
 
   const showMore = async () => {
     if (paging) return;
@@ -153,50 +186,92 @@ function FavouritePicker({ scope, onChoose, onClose, Poster, posterUrl }) {
     setPaging(true);
     setError('');
     try {
-      const items = await request('club_favourite_choices', scope, { title_query: query, page_offset: result.items.length });
+      const { items, total } = await requestPage(result.items.length);
       if (active.current && version === requestVersion.current) {
-        setResult({ query, items: [...result.items, ...items], more: items.length === PAGE_SIZE });
+        setResult({ key, items: [...result.items, ...items], total });
       }
     } catch {
-      if (active.current && version === requestVersion.current) setError('The next page could not be loaded.');
+      if (active.current && version === requestVersion.current) setError('More titles could not be loaded.');
     } finally {
       if (active.current && version === requestVersion.current) setPaging(false);
     }
   };
-  const choose = async (media) => {
-    if (saving) return;
+
+  const confirm = async () => {
+    if (saving || !selected) return;
+    if (selected.id === currentFavourite?.id) { onClose(); return; }
     setSaving(true);
-    setError('');
+    setSaveError('');
     try {
-      const chosen = await request('set_club_favourite', scope, { target_media_id: media.id });
+      const chosen = await request('set_club_favourite', scope, { target_media_id: selected.id });
       if (active.current) onChoose(chosen);
     } catch {
-      if (active.current) { setSaving(false); setError('Your favourite could not be saved. Try again.'); }
+      if (active.current) { setSaving(false); setSaveError('Your favourite could not be saved. Try again.'); }
     }
   };
-  const current = result.query === query;
-  return <dialog ref={dialog} className="account-dialog club-favourite-picker" aria-labelledby="club-picker-title"
+  const current = result.key === key;
+  const shelves = options.shelves.filter((option) => !library || option.library_id === library);
+  const libraryNames = new Map(options.libraries.map(({ id, name }) => [id, name]));
+
+  return <dialog ref={dialog} className="club-favourite-picker" aria-labelledby="club-picker-title"
     onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
-    <div className="home-accent-bar" aria-hidden="true" />
-    <button type="button" className="close" aria-label="Close favourite picker" disabled={saving} onClick={onClose}><X /></button>
-    <h2 id="club-picker-title">Choose your favourite</h2>
-    <label className="media-search"><Search size={16} /><input autoFocus type="search" aria-label="Search your collection"
-      value={query} maxLength={120} disabled={saving} onChange={(event) => setQuery(event.target.value)} placeholder="Search your collection…" /></label>
-    {error && <p role="alert">{error} {!current && <button type="button" onClick={() => setRetry((count) => count + 1)}>Retry</button>}</p>}
-    {!current && !error && <p role="status">Loading your collection…</p>}
-    {current && !result.items.length && <p>No matching titles in your collection.</p>}
-    {current && <ul className="club-favourite-choices">
-      {result.items.map((media) => <li key={media.id}><button type="button" disabled={saving} onClick={() => void choose(media)}>
-        <Artwork media={media} Poster={Poster} posterUrl={posterUrl} />
-        <span><strong>{media.title}</strong><small>{mediaTypes[media.type]}{media.year ? ' · ' + media.year : ''}</small></span>
-      </button></li>)}
-    </ul>}
-    {current && result.more && <button type="button" className="button quiet-button" disabled={paging || saving} onClick={() => void showMore()}>
-      {paging ? 'Loading…' : 'Load more titles'}</button>}
+    <div className="club-picker-layout">
+      <header className="club-picker-heading">
+        <button type="button" className="close" aria-label="Close favourite picker" disabled={saving} onClick={onClose}><X /></button>
+        <h2 id="club-picker-title">Choose your favourite</h2>
+        <fieldset className="club-picker-controls" disabled={saving}>
+          <label>Library<select aria-label="Library" value={library} onChange={(event) => { setLibrary(event.target.value); setShelf(''); }}>
+            <option value="">All Media</option>
+            {options.libraries.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select></label>
+          <label>Shelf<select aria-label="Shelf" value={shelf} onChange={(event) => setShelf(event.target.value)}>
+            <option value="">All Shelves</option>
+            {shelves.map(({ id, library_id, name }) => <option key={id} value={id}>
+              {library ? name : libraryNames.get(library_id) + ' · ' + name}
+            </option>)}
+          </select></label>
+          <label>Sort by<select aria-label="Sort by" value={sort} onChange={(event) => setSort(event.target.value)}>
+            <option value="title">Alphabetical</option>
+            <option value="rating">Highest rated</option>
+            <option value="recent">Recently added</option>
+            <option value="year">Release year (newest first)</option>
+          </select></label>
+          <label className="club-picker-search">Search by title
+            <span className="media-search"><Search size={16} aria-hidden="true" />
+              <input type="search" value={query} maxLength={120} onChange={(event) => setQuery(event.target.value)} placeholder="Find a title…" />
+            </span>
+          </label>
+        </fieldset>
+        <p className="club-picker-count" role="status">{current
+          ? result.total.toLocaleString('en-AU') + (result.total === 1 ? ' matching title' : ' matching titles')
+          : error ? 'Results unavailable' : 'Loading titles…'}</p>
+      </header>
+      <div ref={grid} className="club-picker-results" aria-busy={(!current && !error) || paging}>
+        {error && <p role="alert">{error} {!current && <button type="button" onClick={() => setRetry((count) => count + 1)}>Retry</button>}</p>}
+        {current && result.total === 0 && <p>No titles match those filters.</p>}
+        {current && <ul className="club-favourite-choices">
+          {result.items.map((media) => <li key={media.id}>{renderChoice(media, selected?.id === media.id, () => {
+            if (!saving) { setSelected(media); setSaveError(''); }
+          })}</li>)}
+        </ul>}
+        {current && result.items.length < result.total && <button type="button" className="button quiet-button"
+          disabled={paging || saving} onClick={() => void showMore()}>{paging ? 'Loading…' : 'Load more titles'}</button>}
+      </div>
+      <footer className="club-picker-footer">
+        <div className="club-picker-selection"><small>Selected favourite</small>
+          <strong>{selected?.title || 'Choose a title'}</strong>
+          {saveError && <span role="alert">{saveError}</span>}
+        </div>
+        <button type="button" className="text-button" disabled={saving} onClick={onClose}>Cancel</button>
+        <button type="button" className="button" disabled={saving || !selected} onClick={() => void confirm()}>
+          <Check size={16} aria-hidden="true" />{saving ? 'Saving…' : 'Confirm Favourite'}
+        </button>
+      </footer>
+    </div>
   </dialog>;
 }
 
-export function ClubFavourites({ scope, day, viewerId, onOpen, Poster, posterUrl }) {
+export function ClubFavourites({ scope, day, viewerId, onOpen, Poster, posterUrl, renderChoice }) {
   const [slots, setSlots] = useState(null);
   const [error, setError] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -236,7 +311,7 @@ export function ClubFavourites({ scope, day, viewerId, onOpen, Poster, posterUrl
           : <div className="club-favourite-card">{contents}</div>}</li>;
       })}
     </ul>}
-    {editing && <FavouritePicker scope={scope} Poster={Poster} posterUrl={posterUrl} onClose={close} onChoose={(media) => {
+    {editing && <FavouritePicker scope={scope} currentFavourite={byId.get(viewerId)?.media} renderChoice={renderChoice} onClose={close} onChoose={(media) => {
       setSlots((old) => old.map((slot) => slot.user_id === viewerId ? { ...slot, media } : slot));
       close();
     }} />}
