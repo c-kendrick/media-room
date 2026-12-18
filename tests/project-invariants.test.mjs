@@ -3846,3 +3846,18 @@ test('Club favourites use the same weekly rotation and retain members without wa
   }
   assert.deepEqual(rotatedClubMemberIds(ids, '2026-12-21'), ['b', 'c', 'd', 'a']);
 });
+
+test('manual Club Activity preview and backfill use identical candidate rules', async () => {
+  const readScript = (name) => readFile(new URL('../supabase/manual/' + name, import.meta.url), 'utf8');
+  const [preview, backfill] = await Promise.all([
+    readScript('preview_kit_activity_2026.sql'), readScript('backfill_kit_activity_2026.sql'),
+  ]);
+  const candidates = (sql, end) => {
+    const start = sql.indexOf('with bounds as (');
+    const stop = sql.indexOf(end, start);
+    assert.ok(start >= 0 && stop > start);
+    return sql.slice(start, stop);
+  };
+  assert.equal(candidates(preview, '\nselect occurred_on'), candidates(backfill, '\ninsert into public.media_activity_events'));
+  assert.doesNotMatch(preview, /^\s*(insert|update|delete|alter|create|drop|truncate)\b/im);
+});

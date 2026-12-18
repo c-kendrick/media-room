@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Check, Film, Gamepad2, Pencil, Plus, Search, Star, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronUp, Film, Gamepad2, Pencil, Plus, Search, Star, X } from 'lucide-react';
 import { supabaseRpc } from './supabase.js';
 import { rotatedClubMemberIds, sydneyCalendarDay } from './home-update.js';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES } from './club-home.js';
 
 const PAGE_SIZE = 24;
+const ACTIVITY_LIMIT = 50;
+const ACTIVITY_ROWS = 4;
+const NARROW_ACTIVITY = '(max-width: 760px)';
 const actions = {
   media_added: 'Added to collection', watched: 'Watched', rewatched: 'Rewatched',
   reading_started: 'Started reading', reading_finished: 'Finished reading', reread: 'Reread',
@@ -40,93 +43,98 @@ function ClubSection({ section, children }) {
   </section>;
 }
 
-const EMPTY_ACTIVITY = Object.freeze({ entries: [], status: 'loading', more: false });
+const EMPTY_ACTIVITY = Object.freeze({ entries: [], status: 'loading' });
 
 export function useClubActivityFeed({ clubId, preview, token, revision }) {
   const scope = useMemo(() => ({ clubId, preview, token }), [clubId, preview, token]);
   const [result, setResult] = useState(null);
-  const requestState = useRef({ busy: false, version: 0 });
-  const current = result?.scope === scope ? result : EMPTY_ACTIVITY;
-  const { entries, status, more } = current;
-
-  const load = async (initial = false) => {
-    const state = requestState.current;
-    if (state.busy || !clubId || !token) return;
-    const version = ++state.version;
-    state.busy = true;
-    setResult((old) => old?.scope === scope ? { ...old, status: 'loading' } : { scope, ...EMPTY_ACTIVITY });
-    const last = initial ? null : entries.at(-1);
-    try {
-      const page = await request('get_club_activity', scope, last ? {
-        before_day: last.occurred_on, before_recorded_at: last.recorded_at, before_id: last.id,
-      } : {});
-      if (version === state.version) setResult({
-        scope, entries: initial ? page : [...entries, ...page], more: page.length === PAGE_SIZE, status: 'ready',
-      });
-    } catch {
-      if (version === state.version) setResult((old) => ({ ...(initial ? { scope, ...EMPTY_ACTIVITY } : old), status: 'error' }));
-    } finally {
-      if (version === state.version) state.busy = false;
-    }
-  };
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (!clubId || !token) return;
-    const check = () => { if (!document.hidden) void load(true); };
-    check();
-    document.addEventListener('visibilitychange', check);
-    window.addEventListener('online', check);
-    return () => {
-      requestState.current.version += 1;
-      requestState.current.busy = false;
-      document.removeEventListener('visibilitychange', check);
-      window.removeEventListener('online', check);
+    let active = true;
+    let pending = false;
+    const refresh = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      setResult((old) => ({ scope, entries: old?.scope === scope ? old.entries : [], status: 'loading' }));
+      try {
+        const entries = await request('get_club_activity', scope);
+        if (active) setResult({ scope, entries: entries.slice(0, ACTIVITY_LIMIT), status: 'ready' });
+      } catch {
+        if (active) setResult({ scope, entries: [], status: 'error' });
+      } finally {
+        pending = false;
+      }
     };
-  }, [scope, revision]);
+    void refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [scope, revision, retry]);
 
-  return { entries, status, more, load };
+  return { ...(result?.scope === scope ? result : EMPTY_ACTIVITY), reload: () => setRetry((attempt) => attempt + 1) };
 }
 
 export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
-  const { entries, status, more, load } = activity;
-  const feed = useRef(null);
-  const sentinel = useRef(null);
+  const { entries, status, reload } = activity;
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_ACTIVITY).matches);
+  const [start, setStart] = useState(0);
+  const pageSize = ACTIVITY_ROWS * (narrow ? 1 : 2);
+  const lastPage = Math.max(0, Math.ceil(entries.length / pageSize) - 1);
+  const page = Math.min(Math.floor(start / pageSize), lastPage);
+  const first = page * pageSize;
+  const visible = entries.slice(first, first + pageSize);
+  const full = entries.length >= pageSize;
 
   useEffect(() => {
-    if (!more || status !== 'ready' || !sentinel.current || !('IntersectionObserver' in window)) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) void load();
-    }, { root: feed.current, rootMargin: '160px' });
-    observer.observe(sentinel.current);
-    return () => observer.disconnect();
-  }, [entries, more, status]);
+    const query = window.matchMedia(NARROW_ACTIVITY);
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   return <ClubSection section={CLUB_ACTIVITY}>
-    <div className="club-activity-feed" ref={feed} tabIndex={0} role="region" aria-label="Club activity feed" aria-busy={status === 'loading'}>
-      <ol className="club-activity-grid">
-        {entries.map((entry) => {
-          const logged = new Date(entry.recorded_at);
-          const recordedSeparately = entry.activity_type !== 'media_added' && entry.occurred_on !== sydneyCalendarDay(logged);
-          return <li key={entry.id}>
-            <button type="button" className="club-activity-card" onClick={() => onOpen(entry.media)}>
-              <Artwork media={entry.media} Poster={Poster} posterUrl={posterUrl} />
-              <span className="club-activity-copy">
-                <strong>{entry.media.title}</strong>
-                <span>{entry.member_name} · {actions[entry.activity_type]}</span>
-                <small>{mediaTypes[entry.media.type]} · {entry.activity_type === 'media_added'
-                  ? <time dateTime={entry.recorded_at}>{recordedDate.format(logged)}</time>
-                  : <time dateTime={entry.occurred_on}>{dateLabel(entry.occurred_on)}</time>}</small>
-                {recordedSeparately && <small>Recorded <time dateTime={entry.recorded_at}>{recordedDate.format(logged)}</time></small>}
-              </span>
-            </button>
-          </li>;
-        })}
-      </ol>
-      <div className="club-feed-footer" ref={sentinel}>
-        {status === 'loading' && <span role="status">Loading club activity…</span>}
-        {status === 'ready' && !entries.length && <p>No club activity recorded yet.</p>}
-        {status === 'error' && <button type="button" onClick={() => void load(!entries.length)}>Retry loading club activity</button>}
-        {status === 'ready' && more && <button type="button" onClick={() => void load()}>Load older activity</button>}
+    <div className={full ? 'club-activity-layout is-full' : 'club-activity-layout'}>
+      <div className="club-activity-nav" role="group" aria-label="Club activity navigation">
+        <button type="button" aria-label="Newer activity" aria-controls="club-activity-feed"
+          disabled={page === 0} onClick={() => setStart((page - 1) * pageSize)}><ChevronUp aria-hidden="true" /></button>
+        <button type="button" aria-label="Older activity" aria-controls="club-activity-feed"
+          disabled={page >= lastPage} onClick={() => setStart((page + 1) * pageSize)}><ChevronDown aria-hidden="true" /></button>
+      </div>
+      <div id="club-activity-feed" className="club-activity-feed" role="region" aria-label="Club activity feed" aria-busy={status === 'loading'}>
+        {entries.length > 0 && <span className="club-activity-position" role="status">
+          Showing activity {first + 1}–{first + visible.length} of {entries.length}
+        </span>}
+        <ol className="club-activity-grid" start={first + 1}>
+          {visible.map((entry) => {
+            const logged = new Date(entry.recorded_at);
+            const recordedSeparately = entry.activity_type !== 'media_added' && entry.occurred_on && entry.occurred_on !== sydneyCalendarDay(logged);
+            return <li key={entry.id}>
+              <button type="button" className="club-activity-card" onClick={() => onOpen(entry.media)}>
+                <Artwork media={entry.media} Poster={Poster} posterUrl={posterUrl} />
+                <span className="club-activity-copy">
+                  <strong>{entry.media.title}</strong>
+                  <span>{entry.member_name} · {actions[entry.activity_type]}</span>
+                  <small>{mediaTypes[entry.media.type]} · {entry.activity_type === 'media_added' || !entry.occurred_on
+                    ? <>{!entry.occurred_on && 'Recorded '}<time dateTime={entry.recorded_at}>{recordedDate.format(logged)}</time></>
+                    : <time dateTime={entry.occurred_on}>{dateLabel(entry.occurred_on)}</time>}</small>
+                  {recordedSeparately && <small>Recorded <time dateTime={entry.recorded_at}>{recordedDate.format(logged)}</time></small>}
+                </span>
+              </button>
+            </li>;
+          })}
+        </ol>
+        <div className="club-feed-footer">
+          {status === 'loading' && !entries.length && <span role="status">Loading club activity…</span>}
+          {status === 'ready' && !entries.length && <p>No club activity recorded yet.</p>}
+          {status === 'error' && <button type="button" onClick={reload}>Retry loading club activity</button>}
+        </div>
       </div>
     </div>
   </ClubSection>;
