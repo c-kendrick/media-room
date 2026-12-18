@@ -681,7 +681,7 @@ export default function TvRoom({
     return <article key={meta.slot ?? id} className="tv-poster-card">
       {onOpen ? <button className="tv-poster-open" type="button" data-tv-focus={meta.hidden ? undefined : id} onClick={onOpen}>{face}</button>
         : <div className="tv-poster-open">{face}</div>}
-      <CardDetails item={item} title={title} loggedDate={meta.date} watchlisted={meta.watchlisted} audience={meta.audience} currentUserId={account?.profile?.id} readOnly />
+      <CardDetails item={item} title={title} loggedDate={meta.date} seasonal={meta.seasonal} watchlisted={meta.watchlisted} audience={meta.audience} currentUserId={account?.profile?.id} readOnly />
       {meta.rank && <small className="tv-rank" aria-label={`Shelf position ${meta.rank}`}>#{meta.rank}</small>}
     </article>;
   }, [getTitle, getPosterUrl, Poster, CardDetails, account?.profile?.id]);
@@ -692,6 +692,7 @@ export default function TvRoom({
         slot: active ? column : undefined,
         prepareArtwork: preloadArtwork,
         hidden,
+        seasonal: entry.seasonal,
         watchlisted: entry.seasonal && item.seasonalWatchlisted,
         audience: entry.shelf_id === 'seasonal-animation' ? item.animationAudience : null,
         rank: entry.numbered ? page * 14 + rowIndex * 7 + column + 1 : null,

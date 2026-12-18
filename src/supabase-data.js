@@ -734,7 +734,11 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
     scopedReactions,
     ['screen'],
   );
-  return { ...snapshot, mainWatchlist: true, media: snapshot.media.map((item) => {
+  const collectionOwnerNames = Object.fromEntries(collections.flatMap(({ id, owner_id }) => {
+    const name = profileNameById.get(owner_id)?.trim();
+    return name ? [[id, name]] : [];
+  }));
+  return { ...snapshot, collectionOwnerNames, mainWatchlist: true, media: snapshot.media.map((item) => {
     const watchDemand = demandByMediaId.get(item.database_id) || [];
     const watchlistedBy = watchlistedByMediaId.get(item.database_id) || [];
     return {

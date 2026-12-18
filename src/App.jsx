@@ -3562,6 +3562,7 @@ const ShelfPosterSegment = memo(function ShelfPosterSegment({
           item={item}
           shelfRank={numbered ? segmentIndex * 14 + rowIndex * 7 + itemIndex + 1 : null}
           showLoggedDate={datedItems}
+          seasonal={seasonal}
           watchlisted={seasonal && item.seasonalWatchlisted}
           audience={animationShelf ? item.animationAudience : null}
           eagerPoster={eagerPoster}
@@ -3598,7 +3599,7 @@ function MediaShelf({ shelf, items, arrangeItems = items, openingPosterSlots = 0
   const mobileScrollEnd = useRef(0);
   const [eagerPosters, setEagerPosters] = useState(false);
   const [uniformReactionWrap, setUniformReactionWrap] = useState(false);
-  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.starRatingPending}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${item.seasonalWatchlisted ?? ''}:${item.animationAudience ?? ''}:${item.owned ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
+  const serverOrderKey = items.map((item) => `${item.database_id}:${item.updated_at || ''}:${item.logged_on ?? ''}:${item.star_rating ?? ''}:${item.starRatingPending}:${item.list_positions?.[shelf.shelf_id] ?? ''}:${item.demandCount ?? ''}:${item.seasonalWatchlisted ?? ''}:${item.seasonalCollectionOwner ?? ''}:${item.animationAudience ?? ''}:${item.owned ?? ''}:${(item.watchlistedBy || []).map((person) => person.id).sort().join(',')}:${(item.interests || []).map((person) => person.id || person.username).sort().join(',')}:${(item.likes || []).map((person) => person.id).sort().join(',')}:${(item.priorities || []).map((person) => person.id).sort().join(',')}`).join('|');
   useEffect(() => { setDisplayItems(items); }, [serverOrderKey]);
   const displaySegments = useMemo(() => pairedShelfSegments(displayItems), [displayItems]);
   const segmentCount = displaySegments.length;
@@ -4032,7 +4033,7 @@ function TvCardRating({ value, title }) {
   </span>;
 }
 
-function MediaCardDetails({ item, title, loggedDate, watchlisted = false, audience, canRate = false, onRate, readOnly = false, readOnlyReactions = readOnly, currentUserId = item.reactionControl?.currentUserId }) {
+function MediaCardDetails({ item, title, loggedDate, seasonal = false, watchlisted = false, audience, canRate = false, onRate, readOnly = false, readOnlyReactions = readOnly, currentUserId = item.reactionControl?.currentUserId }) {
   const tags = mediaCardDisplayTags(item);
   const Metadata = readOnly ? 'div' : 'button';
   return <>
@@ -4048,17 +4049,18 @@ function MediaCardDetails({ item, title, loggedDate, watchlisted = false, audien
             {tags.map((tag) => <span className={cls('media-format-tag', mediaTagTone(tag, item.type === 'game'))} key={tag}>{tag}</span>)}
           </span>
         )}
-        {tags.length > 0 && item.year && <span className="media-meta-dash">—</span>}
-        {item.year && <span className="media-year">{item.year}</span>}
-        {item.priorities?.map((person) => <span className="card-interest" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>)}
-        <span className={cls('media-owned-tag', !item.owned && 'is-placeholder')} aria-hidden={!item.owned}>{item.owned ? 'Owned' : '\u00a0'}</span>
+        {!seasonal && tags.length > 0 && item.year && <span className="media-meta-dash">—</span>}
+        {!seasonal && item.year && <span className="media-year">{item.year}</span>}
+        {!seasonal && item.priorities?.map((person) => <span className="card-interest" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>)}
+        {seasonal ? item.seasonalCollectionOwner && <span className="media-collection-tag">{item.seasonalCollectionOwner}'s Collection</span>
+          : <span className={cls('media-owned-tag', !item.owned && 'is-placeholder')} aria-hidden={!item.owned}>{item.owned ? 'Owned' : '\u00a0'}</span>}
         {watchlisted && <span className="media-owned-tag media-watchlist-tag">Watchlist</span>}
         {audience && <span className="featured-audience">{audience}</span>}
       </Metadata>
   </>;
 }
 
-function MediaCard({ item, watchlisted, audience, shelfRank = null, showLoggedDate = false, eagerPoster = false, prioritizePoster = false, onClick, canRate, onRate, readOnlyReactions, selected, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
+function MediaCard({ item, seasonal, watchlisted, audience, shelfRank = null, showLoggedDate = false, eagerPoster = false, prioritizePoster = false, onClick, canRate, onRate, readOnlyReactions, selected, draggable, dragging, onDragStart, onDragEnd, onDrop }) {
   const title = cleanImportedMediaTitle(item.title);
   const loggedDate = showLoggedDate ? formatLoggedDate(item.logged_on) : '';
   const poster = cardPosterUrl(item.poster_url);
@@ -4072,7 +4074,7 @@ function MediaCard({ item, watchlisted, audience, shelfRank = null, showLoggedDa
           : <span className="poster-fallback"><Clapperboard /><span>{title}</span></span>}
         <span className="media-card-title">{title}</span>
       </button>
-      <MediaCardDetails item={item} title={title} loggedDate={loggedDate} watchlisted={watchlisted} audience={audience} readOnly={selected != null} canRate={canRate} onRate={onRate} readOnlyReactions={readOnlyReactions} />
+      <MediaCardDetails item={item} title={title} loggedDate={loggedDate} seasonal={seasonal} watchlisted={watchlisted} audience={audience} readOnly={selected != null} canRate={canRate} onRate={onRate} readOnlyReactions={readOnlyReactions} />
       {shelfRank !== null && <span className="shelf-rank" aria-label={`Shelf position ${shelfRank}`}>#{shelfRank}</span>}
     </article>
   );

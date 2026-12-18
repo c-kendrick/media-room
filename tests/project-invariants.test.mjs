@@ -3553,8 +3553,10 @@ test('Home preserves source memberships and rotates members as groups after the 
     shelf('also-eddie', 'Weekend Picks', 'a', 'Eddie'),
     shelf('ben', 'Watchlist', 'b', 'Ben'),
   ];
-  const item = { database_id: 'film', item_id: 'existing', title: 'Home Alone', owned: true, demandCount: 2, lists: [topmost.shelf_id, 'eddie'], list_positions: { eddie: 444 } };
-  const snapshot = { mediaShelves, media: [item] };
+  const item = { database_id: 'film', item_id: 'existing', collection_id: 'eddie-collection', title: 'Home Alone', owned: true, demandCount: 2, lists: [topmost.shelf_id, 'eddie'], list_positions: { eddie: 444 } };
+  const snapshot = { mediaShelves, media: [item], collectionOwnerNames: {
+    'eddie-collection': 'Eddie', 'kit-collection': 'Kit',
+  } };
   const order = (memberIds, day) => rotatedMemberShelfOrder(mediaShelves, memberIds, day).map(({ shelf_id }) => shelf_id);
   assert.deepEqual(order(['c', 'a', 'b'], '2026-12-20'), [topmost.shelf_id, 'eddie', 'also-eddie', 'ben', 'casey']);
   assert.deepEqual(order(['b', 'c', 'a'], '2026-12-21'), [topmost.shelf_id, 'ben', 'casey', 'eddie', 'also-eddie']);
@@ -3563,7 +3565,7 @@ test('Home preserves source memberships and rotates members as groups after the 
   const options = { clubName: 'The Boys', memberIds: ['c', 'b', 'a'], day: '2026-12-21' };
   const home = presentClubHome(snapshot, { ...options, christmasItems: [
     { id: 'film', watchlisted: true, card: { title: 'Duplicate projection' } },
-    { id: 'television', watchlisted: false, card: { title: 'A Christmas Series' } },
+    { id: 'television', watchlisted: false, card: { title: 'A Christmas Series', collection_id: 'kit-collection' } },
   ] });
   assert.deepEqual(home.mediaShelves.map(({ name }) => name), [
     'The Boys Watchlist', 'Home for Christmas', 'Ben Watchlist', 'Casey Watchlist', 'Eddie Watchlist', 'Eddie Watchlist',
@@ -3576,6 +3578,8 @@ test('Home preserves source memberships and rotates members as groups after the 
   assert.equal(home.media[0].owned, true);
   assert.equal(home.media[0].seasonalWatchlisted, true);
   assert.equal(home.media[1].seasonalWatchlisted, false);
+  assert.equal(home.media[0].seasonalCollectionOwner, 'Eddie');
+  assert.equal(home.media[1].seasonalCollectionOwner, 'Kit');
   assert.deepEqual(home.media[1].lists, [CHRISTMAS.id]);
   assert.deepEqual(snapshot.media[0].lists, [topmost.shelf_id, 'eddie']);
   assert.deepEqual(presentClubHome(snapshot, { ...options, christmasItems: [] }).mediaShelves.map(({ shelf_id }) => shelf_id),

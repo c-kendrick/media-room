@@ -84,6 +84,7 @@ export function presentClubHome(snapshot, { clubName, memberIds, day, christmasI
         lists: [...(item.lists || []), id],
         list_positions: { ...item.list_positions, [id]: index },
         seasonalWatchlisted: row.watchlisted,
+        seasonalCollectionOwner: snapshot.collectionOwnerNames?.[row.card?.collection_id ?? item.collection_id],
         animationAudience: row.audience || item.animationAudience,
       });
     });
