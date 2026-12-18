@@ -59,13 +59,14 @@ function assertSnapshot(data) {
   return data;
 }
 
-export async function loadMediaSnapshot({ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false } = {}) {
+export async function loadMediaSnapshot({ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false, signal } = {}) {
   try {
     const supabaseSnapshot = collectionId === 'main-watchlist'
-      ? await loadMainWatchlistFromSupabase({ fresh, accessToken, ownerIds: mainWatchlistOwnerIds })
+      ? await loadMainWatchlistFromSupabase({ fresh, accessToken, ownerIds: mainWatchlistOwnerIds, signal })
       : await loadCollectionFromSupabase({ fresh, collectionId, libraryId, section, accessToken, preferLibraryRpc });
     if (supabaseSnapshot) return assertSnapshot(supabaseSnapshot);
   } catch (error) {
+    if (signal?.aborted) throw error;
     // The static export keeps the public site available until the one-time
     // Supabase import has run, and during any temporary Supabase outage.
     console.warn('Falling back to the static Media Room export.', error);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, ChevronUp, Film, Gamepad2, Pencil, Plus, Search, Star, X } from 'lucide-react';
 import { supabaseRpc } from './supabase.js';
 import { rotatedClubMemberIds } from './home-update.js';
@@ -43,45 +43,9 @@ function ClubSection({ section, children }) {
   </section>;
 }
 
-const EMPTY_ACTIVITY = Object.freeze({ entries: [], status: 'loading' });
-
-export function useClubActivityFeed({ clubId, preview, token, revision }) {
-  const scope = useMemo(() => ({ clubId, preview, token }), [clubId, preview, token]);
-  const [result, setResult] = useState(null);
-  const [retry, setRetry] = useState(0);
-
-  useEffect(() => {
-    if (!clubId || !token) return;
-    let active = true;
-    let pending = false;
-    const refresh = async () => {
-      if (document.hidden || pending) return;
-      pending = true;
-      setResult((old) => ({ scope, entries: old?.scope === scope ? old.entries : [], status: 'loading' }));
-      try {
-        const entries = await request('get_club_activity', scope);
-        if (active) setResult({ scope, entries: entries.slice(0, ACTIVITY_LIMIT), status: 'ready' });
-      } catch {
-        if (active) setResult({ scope, entries: [], status: 'error' });
-      } finally {
-        pending = false;
-      }
-    };
-    void refresh();
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('online', refresh);
-    return () => {
-      active = false;
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('online', refresh);
-    };
-  }, [scope, revision, retry]);
-
-  return { ...(result?.scope === scope ? result : EMPTY_ACTIVITY), reload: () => setRetry((attempt) => attempt + 1) };
-}
-
 export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
-  const { entries, status, reload } = activity;
+  const { status, reload } = activity;
+  const entries = activity.rows?.slice(0, ACTIVITY_LIMIT) || [];
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_ACTIVITY).matches);
   const [start, setStart] = useState(0);
   const pageSize = ACTIVITY_ROWS * (narrow ? 1 : 2);
@@ -110,7 +74,7 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
         <button type="button" aria-label="Older activity" aria-controls="club-activity-feed"
           disabled={page >= lastPage} onClick={() => setStart((page + 1) * pageSize)}><ChevronDown aria-hidden="true" /></button>
       </div>
-      <div id="club-activity-feed" className="club-activity-feed" role="region" aria-label="Club activity feed" aria-busy={status === 'loading'}>
+      <div id="club-activity-feed" className="club-activity-feed" role="region" aria-label="Club activity feed" aria-busy={status === 'pending'}>
         {entries.length > 0 && <span className="club-activity-position" role="status">
           Showing activity {first + 1}–{first + visible.length} of {entries.length}
         </span>}
@@ -132,7 +96,7 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
           })}
         </ol>
         <div className="club-feed-footer">
-          {status === 'loading' && !entries.length && <span role="status">Loading club activity…</span>}
+          {status === 'pending' && !entries.length && <span role="status">Loading club activity…</span>}
           {status === 'ready' && !entries.length && <p>No club activity recorded yet.</p>}
           {status === 'error' && <button type="button" onClick={reload}>Retry loading club activity</button>}
         </div>
@@ -281,20 +245,11 @@ function FavouritePicker({ scope, currentFavourite, onChoose, onClose, renderCho
   </dialog>;
 }
 
-export function ClubFavourites({ scope, day, viewerId, onOpen, Poster, posterUrl, renderChoice }) {
-  const [slots, setSlots] = useState(null);
-  const [error, setError] = useState(false);
+export function ClubFavourites({ scope, favourites, day, viewerId, onOpen, Poster, posterUrl, renderChoice }) {
+  const { rows: slots, status, reload, update } = favourites;
+  const error = status === 'error';
   const [editing, setEditing] = useState(false);
-  const [retry, setRetry] = useState(0);
   const trigger = useRef(null);
-  useEffect(() => {
-    let active = true;
-    setError(false);
-    request('get_club_favourites', scope).then((data) => {
-      if (active) setSlots(data);
-    }).catch(() => { if (active) setError(true); });
-    return () => { active = false; };
-  }, [retry]);
   const close = () => {
     setEditing(false);
     requestAnimationFrame(() => trigger.current?.isConnected && trigger.current.focus());
@@ -303,7 +258,7 @@ export function ClubFavourites({ scope, day, viewerId, onOpen, Poster, posterUrl
   const orderedIds = rotatedClubMemberIds(slots?.map(({ user_id }) => user_id) || [], day);
 
   return <ClubSection section={CLUB_FAVOURITES}>
-    {error && <p role="alert">Club favourites could not be loaded. <button type="button" onClick={() => setRetry((count) => count + 1)}>Retry</button></p>}
+    {error && <p role="alert">Club favourites could not be loaded. <button type="button" onClick={reload}>Retry</button></p>}
     {!slots && !error && <p role="status">Loading club favourites…</p>}
     {slots && <ul className="club-favourites-grid">
       {orderedIds.map((id) => {
@@ -333,7 +288,7 @@ export function ClubFavourites({ scope, day, viewerId, onOpen, Poster, posterUrl
       })}
     </ul>}
     {editing && <FavouritePicker scope={scope} currentFavourite={byId.get(viewerId)?.media} renderChoice={renderChoice} onClose={close} onChoose={(media) => {
-      setSlots((old) => old.map((slot) => slot.user_id === viewerId ? { ...slot, media } : slot));
+      update((old) => old.map((slot) => slot.user_id === viewerId ? { ...slot, media } : slot));
       close();
     }} />}
   </ClubSection>;

@@ -67,11 +67,14 @@ import { LoggedDateField } from './LoggedDateField.jsx';
 import MediaActivity, { containLogDialogFocus } from './MediaActivity.jsx';
 import { WhereToWatch } from './WhereToWatch.jsx';
 import { mediaActivityActions, mediaActivityOriginShelf } from './media-activity.js';
-import { ClubActivity, ClubFavourites, useClubActivityFeed } from './ClubHomeSections.jsx';
+import { ClubActivity, ClubFavourites } from './ClubHomeSections.jsx';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES, clubHomeSections, clubMediaItem, clubSectionLinks } from './club-home.js';
-import { CHRISTMAS, isHomeFeatureShelf, presentClubHome } from './home-update.js';
+import { CHRISTMAS, eventInSeason, isHomeFeatureShelf, presentClubHome } from './home-update.js';
 import { ChristmasHat, ChristmasLights } from './ChristmasDecorations.jsx';
-import { useChristmasItems, useFeaturedShelves, useHomeFeatures, useMediaActivityAvailability, useWrappedArchiveAvailability } from './use-home-features.js';
+import { useHomeFeatures, useMediaActivityAvailability, useWrappedArchiveAvailability } from './use-home-features.js';
+import { readHomeSection, useHomeSection } from './use-home-section.js';
+import { scheduledHomeShelves } from './home-shelf-calendar.js';
+import { matchHomeShelves } from './home-shelf-matching.js';
 import { supabaseRpc } from './supabase.js';
 import { indexShelfItems, sortShelfItems } from './media-index.js';
 import { observeNearbyPoster, openingPosterPreloadUrl, prefersReducedData } from './poster-observer.js';
@@ -393,6 +396,7 @@ function ProviderCredits({ links = true }) {
 }
 
 function WatchlistTitle({ title, clubs, selectedClubId, onChange, home }) {
+  const hasClubChoices = clubs.length > 1;
   const selectorRef = useRef(null);
   const summaryRef = useRef(null);
   const closeSelector = (restoreFocus = false) => {
@@ -413,7 +417,7 @@ function WatchlistTitle({ title, clubs, selectedClubId, onChange, home }) {
       selector?.removeEventListener('toggle', syncExpanded);
       document.removeEventListener('pointerdown', closeOutside);
     };
-  }, []);
+  }, [hasClubChoices]);
   if (clubs.length <= 1) return <h1>{title}</h1>;
   return <details ref={selectorRef} className="watchlist-title-selector" onKeyDown={(event) => {
     if ((event.key === 'Enter' || event.key === ' ') && event.target === summaryRef.current) {
@@ -619,12 +623,14 @@ export default function App({ tv = false } = {}) {
   const [wrappedArchive, setWrappedArchive] = useState(false);
   const [wrappedDemo, setWrappedDemo] = useState(false);
   const [metadataRevision, setMetadataRevision] = useState(0);
+  const [homeRefresh, setHomeRefresh] = useState(0);
   const [seasonalDetails, setSeasonalDetails] = useState(null);
   const [clubDrawer, setClubDrawer] = useState(null);
   const [accountOpen, setAccountOpen] = useState(() => new URLSearchParams(window.location.search).get('auth') === 'signin');
   const [shareOpen, setShareOpen] = useState(false);
   const [usersOpen, setUsersOpen] = useState(false);
   const [userHub, setUserHub] = useState(null);
+  const [userHubReadyFor, setUserHubReadyFor] = useState(null);
   const [pendingWatchlistRequest, setPendingWatchlistRequest] = useState(null);
   const [watchlistRequestListOpen, setWatchlistRequestListOpen] = useState(false);
   const [watchlistRequestActions, setWatchlistRequestActions] = useState(null);
@@ -685,7 +691,7 @@ export default function App({ tv = false } = {}) {
   const detailRequests = useRef(new Map());
   const [unavailableDetailId, setUnavailableDetailId] = useState(null);
   const sectionRequests = useRef(new ScopedRequestRegistry());
-  const mainWatchlistRequests = useRef(new Map());
+  const mainWatchlistRequests = useRef(new ScopedRequestRegistry());
   const sectionDetailRequests = useRef(new Map());
   const previousAccountScope = useRef(null);
   const collectionIdRef = useRef(null);
@@ -710,14 +716,21 @@ export default function App({ tv = false } = {}) {
   const rememberedLibrary = useRef('');
   const accessToken = account?.session?.access_token;
   const accountScope = account?.profile?.id || 'public';
-  const memberClubs = userHub?.clubs || [];
-  const selectedMainWatchlistClub = memberClubs.find((club) => club.id === mainWatchlistClubId);
-  const homeFeatures = useHomeFeatures(sharedMode ? null : account, data?.storage === 'supabase');
+  const canLoadUserHub = Boolean(accessToken && account?.profile?.approved_at && !account.profile.deactivated_at);
+  const hubToken = canLoadUserHub ? accessToken : null;
+  const currentHub = useRef(null);
+  currentHub.current = { token: hubToken, readyFor: userHubReadyFor };
+  const homeClubPending = Boolean(hubToken && userHubReadyFor !== hubToken);
+  const memberClubs = hubToken && !homeClubPending ? (userHub?.clubs || []) : [];
+  const selectedMainWatchlistClub = memberClubs.find((club) => club.id === mainWatchlistClubId) || memberClubs[0];
+  const homeFeatures = useHomeFeatures(sharedMode ? null : account,
+    data?.storage === 'supabase' || (!sharedMode && !data && Boolean(accessToken)));
   const homeNavLabel = 'Home';
-  const activeClub = selectedMainWatchlistClub || memberClubs[0];
+  const activeClub = selectedMainWatchlistClub;
   const clubPageTitle = activeClub ? activeClub.name + ' Club Page' : 'Club Page';
   const mainWatchlistTitle = clubPageTitle;
   const showClubHome = Boolean(data?.mainWatchlist);
+  const openingHome = !sharedMode && collectionId === MAIN_WATCHLIST_ID;
   const featurePreview = (...ids) => ids.some((id) => homeFeatures.enabled(id) && homeFeatures.preview[id] && !homeFeatures.live[id]);
   const placementPreview = featurePreview('new_item_placement');
   const datePreview = featurePreview('date_logged_prompt');
@@ -725,11 +738,13 @@ export default function App({ tv = false } = {}) {
   const preferences = useAccountPreferences(accessToken, homeFeatures.enabled('account_settings'), settingsPreview);
   const itemPlacement = homeFeatures.enabled('new_item_placement') ? preferences.value.new_item_placement : 'end';
   const wrappedAvailable = Boolean(!tv && showClubHome && selectedMainWatchlistClub && accessToken && homeFeatures.enabled('wrapped_2026'));
-  const archiveAvailable = useWrappedArchiveAvailability({
+  const archive = useWrappedArchiveAvailability({
     clubId: selectedMainWatchlistClub?.id, token: accessToken,
-    enabled: Boolean(!tv && !sharedMode && showClubHome && selectedMainWatchlistClub && homeFeatures.enabled('wrapped_archive')),
+    enabled: Boolean(!tv && !sharedMode && selectedMainWatchlistClub && homeFeatures.enabled('wrapped_archive')),
+    active: openingHome,
     preview: featurePreview('wrapped_archive'),
   });
+  const archiveAvailable = showClubHome && archive.available;
   const activityPreview = Boolean(homeFeatures.admin && homeFeatures.preview.media_activity);
   const activityAvailability = useMediaActivityAvailability({
     token: accessToken, preview: activityPreview,
@@ -782,31 +797,69 @@ export default function App({ tv = false } = {}) {
   const rememberPromptChoice = (answer) => {
     if (answer.hide) void preferences.save({ prompt_for_logged_date: false }).catch(() => setToast('The shelf change was saved. The Date Logged preference could not be saved.'));
   };
-  const shelfRevision = metadataRevision + ':' + (showClubHome ? data.generatedAt : '');
-  const featuredShelves = useFeaturedShelves({
-    clubId: selectedMainWatchlistClub?.id, token: accessToken,
-    enabled: showClubHome && homeFeatures.enabled('seasonal_spotlights'),
-    preview: homeFeatures.preview.seasonal_spotlights === true,
-    day: homeFeatures.day, revision: shelfRevision,
-  });
-  const christmasItems = useChristmasItems({
-    clubId: selectedMainWatchlistClub?.id, token: accessToken,
-    enabled: showClubHome && homeFeatures.shelf && featuredShelves === null,
-    revision: shelfRevision,
-  });
+  const mainWatchlistOwnerIds = account?.profile?.id
+    ? (selectedMainWatchlistClub?.member_ids || [account.profile.id])
+    : undefined;
+  const mainWatchlistScopeKey = mainWatchlistOwnerIds ? [...mainWatchlistOwnerIds].sort().join(',') : 'all';
+  const homeDataScope = JSON.stringify([accountScope, mainWatchlistScopeKey]);
+  const watchlistRequestKey = JSON.stringify([homeDataScope, accessToken]);
+  const currentWatchlistRequestKey = useRef(watchlistRequestKey);
+  currentWatchlistRequestKey.current = watchlistRequestKey;
+  const mainWatchlistCacheScope = `main-watchlist:${mainWatchlistScopeKey}`;
   const homeDay = homeFeatures.day;
   const clubName = activeClub?.name;
   const clubMemberIds = activeClub?.member_ids;
   const viewerId = account?.profile?.id;
-  const viewData = useMemo(() => showClubHome ? presentClubHome(data, {
-    clubName: clubName || 'Club', memberIds: clubMemberIds || (viewerId ? [viewerId] : []),
-    day: homeDay, christmasItems, featuredShelves: featuredShelves || undefined,
-  }) : data, [showClubHome, data, clubName, clubMemberIds, viewerId, homeDay, christmasItems, featuredShelves]);
-  const clubHome = !tv && showClubHome && selectedMainWatchlistClub ? {
-    id: selectedMainWatchlistClub.id, day: homeDay,
-    activity: homeFeatures.enabled('club_activity'), activityPreview: homeFeatures.preview.club_activity === true,
-    favourites: homeFeatures.enabled('club_favourites'), favouritesPreview: homeFeatures.preview.club_favourites === true,
-    navigation: homeFeatures.enabled('club_navigation'),
+  const clubId = selectedMainWatchlistClub?.id;
+  const homeScope = {
+    clubId, token: accessToken, active: openingHome, members: mainWatchlistScopeKey, revision: homeRefresh,
+  };
+  const shelfRevision = metadataRevision + ':' + homeRefresh;
+  const seasonalsEnabled = homeFeatures.enabled('seasonal_spotlights');
+  const catalogue = useHomeSection('get_home_shelf_catalogue', {
+    ...homeScope, enabled: seasonalsEnabled, preview: homeFeatures.preview.seasonal_spotlights === true,
+    revision: shelfRevision,
+  });
+  // The catalogue already includes Christmas. The standalone RPC is only a
+  // fallback when the catalogue is disabled or failed without usable data.
+  const christmas = useHomeSection('get_christmas_shelf', {
+    ...homeScope, enabled: homeFeatures.shelf && (!seasonalsEnabled || (catalogue.status === 'error' && !catalogue.rows)),
+    revision: shelfRevision,
+  });
+  const featuredShelves = useMemo(() => {
+    if (!catalogue.rows) return undefined;
+    const scheduled = scheduledHomeShelves(homeDay);
+    if (eventInSeason(CHRISTMAS, homeDay)) scheduled.unshift(CHRISTMAS);
+    return matchHomeShelves(scheduled, catalogue.rows);
+  }, [catalogue.rows, homeDay]);
+
+  const activityEnabled = !tv && homeFeatures.enabled('club_activity');
+  const favouritesEnabled = !tv && homeFeatures.enabled('club_favourites');
+  const clubActivityPreview = homeFeatures.preview.club_activity === true;
+  const favouritesPreview = homeFeatures.preview.club_favourites === true;
+  const activity = useHomeSection('get_club_activity', {
+    ...homeScope, enabled: activityEnabled, preview: clubActivityPreview,
+  });
+  const favourites = useHomeSection('get_club_favourites', {
+    ...homeScope, enabled: favouritesEnabled, preview: favouritesPreview,
+  });
+  const homeSnapshotReady = showClubHome && data.homeDataScope === homeDataScope
+    && data.loadedSections?.includes('screen');
+  const homeLoading = openingHome && (
+    homeClubPending || (!homeSnapshotReady && !error) || (homeSnapshotReady && clubId && (homeFeatures.pending || archive.pending
+      || [catalogue, christmas, activity, favourites].some(({ status }) => status === 'pending')))
+  );
+  const viewData = useMemo(() => {
+    if (!showClubHome) return data;
+    if (homeLoading || !homeSnapshotReady) return collectionShell({ id: MAIN_WATCHLIST_ID });
+    return presentClubHome(data, {
+      clubName: clubName || 'Club', memberIds: clubMemberIds || (viewerId ? [viewerId] : []),
+      day: homeDay, christmasItems: christmas.rows || undefined, featuredShelves,
+    });
+  }, [showClubHome, homeLoading, homeSnapshotReady, data, clubName, clubMemberIds, viewerId, homeDay, christmas.rows, featuredShelves]);
+  const clubHome = !tv && homeSnapshotReady && clubId ? {
+    id: clubId, day: homeDay, activity, activityEnabled, activityPreview: clubActivityPreview,
+    favourites, favouritesEnabled, favouritesPreview, navigation: homeFeatures.enabled('club_navigation'),
   } : null;
   const featuresVisible = featuresOpen && homeFeatures.admin;
   const preferencesVisible = preferencesOpen && homeFeatures.enabled('account_settings');
@@ -818,11 +871,6 @@ export default function App({ tv = false } = {}) {
   const displayedCollections = account?.profile?.role === 'admin' && !viewAsAdmin
     ? collections.filter((collection) => collection.slug === 'kits-collection' || memberViewOwnerIds.has(collection.owner_id))
     : collections;
-  const mainWatchlistOwnerIds = account?.profile?.id
-    ? (selectedMainWatchlistClub?.member_ids || [account.profile.id])
-    : undefined;
-  const mainWatchlistScopeKey = mainWatchlistOwnerIds ? [...mainWatchlistOwnerIds].sort().join(',') : 'all';
-  const mainWatchlistCacheScope = `main-watchlist:${mainWatchlistScopeKey}`;
   const displayedCollectionIdsKey = displayedCollections.map((collection) => collection.id).join(',');
 
   const sameIdList = (left = [], right = []) => left.length === right.length && left.every((id, index) => id === right[index]);
@@ -992,7 +1040,10 @@ export default function App({ tv = false } = {}) {
 
   const refresh = async ({ fresh = false, notify = false, targetCollectionId = collectionId } = {}) => {
     const request = ++latestRequest.current;
-    if (fresh) setRefreshing(true);
+    if (fresh) {
+      setRefreshing(true);
+      if (targetCollectionId === MAIN_WATCHLIST_ID) setHomeRefresh((current) => current + 1);
+    }
     try {
       const initialSection = rememberedSection.current;
       const initialLibraryId = targetCollectionId && targetCollectionId !== MAIN_WATCHLIST_ID
@@ -1022,9 +1073,10 @@ export default function App({ tv = false } = {}) {
             libraryId: targetCollectionId === MAIN_WATCHLIST_ID ? null : initialLibraryId,
             scope: targetCollectionId === MAIN_WATCHLIST_ID ? mainWatchlistCacheScope : 'collection',
           });
+          if (request !== latestRequest.current) return;
           if (cached?.snapshot) {
             const hydratedBase = targetCollectionId === MAIN_WATCHLIST_ID
-              ? applyPendingLoves(cached.snapshot)
+              ? applyPendingLoves({ ...cached.snapshot, homeDataScope })
               : mergeLoadedSection(targetCollectionId, cached.snapshot, { fromCache: true });
             const hydrated = targetCollectionId !== MAIN_WATCHLIST_ID && initialLibraryId
               ? selectLibrarySnapshot(hydratedBase, initialLibraryId)
@@ -1054,6 +1106,7 @@ export default function App({ tv = false } = {}) {
       } else {
         loadedSnapshot = await loadMediaSnapshot({ fresh, section: initialSection, accessToken });
       }
+      if (targetCollectionId === MAIN_WATCHLIST_ID && request !== latestRequest.current) return;
       const progressiveSnapshot = !sharedMode && loadedSnapshot?.collectionId !== MAIN_WATCHLIST_ID && dataRef.current?.collectionId === loadedSnapshot?.collectionId
         ? mergeSectionSnapshot(dataRef.current, loadedSnapshot)
         : loadedSnapshot;
@@ -1135,29 +1188,27 @@ export default function App({ tv = false } = {}) {
   };
 
   const fetchMainWatchlist = ({ fresh = false } = {}) => {
-    const requestKey = `${accountScope}:${mainWatchlistScopeKey}`;
-    let request = mainWatchlistRequests.current.get(requestKey);
-    if (!request || fresh) {
-      request = loadMediaSnapshot({ fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds })
-        .then((snapshot) => {
-          if (snapshot) cacheSnapshot(snapshot, MAIN_WATCHLIST_ID);
-          const current = dataRef.current;
-          if (snapshot && current?.collectionId && !current.mainWatchlist) {
-            const enriched = applyMainWatchlistInterest(current, snapshot);
-            if (enriched !== current) {
-              dataRef.current = enriched;
-              setData(enriched);
-              cacheSnapshot(enriched, enriched.collectionId);
-            }
+    return mainWatchlistRequests.current.run(watchlistRequestKey, async ({ signal }) => {
+      const snapshot = await loadMediaSnapshot({
+        fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, signal,
+      });
+      return { ...snapshot, homeDataScope };
+    }, {
+      supersede: fresh,
+      onResolve: (snapshot) => {
+        if (currentWatchlistRequestKey.current !== watchlistRequestKey) return;
+        cacheSnapshot(snapshot, MAIN_WATCHLIST_ID);
+        const current = dataRef.current;
+        if (current?.collectionId && !current.mainWatchlist) {
+          const enriched = applyMainWatchlistInterest(current, snapshot);
+          if (enriched !== current) {
+            dataRef.current = enriched;
+            setData(enriched);
+            cacheSnapshot(enriched, enriched.collectionId);
           }
-          return snapshot;
-        })
-        .finally(() => {
-          if (mainWatchlistRequests.current.get(requestKey) === request) mainWatchlistRequests.current.delete(requestKey);
-        });
-      mainWatchlistRequests.current.set(requestKey, request);
-    }
-    return request;
+        }
+      },
+    });
   };
 
   const loadSection = async (section, { collection: requestedCollectionId = dataRef.current?.collectionId, fresh = false } = {}) => {
@@ -1489,7 +1540,6 @@ export default function App({ tv = false } = {}) {
   const chooseMainWatchlist = (clubId) => {
     if (clubId) window.localStorage.setItem(MAIN_WATCHLIST_CLUB_KEY, clubId);
     else window.localStorage.removeItem(MAIN_WATCHLIST_CLUB_KEY);
-    snapshotCache.current.delete(MAIN_WATCHLIST_ID);
     setMainWatchlistClubId(clubId);
     selectCollection(MAIN_WATCHLIST_ID);
   };
@@ -1516,8 +1566,12 @@ export default function App({ tv = false } = {}) {
 
   useEffect(() => {
     if (!sharedMode && !landingApplied) return;
+    if (openingHome && homeClubPending) {
+      latestRequest.current += 1;
+      return;
+    }
     refresh();
-  }, [collectionId, accessToken, mainWatchlistScopeKey, shareToken, publicUsername, landingApplied]);
+  }, [collectionId, accessToken, mainWatchlistScopeKey, shareToken, publicUsername, landingApplied, openingHome && homeClubPending]);
 
   useEffect(() => {
     const selectedLibraryId = data?.selectedLibrary?.id;
@@ -1537,6 +1591,7 @@ export default function App({ tv = false } = {}) {
       if (
         dataRef.current?.collectionId !== sourceCollectionId
         || sectionRequests.current.requests.size > 0
+        || (mainWatchlistMemoryScope.current === mainWatchlistScopeKey && snapshotCache.current.has(MAIN_WATCHLIST_ID))
       ) return;
       void fetchMainWatchlist().catch(() => undefined);
     });
@@ -1628,17 +1683,24 @@ export default function App({ tv = false } = {}) {
       setUserHub(null);
       return null;
     }
-    const [nextHub, watchlistRequests] = await Promise.all([
-      loadUserHub(accessToken),
-      loadWatchlistRequests(accessToken).catch(() => []),
-    ]);
-    nextHub.watchlist_requests = watchlistRequests || [];
-    setUserHub(nextHub);
-    if (mainWatchlistClubId && !(nextHub?.clubs || []).some((club) => club.id === mainWatchlistClubId)) {
-      window.localStorage.removeItem(MAIN_WATCHLIST_CLUB_KEY);
-      setMainWatchlistClubId('');
+    const watchlistRequests = readHomeSection('list_watchlist_requests', {}, accessToken, (signal) => loadWatchlistRequests(accessToken, signal)).catch(() => []);
+    try {
+      const nextHub = await readHomeSection('list_user_hub', {}, accessToken, (signal) => loadUserHub(accessToken, signal));
+      if (currentHub.current.token !== accessToken) return null;
+      const sameSession = currentHub.current.readyFor === accessToken;
+      setUserHub((old) => ({ ...nextHub, watchlist_requests: sameSession ? old?.watchlist_requests : undefined }));
+      setUserHubReadyFor(accessToken);
+      const requests = await watchlistRequests;
+      if (currentHub.current.token !== accessToken) return null;
+      setUserHub((old) => old ? { ...old, watchlist_requests: requests } : old);
+      return { ...nextHub, watchlist_requests: requests };
+    } catch (error) {
+      if (currentHub.current.token === accessToken && currentHub.current.readyFor !== accessToken) {
+        setUserHub(null);
+        setUserHubReadyFor(accessToken);
+      }
+      throw error;
     }
-    return nextHub;
   };
 
   const acknowledgeCollaborationInvite = async (notification) => {
@@ -1715,7 +1777,7 @@ export default function App({ tv = false } = {}) {
 
   useEffect(() => {
     if (!accessToken || !account?.profile?.approved_at || account.profile.deactivated_at) { setUserHub(null); return undefined; }
-    refreshUserHub().catch(() => setUserHub(null));
+    refreshUserHub().catch(() => null);
     const timer = window.setInterval(() => refreshUserHub().catch(() => null), 45_000);
     return () => window.clearInterval(timer);
   }, [accessToken, account?.profile?.approved_at, account?.profile?.deactivated_at]);
@@ -1723,7 +1785,7 @@ export default function App({ tv = false } = {}) {
   useEffect(() => {
     const profileId = account?.profile?.id;
     const requests = userHub?.watchlist_requests || [];
-    if (tv || !profileId || !userHub || requestLoginHandled.current === profileId) return;
+    if (tv || !profileId || !userHub?.watchlist_requests || requestLoginHandled.current === profileId) return;
     requestLoginHandled.current = profileId;
     if (requests.length === 1) void openPendingWatchlistRequest(requests[0]);
     else if (requests.length > 1) setWatchlistRequestListOpen(true);
@@ -1739,12 +1801,13 @@ export default function App({ tv = false } = {}) {
   }, [account?.profile?.id, userHub]);
 
   useEffect(() => {
-    if (!account?.profile?.id || !memberClubs.length || selectedMainWatchlistClub) return;
-    const defaultClubId = memberClubs[0].id;
-    window.localStorage.setItem(MAIN_WATCHLIST_CLUB_KEY, defaultClubId);
-    snapshotCache.current.delete(MAIN_WATCHLIST_ID);
+    if (!account?.profile?.id || homeClubPending) return;
+    const defaultClubId = selectedMainWatchlistClub?.id || '';
+    if (defaultClubId === mainWatchlistClubId) return;
+    if (defaultClubId) window.localStorage.setItem(MAIN_WATCHLIST_CLUB_KEY, defaultClubId);
+    else window.localStorage.removeItem(MAIN_WATCHLIST_CLUB_KEY);
     setMainWatchlistClubId(defaultClubId);
-  }, [account?.profile?.id, memberClubs, selectedMainWatchlistClub]);
+  }, [account?.profile?.id, homeClubPending, selectedMainWatchlistClub, mainWatchlistClubId]);
 
   useEffect(() => {
     if (viewAsAdmin || account?.profile?.role !== 'admin' || !data?.collectionId || data.collectionId === MAIN_WATCHLIST_ID) return;
@@ -2353,8 +2416,8 @@ export default function App({ tv = false } = {}) {
           data={viewData} accountScope={accountScope} account={account}
           homeNavLabel={homeNavLabel} clubPageTitle={showClubHome ? clubPageTitle : null} christmasRoom={christmasRoom}
           collections={displayedCollections} collectionId={collectionId || data.collectionId} mainWatchlistId={MAIN_WATCHLIST_ID}
-          clubs={memberClubs} selectedClubId={mainWatchlistClubId} onSelectClub={chooseMainWatchlist}
-          loading={collectionLoading || tvLibraryState?.status === 'loading'} error={tvLibraryState?.error || error}
+          clubs={memberClubs} selectedClubId={clubId} onSelectClub={chooseMainWatchlist}
+          loading={collectionLoading || homeLoading || tvLibraryState?.status === 'loading'} error={tvLibraryState?.error || error}
           onRetry={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true })}
           onSelectCollection={(id) => selectCollection(id, { historyMode: 'none' })}
           onSelectLibrary={(id) => loadLibrary(id)} onPrepareCollection={prepareCollection}
@@ -2476,8 +2539,8 @@ export default function App({ tv = false } = {}) {
 
         {error && <div className="error-banner">{sharedMode ? 'The shared collection could not refresh. Access may have been closed or revoked.' : `The public collection could not refresh: ${error}`}</div>}
 
-        <main className={cls(collectionLoading && 'collection-loading')} aria-busy={collectionLoading}>
-          <MediaView key={data.collectionId} data={viewData} clubHome={clubHome} openClubMedia={openClubMedia} onOpenWrapped={wrappedAvailable ? () => openWrapped(false) : null} onOpenWrappedArchive={archiveAvailable ? () => openWrapped(true) : null} itemPlacement={itemPlacement} placementPreview={placementPreview} showClubHome={showClubHome} homeNavLabel={homeNavLabel} loading={collectionLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={mainWatchlistClubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} onCreatedStarRating={syncCreatedStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
+        <main className={cls(collectionLoading && 'collection-loading')} aria-busy={collectionLoading || homeLoading}>
+          <MediaView key={data.collectionId} data={viewData} clubHome={clubHome} openClubMedia={openClubMedia} onOpenWrapped={!homeLoading && wrappedAvailable ? () => openWrapped(false) : null} onOpenWrappedArchive={!homeLoading && archiveAvailable ? () => openWrapped(true) : null} itemPlacement={itemPlacement} placementPreview={placementPreview} showClubHome={showClubHome} homeNavLabel={homeNavLabel} loading={collectionLoading || homeLoading} loadError={error} libraryLoadState={data.selectedLibrary?.id ? libraryLoadStates[libraryRequestKey(accountScope, data.collectionId, data.selectedLibrary.id)] : null} initialSection={rememberedSection.current} onLoadSection={loadSection} onLoadLibrary={loadLibrary} onRetryLibrary={() => data.selectedLibrary?.id ? loadLibrary(data.selectedLibrary.id, { fresh: true }) : refresh({ fresh: true, targetCollectionId: data.collectionId })} onInvalidateLibrary={invalidateLibrary} onSaveLibraryOrder={(ordered) => saveLibraryOrder(data.collectionId, ordered)} onEnsureSectionDetails={ensureSectionDetails} onSectionChange={(section) => { rememberedSection.current = section; if (!sharedMode) writeLastPage(account?.profile?.id, data.collectionId, section); }} onDataChange={(nextData) => { dataRef.current = nextData; setData(nextData); cacheSnapshot(nextData, nextData.collectionId); }} notify={setToast} openMedia={openMediaDrawer} canEdit={canEditCollection} canReact={canReact} currentUserId={account?.profile?.id} onReaction={saveReaction} isAdmin={isAdmin} accessToken={account?.session?.access_token} refresh={refresh} requestConfirmation={setConfirmation} mainWatchlistTitle={mainWatchlistTitle} mainWatchlistClubs={memberClubs} mainWatchlistClubId={clubId} onMainWatchlistClubChange={chooseMainWatchlist} onExport={() => exportCollection(data)} onStarRatingChange={saveStarRating} onCreatedStarRating={syncCreatedStarRating} isStarRatingPending={isStarRatingPending} ownCollection={ownCollection} loadCopyDestinations={async () => ownCollection ? loadMediaSnapshot({ fresh: true, collectionId: ownCollection.id, libraryId: readLastLibrary(ownCollection.id), accessToken }) : null} sourceOwnerName={personDisplayName(collectionOwnerIdentity(collections.find((entry) => entry.id === data.collectionId), userHub?.users, account?.profile), 'Collection owner')} collaborationCandidates={(userHub?.users || []).filter((user) => user.friend || user.shared_clubs?.length)} collaborativeShelfIds={collaborativeShelfIds} shareToken={shareToken} />
         </main>
         <footer><span>Published from Kit’s Local Media Room.</span><ProviderCredits /></footer>
       </div>
@@ -3244,13 +3307,10 @@ function MediaView({ data, clubHome, openClubMedia, onOpenWrapped, onOpenWrapped
     });
   };
 
-  const activity = useClubActivityFeed({
-    clubId: clubHome?.activity ? clubHome.id : null, preview: clubHome?.activityPreview,
-    token: accessToken, revision: data.generatedAt,
-  });
   const showClubSections = clubHome && !sectionLoading && !queryLower;
   const { insertion, sections: clubSections } = clubHomeSections(visibleShelves, showClubSections ? {
-    activity: clubHome.activity && (clubHome.activityPreview || activity.entries.length > 0), favourites: clubHome.favourites,
+    activity: clubHome.activityEnabled && (clubHome.activityPreview || clubHome.activity.rows?.length > 0),
+    favourites: clubHome.favouritesEnabled,
   } : {});
   const sectionLinks = showClubSections && clubHome.navigation ? clubSectionLinks(visibleShelves, clubSections) : [];
   const homeSections = [...visibleShelves.slice(0, insertion), ...clubSections, ...visibleShelves.slice(insertion)];
@@ -3312,11 +3372,11 @@ function MediaView({ data, clubHome, openClubMedia, onOpenWrapped, onOpenWrapped
       <div className={cls('dynamic-shelves', queryLower && 'has-search-results', sectionLoading && 'is-loading')}>
         {homeSections.map((shelf, index) => {
           if (shelf === CLUB_ACTIVITY) return <ClubActivity key={[CLUB_ACTIVITY.id, clubHome.id, accessToken, clubHome.activityPreview].join(':')}
-            activity={activity}
+            activity={clubHome.activity}
             onOpen={(media) => openClubMedia(media, 'activity')} Poster={ProgressivePoster} posterUrl={cardPosterUrl} />;
           if (shelf === CLUB_FAVOURITES) return <ClubFavourites key={[CLUB_FAVOURITES.id, clubHome.id, accessToken, clubHome.favouritesPreview].join(':')}
             scope={{ clubId: clubHome.id, token: accessToken, preview: clubHome.favouritesPreview }}
-            day={clubHome.day} viewerId={currentUserId}
+            favourites={clubHome.favourites} day={clubHome.day} viewerId={currentUserId}
             onOpen={(media) => openClubMedia(media, 'favourites')} Poster={ProgressivePoster} posterUrl={cardPosterUrl}
             renderChoice={(media, selected, choose) => <MediaCard item={{
               ...clubMediaItem(media), likes: media.loved ? [{ id: currentUserId, display_name: 'you' }] : [],

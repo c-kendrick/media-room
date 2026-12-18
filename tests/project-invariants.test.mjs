@@ -1313,8 +1313,8 @@ test('private clubs restrict collection visibility and stay admin-only', async (
   assert.match(migration, /if not public\.is_admin\(\) then raise exception 'Admin access required'/);
 
   assert.match(client, /Authorization: 'Bearer ' \+ \(accessToken \|\| SUPABASE_PUBLISHABLE_KEY\)/);
-  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false \}/);
-  assert.match(supabaseData, /loadMainWatchlistFromSupabase\(\{ fresh = false, accessToken, ownerIds \}/);
+  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false, signal \}/);
+  assert.match(supabaseData, /loadMainWatchlistFromSupabase\(\{ fresh = false, accessToken, ownerIds, signal \}/);
   assert.match(supabaseData, /\.filter\(\(interest\) => scopedProfileIds\.has\(interest\.user_id\)\)/);
   assert.match(supabaseData, /collection_id: 'in\.\(' \+ collectionIds\.join\(','\) \+ '\)'/);
   assert.match(admin, /rpc\/admin_list_clubs/);
@@ -1624,7 +1624,7 @@ test('collection and Main Watchlist titles live inside the dotted media controls
   assert.match(app, /<h1>\{data\.collectionTitle \|\| 'The media room'\}<\/h1>/);
   assert.doesNotMatch(app, /<PageHero|function PageHero|hero-stat|collectionStats\.queued|mirrored shelves/);
   assert.match(app, /<ListOrdered size=\{17\} \/>\{homeNavLabel\}<\/button>/);
-  assert.match(app, /const defaultClubId = memberClubs\[0\]\.id/);
+  assert.match(app, /const selectedMainWatchlistClub = memberClubs\.find\([^\n]+\) \|\| memberClubs\[0\]/);
   assert.doesNotMatch(app, /My Watchlist/);
   assert.doesNotMatch(app, /className="main-watchlist-scope"/);
   assert.doesNotMatch(styles, /\.main-watchlist-scope/);
@@ -1743,8 +1743,8 @@ test('each Club has an isolated Main Watchlist with personal fallback and distin
   const data = await read('src/supabase-data.js');
   const migration = await read('supabase/migrations/20260719030000_friends_and_member_clubs.sql');
   assert.match(app, /selectedMainWatchlistClub\?\.member_ids \|\| \[account\.profile\.id\]/);
-  assert.match(app, /loadMediaSnapshot\(\{ fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds \}\)/);
-  assert.match(app, /const defaultClubId = memberClubs\[0\]\.id/);
+  assert.match(app, /loadMediaSnapshot\(\{\s*fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, signal,\s*\}\)/);
+  assert.match(app, /const selectedMainWatchlistClub = memberClubs\.find\([^\n]+\) \|\| memberClubs\[0\]/);
   assert.match(app, /clubs\.map\(\(club\) => <button/);
   assert.match(app, /if \(clubs\.length <= 1\) return <h1>\{title\}<\/h1>/);
   assert.doesNotMatch(app, /My Watchlist/);
@@ -2107,8 +2107,8 @@ test('Main Watchlist uses an account-and-club-scoped stale cache with a progress
   assert.match(app, /Opening \{label\}â€¦/);
   assert.match(layout, /\.watchlist-loading-brand/);
   assert.match(layout, /\.watchlist-loading-skeleton\.is-detailed/);
-  assert.match(data, /const \[publicProfiles, reactions, shelves, allInterestRows\] = await Promise\.all/);
-  assert.match(data, /loadPublicCollections\(\{ fresh, accessToken, ownerIds: scopedOwnerIds \}\)/);
+  assert.match(data, /const \[collections, \{ shelves, memberships \}, publicProfiles, reactions, allInterestRows\] = await Promise\.all/);
+  assert.match(data, /loadPublicCollections\(\{ \.\.\.options, ownerIds: scopedOwnerIds \}\)/);
   assert.match(data, /user_id: 'in\.\(' \+ scopedOwnerIds\.join\(','\) \+ '\)'/);
   assert.doesNotMatch(data, /candidateMemberships|candidateMediaItems/);
 });
@@ -3880,6 +3880,74 @@ test('Home shelf matches deduplicate, preserve ownership, prioritise watchlists 
   assert.deepEqual(matchHomeShelves([beyond], [valid, coProduction])[0].items.map(({ id }) => id), ['outside-us']);
 });
 
+test('Home starts independent Watchlist reads before the mirrored shelf chain settles', async (t) => {
+  const { loadMainWatchlistFromSupabase } = await import('../src/supabase-data.js');
+  const seen = [];
+  const collections = Promise.withResolvers();
+  const profiles = Promise.withResolvers();
+  const membership = Promise.withResolvers();
+  const controller = new AbortController();
+  const reply = (rows) => new Response(JSON.stringify(rows));
+  t.mock.method(globalThis, 'fetch', async (input, { signal }) => {
+    assert.equal(signal, controller.signal);
+    const name = new URL(input).pathname.split('/').pop();
+    seen.push(name);
+    if (name === 'collections') return collections.promise;
+    if (name === 'public_profiles') return profiles.promise;
+    if (name === 'libraries') return reply([{ id: 'screen' }]);
+    if (name === 'shelves') return reply([{ id: 'shelf', collection_id: 'collection', section: 'screen', name: 'Watchlist' }]);
+    if (name === 'shelf_media_items') membership.resolve();
+    return reply([]);
+  });
+
+  const request = loadMainWatchlistFromSupabase({ accessToken: 'test-token', ownerIds: ['owner'], signal: controller.signal });
+  assert.deepEqual(seen, ['collections', 'public_profiles', 'media_reactions', 'media_interest']);
+  collections.resolve(reply([{ id: 'collection', owner_id: 'owner', title: 'Owner’s Collection' }]));
+  await Promise.race([request, membership.promise, new Promise((resolve) => setImmediate(resolve))]);
+  assert.ok(seen.includes('shelf_media_items'), 'membership started while profiles were pending');
+  profiles.resolve(reply([{ id: 'owner', display_name: 'Owner' }]));
+  const snapshot = await request;
+  assert.deepEqual(snapshot.mediaShelves.map(({ shelf_id }) => shelf_id), ['main-priority-watchlist', 'shelf']);
+});
+
+test('Home read deduplication respects session, club and administrator preview scope', async (t) => {
+  const { readHomeSection, homeAccessDenied } = await import('../src/use-home-section.js');
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    reads.push({ url, token: options.headers.Authorization, args: JSON.parse(options.body), signal: options.signal });
+    return new Response('[]');
+  });
+  const args = { target_club_id: 'a', device_preview: false };
+  const first = readHomeSection('get_club_activity', args, 'token-a');
+  assert.equal(readHomeSection('get_club_activity', args, 'token-a'), first);
+  await Promise.all([
+    first,
+    readHomeSection('get_club_activity', { ...args, target_club_id: 'b' }, 'token-a'),
+    readHomeSection('get_club_activity', { ...args, device_preview: true }, 'token-a'),
+    readHomeSection('get_club_activity', args, 'token-b'),
+  ]);
+  assert.equal(reads.length, 4);
+  assert.ok(reads.every(({ signal }) => signal instanceof AbortSignal));
+  assert.equal(homeAccessDenied({ code: '42501' }), true);
+  assert.equal(homeAccessDenied({ status: 503 }), false);
+});
+
+test('a stalled Home read times out and a subsequent read can retry', async (t) => {
+  const { readHomeSection } = await import('../src/use-home-section.js');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const args = { target_club_id: 'club' };
+  let signal;
+  const stalled = readHomeSection('get_club_favourites', args, 'timeout-token', (requestSignal) => {
+    signal = requestSignal;
+    return new Promise(() => {});
+  });
+  const timedOut = assert.rejects(stalled, /timed out/);
+  t.mock.timers.tick(8_000);
+  await timedOut;
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(await readHomeSection('get_club_favourites', args, 'timeout-token', () => []), []);
+});
+
 test('Club Home and its navigation put activity and favourites after the visible seasonal shelves and Spotlight', async () => {
   const { clubHomeSections, clubSectionLinks } = await import('../src/club-home.js');
   const shelves = [
@@ -3926,7 +3994,7 @@ test('Club Activity offers 64 items across eight desktop pages with a visible pa
   assert.match(component, /const ACTIVITY_LIMIT = 64;/);
   assert.match(component, /const ACTIVITY_ROWS = 4;/);
   assert.match(component, /const pageSize = ACTIVITY_ROWS \* \(narrow \? 1 : 2\);/);
-  assert.match(component, /entries\.slice\(0, ACTIVITY_LIMIT\)/);
+  assert.match(component, /activity\.rows\?\.slice\(0, ACTIVITY_LIMIT\)/);
   assert.match(component, /className="club-activity-page"/);
   assert.match(component, /Page \$\{page \+ 1\} of \$\{lastPage \+ 1\}/);
   assert.match(component, /disabled=\{page === 0\}/);

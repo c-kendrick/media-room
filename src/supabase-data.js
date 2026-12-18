@@ -160,17 +160,17 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
   };
 }
 
-export async function loadPublicCollections({ fresh = false, accessToken, ownerIds } = {}) {
+export async function loadPublicCollections({ fresh = false, accessToken, ownerIds, signal } = {}) {
   const ownerFilter = Array.isArray(ownerIds) && ownerIds.length
     ? { owner_id: 'in.(' + [...new Set(ownerIds)].join(',') + ')' }
     : {};
   try {
-    return await supabaseSelect(query('collections', { ...ownerFilter, select: 'id,owner_id,title,slug,description,position', order: 'position.asc,title.asc' }), { fresh, accessToken });
+    return await supabaseSelect(query('collections', { ...ownerFilter, select: 'id,owner_id,title,slug,description,position', order: 'position.asc,title.asc' }), { fresh, accessToken, signal });
   } catch {
     try {
-      return await supabaseSelect(query('collections', { ...ownerFilter, select: 'id,owner_id,title,slug,description', order: 'title.asc' }), { fresh, accessToken });
+      return await supabaseSelect(query('collections', { ...ownerFilter, select: 'id,owner_id,title,slug,description', order: 'title.asc' }), { fresh, accessToken, signal });
     } catch {
-      return supabaseSelect(query('collections', { ...ownerFilter, select: 'id,owner_id,title,slug', order: 'title.asc' }), { fresh, accessToken });
+      return supabaseSelect(query('collections', { ...ownerFilter, select: 'id,owner_id,title,slug', order: 'title.asc' }), { fresh, accessToken, signal });
     }
   }
 }
@@ -600,19 +600,14 @@ export async function loadSectionDetails({ collectionId, section, libraryId = nu
   }, 'external_ids', { fresh, accessToken });
 }
 
-export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken, ownerIds } = {}) {
-  const allowedOwnerIds = Array.isArray(ownerIds) ? new Set(ownerIds) : null;
-  const scopedOwnerIds = allowedOwnerIds ? [...allowedOwnerIds] : null;
-  const collections = await loadPublicCollections({ fresh, accessToken, ownerIds: scopedOwnerIds });
-  if (!collections.length) return null;
-
-  const collectionIds = collections.map((collection) => collection.id);
+async function loadMainWatchlistMirrors(collectionIds, options) {
+  if (!collectionIds.length) return { shelves: [], memberships: [] };
   let filmLibraryIds = [];
   try {
     filmLibraryIds = (await supabaseSelect(query('libraries', {
       collection_id: 'in.(' + collectionIds.join(',') + ')',
       type: 'eq.screen', deleted_at: 'is.null', select: 'id',
-    }), { fresh, accessToken })).map((library) => library.id);
+    }), options)).map((library) => library.id);
   } catch {
     // Pre-library databases continue through the section compatibility query.
   }
@@ -626,7 +621,7 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
         deleted_at: 'is.null',
         select: 'id,collection_id,library_id,section,name,subtitle,is_queue_list,is_reading_list,is_numbered,position,deleted_at,show_in_main_watchlist,main_watchlist_position,is_required',
         order: 'main_watchlist_position.asc',
-      }, ['is_dated', 'date_order'], { fresh, accessToken });
+      }, ['is_dated', 'date_order'], options);
     } catch {
       try {
         return await supabaseSelect(query('shelves', {
@@ -635,49 +630,63 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
           show_in_main_watchlist: 'eq.true', section: 'eq.screen', deleted_at: 'is.null',
           select: 'id,collection_id,library_id,section,name,subtitle,position,deleted_at,show_in_main_watchlist,main_watchlist_position,is_required',
           order: 'main_watchlist_position.asc',
-        }), { fresh, accessToken });
+        }), options);
       } catch {
         return supabaseSelect(query('shelves', {
           collection_id: 'in.(' + collectionIds.join(',') + ')', section: 'eq.screen', name: 'eq.Watchlist', deleted_at: 'is.null',
           select: 'id,collection_id,section,name,position,deleted_at',
-        }), { fresh, accessToken });
+        }), options);
       }
     }
   };
-  const [publicProfiles, reactions, shelves, allInterestRows] = await Promise.all([
+  const shelves = await loadShelves();
+  const shelfIds = shelves.map((shelf) => shelf.id);
+  const memberships = shelfIds.length ? await supabaseSelect(query('shelf_media_items', {
+    shelf_id: 'in.(' + shelfIds.join(',') + ')',
+    select: 'shelf_id,media_item_id,position',
+    order: 'position.asc',
+  }), options) : [];
+  return { shelves, memberships };
+}
+
+export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken, ownerIds, signal } = {}) {
+  const allowedOwnerIds = Array.isArray(ownerIds) ? new Set(ownerIds) : null;
+  const scopedOwnerIds = allowedOwnerIds ? [...allowedOwnerIds] : null;
+  const options = { fresh, accessToken, signal };
+  const collectionsRequest = loadPublicCollections({ ...options, ownerIds: scopedOwnerIds });
+  // Mirrored shelf membership depends on the collections and shelves, but can
+  // load while the independent profile, reaction and interest reads are running.
+  const [collections, { shelves, memberships }, publicProfiles, reactions, allInterestRows] = await Promise.all([
+    collectionsRequest,
+    collectionsRequest.then((rows) => loadMainWatchlistMirrors(rows.map(({ id }) => id), options)),
     supabaseSelect(query('public_profiles', {
       ...(scopedOwnerIds?.length ? { id: 'in.(' + scopedOwnerIds.join(',') + ')' } : {}),
       select: 'id,username,display_name',
-    }), { fresh, accessToken }),
+    }), options),
     accessToken ? supabaseSelect(query('media_reactions', {
       ...(scopedOwnerIds?.length ? { user_id: 'in.(' + scopedOwnerIds.join(',') + ')' } : {}),
       select: 'user_id,kind,work_key,state',
-    }), { fresh, accessToken }) : Promise.resolve([]),
-    loadShelves(),
+    }), options) : Promise.resolve([]),
     supabaseSelect(query('media_interest', {
       ...(scopedOwnerIds?.length ? { user_id: 'in.(' + scopedOwnerIds.join(',') + ')' } : {}),
       select: 'media_item_id,user_id',
-    }), { fresh, accessToken }),
+    }), options),
   ]);
+  if (!collections.length) return null;
+  const collectionIds = collections.map(({ id }) => id);
   const visibleProfileIds = new Set(publicProfiles.map((profile) => profile.id));
   const scopedProfileIds = allowedOwnerIds
     ? new Set(collections.map((collection) => collection.owner_id))
     : visibleProfileIds;
   const interestRows = allInterestRows
     .filter((interest) => scopedProfileIds.has(interest.user_id));
-  const shelfIds = shelves.map((shelf) => shelf.id);
-  const memberships = shelfIds.length ? await supabaseSelect(query('shelf_media_items', {
-    shelf_id: 'in.(' + shelfIds.join(',') + ')',
-    select: 'shelf_id,media_item_id,position',
-    order: 'position.asc',
-  }), { fresh, accessToken }) : [];
   const mediaIds = [...new Set([...memberships.map((membership) => membership.media_item_id), ...interestRows.map((interest) => interest.media_item_id)])];
   const mediaItems = mediaIds.length ? await selectMediaItems({
     id: 'in.(' + mediaIds.join(',') + ')',
     collection_id: 'in.(' + collectionIds.join(',') + ')',
     deleted_at: 'is.null',
     order: 'created_at.asc',
-  }, { fresh, accessToken }) : [];
+  }, options) : [];
   const shelfById = new Map(shelves.map((shelf) => [shelf.id, shelf]));
   const mediaById = new Map(mediaItems.map((item) => [item.id, item]));
   const mirroredMemberships = memberships.filter((membership) => {

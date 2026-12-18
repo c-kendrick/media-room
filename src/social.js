@@ -1,13 +1,13 @@
 import { supabaseRequest } from './supabase.js';
 
-function rpc(accessToken, name, body = {}) {
+function rpc(accessToken, name, body = {}, signal) {
   return supabaseRequest('/rest/v1/rpc/' + name, {
-    method: 'POST', fresh: true, body,
+    method: 'POST', signal, fresh: true, body,
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
 }
 
-export const loadUserHub = (token) => rpc(token, 'list_user_hub');
+export const loadUserHub = (token, signal) => rpc(token, 'list_user_hub', {}, signal);
 
 const pendingMediaSocial = new Map();
 

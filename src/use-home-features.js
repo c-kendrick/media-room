@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay } from './home-update.js';
-import { scheduledHomeShelves } from './home-shelf-calendar.js';
-import { matchHomeShelves } from './home-shelf-matching.js';
 import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
+import { homeAccessDenied, readHomeSection } from './use-home-section.js';
 
 const EMPTY = Object.freeze({});
-const NO_ITEMS = Object.freeze([]);
 
 function previewStorageKey(account) {
   if (!account?.profile || account.profile.role !== 'admin') return null;
@@ -52,15 +50,17 @@ export function useHomeFeatures(account, available) {
     const refresh = async () => {
       const request = ++requestVersion.current;
       try {
-        const value = await supabaseRpc('get_home_features', {}, { accessToken: token, fresh: true });
+        const value = await readHomeSection('get_home_features', {}, token);
         if (active && request === requestVersion.current) {
           setConfig((previous) => previous?.token === token
             && previous?.value?.admin === value?.admin
             && JSON.stringify(previous?.value) === JSON.stringify(value)
             ? previous : { token, value });
         }
-      } catch {
-        if (active && request === requestVersion.current) setConfig(null);
+      } catch (error) {
+        if (active && request === requestVersion.current) {
+          setConfig((old) => old?.token === token && !homeAccessDenied(error) ? old : { token, value: null });
+        }
       }
     };
     const onVisible = () => {
@@ -108,69 +108,17 @@ export function useHomeFeatures(account, available) {
 
   return {
     admin, day, live, permanent, preview, enabled, setPreview, clearPreview, saveRelease,
+    pending: available && (!config || config.token !== token),
     theme: season, shelf: season,
   };
 }
 
-export function useChristmasItems({ clubId, token, enabled, revision }) {
-  const [result, setResult] = useState(null);
-  const key = useMemo(() => ({ clubId, token, enabled }), [clubId, token, enabled]);
-  useEffect(() => {
-    if (!enabled || !clubId || !token) return;
-    let active = true;
-    supabaseRpc('get_christmas_shelf', {
-      target_club_id: clubId,
-    }, { accessToken: token, fresh: true }).then((items) => {
-      if (active) setResult({ key, items: Array.isArray(items) ? items : NO_ITEMS });
-    }).catch(() => { if (active) setResult(null); });
-    return () => { active = false; };
-  }, [key, clubId, token, enabled, revision]);
-  return result?.key === key ? result.items : NO_ITEMS;
-}
-
-export function useFeaturedShelves({ clubId, token, enabled, preview, day, revision }) {
-  const [result, setResult] = useState(null);
-  const scope = useMemo(() => ({ clubId, token, enabled, preview }), [clubId, token, enabled, preview]);
-  useEffect(() => {
-    if (!enabled || !clubId || !token) return;
-    let active = true;
-    let request = 0;
-    const refresh = async () => {
-      if (document.hidden) return;
-      const latest = ++request;
-      try {
-        const rows = await supabaseRpc('get_home_shelf_catalogue', {
-          target_club_id: clubId, device_preview: preview,
-        }, { accessToken: token, fresh: true });
-        if (active && latest === request) setResult({ scope, rows: Array.isArray(rows) ? rows : [] });
-      } catch {
-        if (active && latest === request) setResult(null);
-      }
-    };
-    void refresh();
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('online', refresh);
-    return () => {
-      active = false;
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('online', refresh);
-    };
-  }, [scope, clubId, token, enabled, preview, day, revision]);
-
-  return useMemo(() => {
-    if (result?.scope !== scope) return null;
-    const scheduled = scheduledHomeShelves(day);
-    if (eventInSeason(CHRISTMAS, day)) scheduled.unshift(CHRISTMAS);
-    return matchHomeShelves(scheduled, result.rows);
-  }, [result, scope, day]);
-}
-
-function useFeatureAvailability(rpc, { token, enabled, preview, clubId }, nextCheck) {
+function useFeatureAvailability(rpc, { token, enabled, preview, clubId, active: visible = true }, nextCheck) {
   const [result, setResult] = useState(null);
   const scope = useMemo(() => ({ token, preview, clubId, enabled }), [token, preview, clubId, enabled]);
 
   useEffect(() => {
-    if (!enabled || !token) return;
+    if (!enabled || !token || !visible) return;
     let active = true;
     let pending = false;
     let timer;
@@ -180,10 +128,10 @@ function useFeatureAvailability(rpc, { token, enabled, preview, clubId }, nextCh
       pending = true;
       let value = null;
       try {
-        value = await supabaseRpc(rpc, {
+        value = await readHomeSection(rpc, {
           device_preview: preview,
           ...(clubId ? { target_club_id: clubId } : {}),
-        }, { accessToken: token, fresh: true });
+        }, token);
       } catch { /* A feature without confirmed availability stays hidden. */ }
       finally { pending = false; }
       if (!active) return;
@@ -200,21 +148,22 @@ function useFeatureAvailability(rpc, { token, enabled, preview, clubId }, nextCh
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, [rpc, scope, token, enabled, preview, clubId, nextCheck]);
+  }, [rpc, scope, visible, nextCheck]);
 
-  return result?.scope === scope ? result.value : null;
+  return result?.scope === scope ? result : null;
 }
 
 const nextArchiveCheck = () => 60_000;
 
 export function useWrappedArchiveAvailability(options) {
-  return useFeatureAvailability('has_accessible_wrapped_archive', options, nextArchiveCheck) === true;
+  const result = useFeatureAvailability('has_accessible_wrapped_archive', options, nextArchiveCheck);
+  return { available: result?.value === true, pending: Boolean(options.enabled && options.token && !result) };
 }
 
 const retryActivityAvailability = (value) => value?.recording_active === true ? null : 60_000;
 
 export function useMediaActivityAvailability(options) {
-  return useFeatureAvailability('get_media_activity_availability', options, retryActivityAvailability);
+  return useFeatureAvailability('get_media_activity_availability', options, retryActivityAvailability)?.value;
 }
 
 export function refreshShelfMatches(token, clubId, position) {
