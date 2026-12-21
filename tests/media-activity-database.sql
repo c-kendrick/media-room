@@ -10,7 +10,7 @@ insert into public.collections(owner_id, title, slug)
 select id, display_name, username from public.profiles where username in ('activity-admin','activity-peer');
 
 do $$ begin
-  if public.media_activity_starts_at() <> ('2027-01-01 00:00'::timestamp at time zone 'Australia/Sydney') then
+  if public.media_activity_starts_at() <> '-infinity'::timestamptz then
     raise exception 'Unexpected activity start';
   end if;
 end $$;
@@ -81,9 +81,9 @@ begin
   perform public.set_feature_release('media_activity','published');
   perform public.append_media_shelf_memberships(film, array[watchlist,unrelated]);
   perform public.append_media_shelf_memberships(film, array[watchlist,unrelated]);
-  duplicate := (public.create_media_on_shelves(jsonb_build_object(
+  duplicate := (public.add_media_on_shelves(jsonb_build_object(
     'collection_id',target.collection_id,'library_id',target.library_id,'type','film','title',target.title,'year',target.year
-  ), array[unrelated], false)->>'id')::uuid;
+  ), array[unrelated], false, false)->>'id')::uuid;
   perform public.set_media_star_rating(film, 5);
   perform public.set_media_star_rating(duplicate, 5);
   perform public.set_media_star_rating(duplicate, 4.5);

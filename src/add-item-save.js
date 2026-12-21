@@ -23,7 +23,7 @@ export function visibleMediaWithAdditions(media, pending) {
   return [...media, ...pending.filter(({ database_id }) => !confirmed.has(database_id))];
 }
 
-export function reconcileAddedMedia(media, pending, { memberships, replayed, ...row }) {
+export function reconcileAddedMedia(media, pending, { memberships, replayed, activity_logged, ...row }) {
   const existing = media.find(({ database_id }) => database_id === row.id);
   const confirmed = {
     ...pending,

@@ -150,6 +150,13 @@ export async function createMediaOnShelves(accessToken, item, shelfIds, placemen
   }
 }
 
+export function addMediaOnShelves(accessToken, item, shelfIds, placementPreview, activityPreview) {
+  return supabaseRequest('/rest/v1/rpc/add_media_on_shelves', {
+    method: 'POST', fresh: true, headers: { Authorization: 'Bearer ' + accessToken },
+    body: { item_payload: item, shelf_ids: shelfIds, placement_preview: placementPreview, activity_preview: activityPreview },
+  });
+}
+
 export function createCollaborativeShelfItem(accessToken, shelfId, item) {
   return supabaseRequest('/rest/v1/rpc/create_collaborative_shelf_item', {
     method: 'POST', fresh: true,

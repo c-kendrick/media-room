@@ -61,14 +61,14 @@ begin
 
   select collection_id, library_id into target_collection, target_library from public.shelves where id = ordinary;
   draft := jsonb_build_object('collection_id', target_collection, 'library_id', target_library, 'type', 'film');
-  baseline := (public.create_media_on_shelves(draft || '{"title":"Baseline","year":2001}', array[ordinary], false)->>'id')::uuid;
-  ordinary_append := (public.create_media_on_shelves(draft || '{"title":"Disabled adds last"}', array[ordinary], false)->>'id')::uuid;
-  preview_first := (public.create_media_on_shelves(draft || '{"title":"Preview adds first"}', array[ordinary], true)->>'id')::uuid;
-  private_item := (public.create_media_on_shelves(draft || '{"title":"Private fixture title"}', array[private_shelf], false)->>'id')::uuid;
+  baseline := (public.add_media_on_shelves(draft || '{"title":"Baseline","year":2001}', array[ordinary], false, false)->>'id')::uuid;
+  ordinary_append := (public.add_media_on_shelves(draft || '{"title":"Disabled adds last"}', array[ordinary], false, false)->>'id')::uuid;
+  preview_first := (public.add_media_on_shelves(draft || '{"title":"Preview adds first"}', array[ordinary], true, false)->>'id')::uuid;
+  private_item := (public.add_media_on_shelves(draft || '{"title":"Private fixture title"}', array[private_shelf], false, false)->>'id')::uuid;
   perform public.save_wrapped_shelf_sources(club_id, private_shelf, '[{"classification":"private","year":0}]');
   perform public.save_wrapped_shelf_sources(club_id, dated, '[{"classification":"watched","year":2026}]');
   perform public.change_media_shelf_memberships(baseline, array[dated], array[]::uuid[], '2026-06-01', true, false);
-  date_item := (public.create_media_on_shelves(draft || '{"title":"Earlier","logged_on":"2026-02-01"}', array[dated], false)->>'id')::uuid;
+  date_item := (public.add_media_on_shelves(draft || '{"title":"Earlier","logged_on":"2026-02-01"}', array[dated], false, false)->>'id')::uuid;
   perform public.change_media_shelf_memberships(date_item, array[ordinary], array[]::uuid[], null, true, false);
   if (select logged_on from public.media_items where id = date_item) <> date '2026-02-01'
     then raise exception 'Skipping changed an existing date'; end if;
@@ -103,7 +103,7 @@ begin
   perform public.save_media_room_preferences('end', false, false);
   if public.get_media_room_preferences(false)->>'new_item_placement' <> 'end'
     or public.get_media_room_preferences(false)->>'prompt_for_logged_date' <> 'false' then raise exception 'Preferences failed to persist'; end if;
-  perform public.create_media_on_shelves(draft || '{"title":"Prefers end"}', array[ordinary], false);
+  perform public.add_media_on_shelves(draft || '{"title":"Prefers end"}', array[ordinary], false, false);
   if (select m.title from public.shelf_media_items sm join public.media_items m on m.id = sm.media_item_id
       where sm.shelf_id = ordinary order by sm.position desc limit 1) <> 'Prefers end' then
      raise exception 'Public placement preference was ignored';
