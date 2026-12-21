@@ -1521,6 +1521,49 @@ test('Add Item keeps failed drafts across collection navigation and replays save
   assert.match(sql, /else\s+insert into public\.shelf_media_items/);
 });
 
+test('Add Item sends the same draft, selected shelves, and activity preview to the atomic RPC on retry', async (t) => {
+  const { addMediaOnShelves } = await import('../src/media-write.js');
+  const { pendingAddedMedia, reconcileAddedMedia } = await import('../src/add-item-save.js');
+  const item = { id: 'item-uuid', type: 'book', title: 'A book', logged_on: '2026-12-31' };
+  const shelves = ['logging-shelf', 'ordinary-shelf'];
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push([new URL(url).pathname, JSON.parse(options.body)]);
+    if (requests.length === 1) return Response.json({ message: 'Connection lost' }, { status: 503 });
+    return Response.json({ ...item, replayed: true, activity_logged: true, memberships: [
+      { shelf_id: shelves[0], position: 2 }, { shelf_id: shelves[1], position: 4 },
+    ] });
+  });
+
+  const pending = pendingAddedMedia(item, item.id, shelves, [], 'end');
+  await assert.rejects(addMediaOnShelves('token', item, shelves, false, true), { status: 503 });
+  const created = await addMediaOnShelves('token', item, shelves, false, true);
+  const expected = ['/rest/v1/rpc/add_media_on_shelves', {
+    item_payload: item, shelf_ids: shelves, placement_preview: false, activity_preview: true,
+  }];
+  assert.deepEqual(requests, [expected, expected]);
+  const confirmed = reconcileAddedMedia([pending], pending, created);
+  assert.equal(confirmed.length, 1);
+  assert.deepEqual(confirmed[0].lists, shelves);
+  assert.equal(confirmed[0].logged_on, item.logged_on);
+  assert.equal(confirmed[0].optimistic, false);
+  assert.equal(Object.hasOwn(confirmed[0], 'activity_logged'), false);
+});
+
+test('Add Item consumption uses the existing recording boundary, append function, and membership transaction', async () => {
+  const [app, sql] = await Promise.all([
+    read('src/App.jsx'), read('supabase/migrations/20261218090000_add_item_logging_shelves.sql'),
+  ]);
+  assert.match(app, /: await addMediaOnShelves\(accessToken, itemPayload, shelfIds, placementPreview, activityPreview\)/);
+  assert.match(sql, /stamp >= public\.media_activity_starts_at\(\)/);
+  assert.match(sql, /public\.owns_active_collection\(draft\.collection_id\)/);
+  assert.match(sql, /public\.preferred_media_activity_destination\(draft\)/);
+  assert.match(sql, /created := public\.create_media_on_shelves[\s\S]*created->>'replayed'[\s\S]*perform public\.append_media_activity/);
+  assert.match(sql, /item\.logged_on, activity_request_id/);
+  assert.doesNotMatch(sql, /create (?:or replace )?function public\.(?:media_activity_starts_at|log_media_item)\b/);
+  assert.doesNotMatch(sql, /(?:update|delete from|truncate) public\.media_activity_events\b/);
+});
+
 test('Add Item search caches queries and keeps same-numbered Film and TV matches separate', async (t) => {
   const { searchScreenTitles, loadScreenTitle } = await import('../src/media-write.js');
   const reads = [];
