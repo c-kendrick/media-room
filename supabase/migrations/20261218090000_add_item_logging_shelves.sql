@@ -1,5 +1,19 @@
 begin;
 
+-- The RPC creates this row just for the duration of item and shelf insertion.
+-- Transaction IDs isolate concurrent saves, and rollback also removes the row.
+create schema media_activity_private;
+revoke all on schema media_activity_private from public, anon, authenticated, service_role;
+
+create table media_activity_private.add_item_context (
+  transaction_id xid8 not null,
+  media_item_id uuid not null,
+  shelf_id uuid not null,
+  primary key (transaction_id, media_item_id)
+);
+alter table media_activity_private.add_item_context enable row level security;
+revoke all on table media_activity_private.add_item_context from public, anon, authenticated, service_role;
+
 -- Scope suppression to the media insert and the designated membership insert
 -- inside Add Item. Other memberships and rating/ownership changes still fire.
 create or replace function public.capture_media_item_activity()
@@ -19,7 +33,10 @@ begin
   end if;
 
   if tg_op = 'INSERT' then
-    if new.deleted_at is null and new.id::text is distinct from current_setting('media_room.add_item_id', true) then
+    if new.deleted_at is null and not exists (
+      select 1 from media_activity_private.add_item_context ctx
+      where ctx.transaction_id = pg_current_xact_id_if_assigned() and ctx.media_item_id = new.id
+    ) then
       perform public.append_media_activity('media_added', stamp, new, null, new.contributed_to_shelf_id, null);
     end if;
     if new.star_rating is not null then
@@ -88,10 +105,11 @@ begin
     union all select new, 'added'::text where tg_op <> 'DELETE'
   loop
     membership := change.membership;
-    if tg_op = 'INSERT'
-      and membership.media_item_id::text = current_setting('media_room.add_item_id', true)
-      and membership.shelf_id::text = current_setting('media_room.add_item_logging_shelf', true)
-    then continue; end if;
+    if tg_op = 'INSERT' and exists (
+      select 1 from media_activity_private.add_item_context ctx
+      where ctx.transaction_id = pg_current_xact_id_if_assigned()
+        and ctx.media_item_id = membership.media_item_id and ctx.shelf_id = membership.shelf_id
+    ) then continue; end if;
     select s.* into shelf from public.shelves s where s.id = membership.shelf_id and s.deleted_at is null;
     select m.* into item from public.media_items m where m.id = membership.media_item_id and m.deleted_at is null;
     if shelf.id is not null and item.id is not null then
@@ -106,13 +124,10 @@ $$;
 
 -- The existing create RPC supplies transactional placement and UUID replay.
 -- Enter it with the same collection permission as its media_items insert policy.
-create function public.add_media_on_shelves(
+create or replace function public.add_media_on_shelves(
   item_payload jsonb, shelf_ids uuid[], placement_preview boolean, activity_preview boolean
 )
-returns jsonb language plpgsql security definer set search_path = ''
-set media_room.add_item_id = ''
-set media_room.add_item_logging_shelf = ''
-as $$
+returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   stamp timestamptz := statement_timestamp();
   draft public.media_items := jsonb_populate_record(null::public.media_items, item_payload);
@@ -122,6 +137,7 @@ declare
   item public.media_items;
   activity_kind text;
   activity_request_id uuid;
+  context_transaction xid8;
 begin
   if not public.can_manage_collection(draft.collection_id) then
     raise insufficient_privilege using message = 'Collection access required.';
@@ -135,15 +151,21 @@ begin
     if destination = any(shelf_ids) then
       draft.id := coalesce(draft.id, gen_random_uuid());
       item_payload := item_payload || jsonb_build_object('id', draft.id);
-      perform set_config('media_room.add_item_id', draft.id::text, true);
-      perform set_config('media_room.add_item_logging_shelf', destination::text, true);
+      context_transaction := pg_current_xact_id();
+      insert into media_activity_private.add_item_context (transaction_id, media_item_id, shelf_id)
+      values (context_transaction, draft.id, destination);
     else
       destination := null;
     end if;
   end if;
 
   created := public.create_media_on_shelves(item_payload, shelf_ids, placement_preview);
-  if destination is null or (created->>'replayed')::boolean then
+  if destination is null then
+    return created;
+  end if;
+  delete from media_activity_private.add_item_context ctx
+  where ctx.transaction_id = context_transaction and ctx.media_item_id = draft.id;
+  if (created->>'replayed')::boolean then
     return created;
   end if;
 
