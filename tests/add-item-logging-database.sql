@@ -32,6 +32,8 @@ values ('ad000000-0000-4000-8000-000000000011', 'ad000000-0000-4000-8000-0000000
 
 alter table public.shelf_media_items add constraint reject_add_item_fixture_destination
   check (shelf_id <> 'ad000000-0000-4000-8000-000000000015'::uuid);
+alter table public.media_activity_events add constraint reject_add_item_fixture_activity
+  check (media_item_id <> 'ad000000-0000-4000-8000-000000000024'::uuid or request_id is null);
 
 create function pg_temp.add_payload(category public.library_type, item_id uuid, kind text, title text, occurrence date)
 returns jsonb language sql as $$
@@ -69,6 +71,38 @@ end $$;
 reset role;
 create or replace function public.media_activity_starts_at()
 returns timestamptz language sql immutable set search_path = '' as $$ select '-infinity'::timestamptz $$;
+
+set local role authenticated;
+do $$
+declare
+  book constant uuid := 'ad000000-0000-4000-8000-000000000024';
+  shelf constant uuid := 'ad000000-0000-4000-8000-000000000012';
+  rejected_constraint text;
+begin
+  begin
+    insert into media_activity_private.add_item_context values (pg_current_xact_id(), book, shelf);
+    raise exception 'An Add Item caller could insert suppression context';
+  exception when insufficient_privilege then null; end;
+
+  begin
+    perform public.add_media_on_shelves(pg_temp.add_payload('book', book, 'book', 'Fixture book', null),
+      array[shelf], false, false);
+    raise exception 'Expected activity insertion to fail';
+  exception when check_violation then
+    get stacked diagnostics rejected_constraint = constraint_name;
+    if rejected_constraint is distinct from 'reject_add_item_fixture_activity' then raise; end if;
+  end;
+end $$;
+
+reset role;
+do $$ begin
+  if exists (select 1 from media_activity_private.add_item_context)
+    or exists (select 1 from public.media_items where id = 'ad000000-0000-4000-8000-000000000024')
+    or exists (select 1 from public.shelf_media_items where media_item_id = 'ad000000-0000-4000-8000-000000000024')
+    or exists (select 1 from public.media_activity_events where media_item_id = 'ad000000-0000-4000-8000-000000000024')
+  then raise exception 'A failed activity write left context, media, membership or activity rows'; end if;
+end $$;
+alter table public.media_activity_events drop constraint reject_add_item_fixture_activity;
 
 set local role authenticated;
 do $$
@@ -187,6 +221,15 @@ declare
   screen_shelf constant uuid := 'ad000000-0000-4000-8000-000000000011';
   ordinary_shelf constant uuid := 'ad000000-0000-4000-8000-000000000014';
 begin
+  if exists (select 1 from media_activity_private.add_item_context) then
+    raise exception 'Add Item left suppression context after returning or replaying';
+  end if;
+  if exists (
+    select 1 from unnest(array['anon', 'authenticated', 'service_role']) actor(role_name)
+    where has_schema_privilege(actor.role_name, 'media_activity_private', 'USAGE,CREATE')
+      or has_table_privilege(actor.role_name, 'media_activity_private.add_item_context', 'SELECT,INSERT,UPDATE,DELETE')
+  ) then raise exception 'An API role has access to suppression context'; end if;
+
   if (select count(*) from public.media_activity_events where media_item_id = film and activity_type = 'watched') <> 1
     or not exists (select 1 from public.media_activity_events where media_item_id = film and activity_type = 'watched'
       and actor_id = owner_id and shelf_id = screen_shelf and request_id is not null

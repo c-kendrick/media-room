@@ -1564,6 +1564,16 @@ test('Add Item consumption uses the existing recording boundary, append function
   assert.doesNotMatch(sql, /(?:update|delete from|truncate) public\.media_activity_events\b/);
 });
 
+test('Add Item suppression uses private transaction state and needs no custom Postgres settings', async () => {
+  const sql = await read('supabase/migrations/20261218090000_add_item_logging_shelves.sql');
+  assert.doesNotMatch(sql, /\b(?:current_setting|set_config)\s*\(|\bset\s+media_room\./i);
+  assert.match(sql, /primary key \(transaction_id, media_item_id\)/);
+  assert.match(sql, /revoke all on schema media_activity_private from public, anon, authenticated, service_role/);
+  assert.match(sql, /enable row level security/);
+  assert.match(sql, /ctx\.transaction_id = pg_current_xact_id_if_assigned\(\)\s+and ctx\.media_item_id = membership\.media_item_id and ctx\.shelf_id = membership\.shelf_id/);
+  assert.match(sql, /insert into media_activity_private\.add_item_context[\s\S]*created := public\.create_media_on_shelves[\s\S]*delete from media_activity_private\.add_item_context[\s\S]*created->>'replayed'/);
+});
+
 test('Add Item search caches queries and keeps same-numbered Film and TV matches separate', async (t) => {
   const { searchScreenTitles, loadScreenTitle } = await import('../src/media-write.js');
   const reads = [];
