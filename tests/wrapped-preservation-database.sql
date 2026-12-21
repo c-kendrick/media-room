@@ -47,10 +47,10 @@ begin
   select jsonb_build_object('collection_id', collection_id, 'library_id', library_id, 'type', 'film')
   into draft from public.shelves where id = primary_shelf;
 
-  public_item_id := (public.create_media_on_shelves(draft || '{"title":"Before midnight","year":2001,"runtime":99}',
-    array[primary_shelf], false)->>'id')::uuid;
-  hidden_item_id := (public.create_media_on_shelves(draft || '{"title":"Private at capture","year":2002}',
-    array[hidden_shelf], false)->>'id')::uuid;
+  public_item_id := (public.add_media_on_shelves(draft || '{"title":"Before midnight","year":2001,"runtime":99}',
+    array[primary_shelf], false, false)->>'id')::uuid;
+  hidden_item_id := (public.add_media_on_shelves(draft || '{"title":"Private at capture","year":2002}',
+    array[hidden_shelf], false, false)->>'id')::uuid;
   update public.media_items set star_rating = 4.5 where id = public_item_id;
   if public.load_wrapped_2026(club, false)->>'historical' is not null then raise exception 'Live edition was sealed early'; end if;
   if not exists (

@@ -121,6 +121,7 @@ declare
   created jsonb;
   item public.media_items;
   activity_kind text;
+  activity_request_id uuid;
 begin
   if not public.can_manage_collection(draft.collection_id) then
     raise insufficient_privilege using message = 'Collection access required.';
@@ -160,8 +161,15 @@ begin
   end;
   -- A non-null request ID marks explicit consumption and preserves a null date.
   -- Only the insertion branch can emit it, even if the same item UUID is retried.
+  activity_request_id := gen_random_uuid();
   perform public.append_media_activity(activity_kind, stamp, item, null, destination, destination_library,
-    null, jsonb_build_object('added_to_shelf_id', destination), item.logged_on, gen_random_uuid());
+    null, jsonb_build_object('added_to_shelf_id', destination), item.logged_on, activity_request_id);
+  if not exists (
+    select 1 from public.media_activity_events
+    where actor_id = auth.uid() and request_id = activity_request_id and media_item_id = item.id
+  ) then
+    raise check_violation using message = 'The consumption activity could not be recorded.';
+  end if;
   return created || jsonb_build_object('activity_logged', true);
 end;
 $$;

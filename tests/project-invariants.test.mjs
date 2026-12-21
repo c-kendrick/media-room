@@ -1559,7 +1559,7 @@ test('Add Item consumption uses the existing recording boundary, append function
   assert.match(sql, /public\.owns_active_collection\(draft\.collection_id\)/);
   assert.match(sql, /public\.preferred_media_activity_destination\(draft\)/);
   assert.match(sql, /created := public\.create_media_on_shelves[\s\S]*created->>'replayed'[\s\S]*perform public\.append_media_activity/);
-  assert.match(sql, /item\.logged_on, gen_random_uuid\(\)/);
+  assert.match(sql, /item\.logged_on, activity_request_id/);
   assert.doesNotMatch(sql, /create (?:or replace )?function public\.(?:media_activity_starts_at|log_media_item)\b/);
   assert.doesNotMatch(sql, /(?:update|delete from|truncate) public\.media_activity_events\b/);
 });
