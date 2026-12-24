@@ -4852,3 +4852,18 @@ test('Phase 3 SQL migration and seasonal Edge Functions preserve Wrapped invaria
   assert.match(features, /id: 'canonical_identity'[\s\S]*requires: 'canonical_titles'/);
   assert.match(supabaseData, /load_club_main_watchlist_context/);
 });
+
+test('Wrapped Archive lives in the signed-in Account menu instead of Home', async () => {
+  const app = await read('src/App.jsx');
+  const invite = await read('src/WrappedInvite.jsx');
+  const features = await read('src/feature-releases.js');
+
+  assert.doesNotMatch(invite, /WrappedArchiveInvite|data-wrapped-archive/);
+  assert.doesNotMatch(app, /WrappedArchiveInvite|onOpenWrappedArchive=\{!homeLoading/);
+  assert.match(app, /archiveAvailable = Boolean\(!tv && !sharedMode && selectedMainWatchlistClub && accessToken && archive\.available\)/);
+  assert.match(app, /active: openingHome \|\| accountOpen/);
+  assert.match(app, /<AccountDialog[\s\S]*?onOpenWrappedArchive=\{archiveAvailable \? \(\) => \{ setAccountOpen\(false\); openWrapped\(true\); \} : null\}/);
+  assert.match(app, /\{onOpenWrappedArchive && <Button onClick=\{onOpenWrappedArchive\}>Wrapped Archive<\/Button>\}/);
+  assert.match(app, /if \(wrappedArchive\) \{[\s\S]*?document\.querySelector\('\.account-button'\)/);
+  assert.match(features, /id: 'wrapped_archive'[\s\S]*from Account\./);
+});
