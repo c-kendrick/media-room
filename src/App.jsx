@@ -2411,10 +2411,10 @@ export default function App({ tv = false } = {}) {
       bypassCooldown: isAdmin,
     });
   };
-  const updateStarRatingSnapshots = (targetCollectionId, workKey, ratingForItem, persist = false, canonicalTitleId = null) => {
+  const updateStarRatingSnapshots = (targetCollectionId, workKey, ratingForItem, persist = false, canonicalTitleId = null, options = null) => {
     const isCurrent = dataRef.current?.collectionId === targetCollectionId;
     const current = isCurrent ? dataRef.current : snapshotCache.current.get(targetCollectionId);
-    const next = applyMatchingStarRating(current, targetCollectionId, workKey, ratingForItem, canonicalTitleId);
+    const next = applyMatchingStarRating(current, targetCollectionId, workKey, ratingForItem, canonicalTitleId, options);
     if (!next) return;
     if (isCurrent) {
       dataRef.current = next;
@@ -2533,11 +2533,17 @@ export default function App({ tv = false } = {}) {
     const workKey = mediaReactionIdentity(ratedItem);
     const canonicalTitleId = canonicalIdentityAvailable ? (ratedItem.canonical_title_id || null) : null;
     const targetCollectionId = previousData.collectionId;
-    const pendingKey = JSON.stringify([targetCollectionId, canonicalTitleId ? `canonical:${canonicalTitleId}` : workKey]);
+    const pendingKey = JSON.stringify([
+      targetCollectionId,
+      canonicalTitleId ? `canonical:${canonicalTitleId}` : (ratedItem.year == null ? `item:${databaseId}` : workKey),
+    ]);
     if (starRatingSaves.current.has(pendingKey)) return;
 
     const previousRatings = new Map(previousData.media.map((item) => [item.database_id, item.star_rating ?? null]));
-    const updateRating = (ratingForItem, persist) => updateStarRatingSnapshots(targetCollectionId, workKey, ratingForItem, persist, canonicalTitleId);
+    const ratingOptions = { targetItem: ratedItem, strictCanonical: canonicalIdentityAvailable };
+    const updateRating = (ratingForItem, persist, options = ratingOptions) => (
+      updateStarRatingSnapshots(targetCollectionId, workKey, ratingForItem, persist, canonicalTitleId, options)
+    );
     starRatingSaves.current.add(pendingKey);
     setPendingStarRatings(new Set(starRatingSaves.current));
     updateRating(() => starRating);
@@ -2546,7 +2552,15 @@ export default function App({ tv = false } = {}) {
         () => setMediaStarRating(accessToken, databaseId, starRating, canonicalIdentityPreview),
         () => triggerFightClubEasterEgg(ratedItem),
       );
-      updateRating(() => updated.star_rating, true);
+      if (Array.isArray(updated?.affected_item_ids)) {
+        updateRating(
+          (item) => (previousRatings.has(item.database_id) ? previousRatings.get(item.database_id) : item.star_rating),
+          false,
+        );
+        updateRating(() => updated.star_rating, true, { affectedItemIds: updated.affected_item_ids });
+      } else {
+        updateRating(() => updated.star_rating, true);
+      }
       await invalidateStarRatingCaches(previousData, ratedItem);
       if (Array.isArray(updated?.affected_library_ids)) {
         for (const libId of updated.affected_library_ids) {
@@ -2565,7 +2579,13 @@ export default function App({ tv = false } = {}) {
       setPendingStarRatings(new Set(starRatingSaves.current));
     }
   };
-  const isStarRatingPending = (item) => pendingStarRatings.size > 0 && (pendingStarRatings.has(JSON.stringify([data.collectionId, mediaReactionIdentity(item)])) || Boolean(item.canonical_title_id && pendingStarRatings.has(JSON.stringify([data.collectionId, `canonical:${item.canonical_title_id}`]))));
+  const isStarRatingPending = (item) => pendingStarRatings.size > 0 && (
+    pendingStarRatings.has(JSON.stringify([
+      data.collectionId,
+      item.year == null && !item.canonical_title_id ? `item:${item.database_id}` : mediaReactionIdentity(item),
+    ]))
+    || Boolean(item.canonical_title_id && pendingStarRatings.has(JSON.stringify([data.collectionId, `canonical:${item.canonical_title_id}`])))
+  );
   const saveReaction = async (item, kind, enabled) => {
     if (kind === 'like') {
       queueLove(item, enabled);

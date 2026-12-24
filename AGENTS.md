@@ -1,8 +1,8 @@
 # Critical Rules
 
 1. Agents are **NOT** to merge pull requests—only request that I merge them.
-2. Destructive SQL queries should be done only with my explicit permission.
-3. Non-destructive SQL queries may be done at will with no permission required.
+2. State-changing or destructive production SQL (migrations, DDL, `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`, stateful RPCs, flag transitions, backfill/refresh writes, or cron changes) requires my explicit permission.
+3. Read-only production SQL (`SELECT`, `EXPLAIN`, schema, and advisor inspection) may be run at will with no permission required. Isolated disposable test databases may run migrations and test writes freely.
 4. Implement the requested changes, then create a new draft pull request for me to review and merge manually. After providing a draft PR, assume it has been merged before any later request. For every later feature or fix, update the default branch, create a new branch, and open a new draft PR. Do not check the previous PR’s merge status, reuse its branch, push additional commits to it, or continue working from it unless I explicitly state that it has not been merged or ask you to add more work to that PR.
 5. GitHub authentication is expected to already work. Do not ask me to authenticate because gh auth status, a credential-helper lookup, keyring access, or another preliminary authentication check fails. Those failures are not evidence that publishing is unavailable. When the task requires publishing, attempt the actual configured Git push and PR-creation workflow first. Only ask me to authenticate if the required push or PR operation itself fails with a genuine authentication or permission error after using the repository’s existing configured access.
 

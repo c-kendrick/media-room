@@ -28,10 +28,15 @@ export default function HomeFeaturesDialog({ settings, club, accessToken, catalo
         const batch = await refreshShelfMatches(accessToken, club.id, { startedAt: refreshStart.current?.startedAt, afterKey });
         if (version !== refreshVersion.current) return;
         refreshStart.current = { clubId: club.id, startedAt: batch.startedAt };
-        afterKey = batch.afterKey;
-        checked += batch.checked;
+        checked += batch.checked || 0;
+        const failed = Number(batch.failed || 0);
         setStatus(checked + ' catalogue entries checked.');
-        if (batch.interrupted) throw new Error('TMDB is temporarily unavailable.');
+        if (batch.interrupted || failed > 0) {
+          throw new Error(batch.error || (batch.failureStage === 'tmdb_unavailable'
+            ? 'TMDB is temporarily unavailable.'
+            : 'Some shelf matches could not be synced.'));
+        }
+        afterKey = batch.afterKey ?? null;
         more = batch.more;
       } while (more);
       refreshStart.current = null;
