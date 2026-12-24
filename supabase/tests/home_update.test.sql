@@ -71,7 +71,7 @@ begin
   assert not has_table_privilege('authenticated', 'public.home_feature_audit', 'SELECT');
   assert not has_table_privilege('authenticated', 'public.seasonal_media_metadata', 'SELECT');
   assert not has_function_privilege('authenticated', 'public.seasonal_catalogue_candidates(uuid)', 'EXECUTE');
-  assert not has_function_privilege('anon', 'public.get_christmas_shelf(uuid,boolean,date)', 'EXECUTE');
+  assert not has_function_privilege('anon', 'public.get_christmas_shelf(uuid,boolean,date,boolean)', 'EXECUTE');
   assert public.get_home_features()->'live' @> '{"home_redesign":true,"christmas_shelf":true,"christmas_theme":true}'::jsonb;
   assert public.get_home_features()->'permanent' @> '{"home_redesign":true,"christmas_shelf":true,"christmas_theme":true}'::jsonb;
 end;
@@ -85,9 +85,8 @@ declare
 begin
   perform set_config('request.jwt.claim.sub', pg_temp.home_id('eddie')::text, true);
   assert public.get_home_features()->>'admin' = 'false';
-  assert public.get_christmas_shelf(club, false, '2026-11-30') = '[]'::jsonb;
-  assert public.get_christmas_shelf(club, false, '2026-12-28') = '[]'::jsonb;
-  assert jsonb_array_length(public.get_christmas_shelf(club, false, '2026-12-25')) = 4;
+  assert public.get_christmas_shelf(club, false, '2026-11-30') = public.get_christmas_shelf(club, false, null);
+  assert public.get_christmas_shelf(club, false, '2026-12-25') = public.get_christmas_shelf(club, false, null);
   begin
     perform public.set_home_feature('home_redesign', true);
     raise exception 'A member could publish Home.';

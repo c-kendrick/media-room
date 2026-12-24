@@ -578,6 +578,117 @@ select set_config('request.jwt.claim.sub', pg_temp.cid(4)::text, true);
 select public.set_feature_release('canonical_identity', 'disabled');
 reset role;
 
+-- Owner writes using the old RPC signature and REST must recover even with
+-- both flags disabled. A rollback clear only changes the selected legacy group.
+savepoint legacy_ratings_and_favourites;
+create temp table rollback_rating_events as
+select count(*) as total from public.media_activity_events
+where actor_id = pg_temp.cid(1) and activity_type in ('rating_added', 'rating_changed', 'rating_removed');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(4)::text, true);
+select public.set_feature_release('canonical_titles', 'disabled');
+select set_config('request.jwt.claim.sub', pg_temp.cid(1)::text, true);
+select public.set_media_star_rating(pg_temp.cid(101), 2.5);
+update public.media_items set star_rating = 1.5 where id = pg_temp.cid(102);
+reset role;
+do $$
+begin
+  if (select star_rating from media_catalogue.user_media_titles
+      where user_id = pg_temp.cid(1) and title_id = (select film_id from p3_titles)) is distinct from 1.5
+    or (select star_rating from public.media_items where id = pg_temp.cid(101)) is distinct from 2.5
+  then
+    raise exception 'Rollback REST write failed to update the resolved rating without changing legacy matching';
+  end if;
+end;
+$$;
+set local role authenticated;
+select public.set_media_star_rating(pg_temp.cid(101), null);
+select public.set_media_star_rating(pg_temp.cid(102), 1.5); -- Same legacy value, new shared value.
+select public.set_media_star_rating(pg_temp.cid(101), null); -- Same legacy value, explicit shared clear.
+select public.set_media_star_rating(pg_temp.cid(101), null); -- Retry is idempotent.
+select public.set_club_favourite(pg_temp.cid(10), pg_temp.cid(102), true);
+reset role;
+do $$
+begin
+  if not exists (select from media_catalogue.title_favourites
+      where user_id = pg_temp.cid(1) and title_id = (select film_id from p3_titles)
+        and preferred_media_item_id = pg_temp.cid(102))
+  then
+    raise exception 'Rollback did not update the preferred copy for the same favourite work';
+  end if;
+end;
+$$;
+
+set local role authenticated;
+select public.set_club_favourite(pg_temp.cid(10), pg_temp.cid(105), true);
+select public.set_club_favourite(pg_temp.cid(10), pg_temp.cid(105), true);
+reset role;
+select media_catalogue.reconcile_consumer_identities();
+select media_catalogue.reconcile_consumer_identities();
+do $$
+begin
+  if not exists (select from media_catalogue.title_favourites tf
+      join public.club_favourites cf using (user_id)
+      join media_catalogue.item_map im on im.item_id = cf.media_item_id
+      where tf.user_id = pg_temp.cid(1) and tf.title_id = im.title_id
+        and tf.preferred_media_item_id = pg_temp.cid(105) and cf.media_item_id = pg_temp.cid(105))
+    or not exists (select from media_catalogue.title_favourites
+      where user_id = pg_temp.cid(2) and preferred_media_item_id = pg_temp.cid(103))
+  then
+    raise exception 'Recovery lost the changed Favourite or altered another member''s choice';
+  end if;
+  if not exists (select from media_catalogue.user_media_titles
+      where user_id = pg_temp.cid(1) and title_id = (select film_id from p3_titles)
+        and rating_status = 'unrated' and star_rating is null)
+    or (select star_rating from media_catalogue.user_media_titles
+      where user_id = pg_temp.cid(2) and title_id = (select film_id from p3_titles)) is distinct from 5.0
+    or (select count(*) from public.media_activity_events
+      where actor_id = pg_temp.cid(1) and activity_type in ('rating_added', 'rating_changed', 'rating_removed'))
+      <> (select total + 3 from rollback_rating_events)
+  then
+    raise exception 'Recovery lost the shared clear, changed another owner, or duplicated activity';
+  end if;
+end;
+$$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(4)::text, true);
+select public.set_feature_release('canonical_titles', 'published');
+select public.set_feature_release('canonical_identity', 'published');
+select set_config('request.jwt.claim.sub', pg_temp.cid(1)::text, true);
+do $$
+declare
+  favourite_id text;
+begin
+  select f->'media'->>'id' into favourite_id
+  from jsonb_array_elements(public.get_club_favourites(pg_temp.cid(10), true)) f
+  where f->>'user_id' = pg_temp.cid(1)::text;
+  if favourite_id is distinct from pg_temp.cid(105)::text then
+    raise exception 'Reactivation reverted to the old favourite: %', favourite_id;
+  end if;
+
+  -- Binning the new preferred copy must not revive the old work.
+  update public.media_items set deleted_at = statement_timestamp() where id = pg_temp.cid(105);
+  select f->'media'->>'id' into favourite_id
+  from jsonb_array_elements(public.get_club_favourites(pg_temp.cid(10), true)) f
+  where f->>'user_id' = pg_temp.cid(1)::text;
+  if favourite_id is not null then
+    raise exception 'Binning the new favourite revived an unrelated work: %', favourite_id;
+  end if;
+end;
+$$;
+reset role;
+do $$
+begin
+  if exists (select from public.media_items item where item.id in (pg_temp.cid(101), pg_temp.cid(102))
+      and media_catalogue.resolve_effective_star_rating(item, true) is not null)
+  then
+    raise exception 'Reactivation restored an obsolete rating on a canonical copy';
+  end if;
+end;
+$$;
+rollback to legacy_ratings_and_favourites;
+
 -- Recovery is mandatory. A legacy work key alone cannot authorize cleanup.
 savepoint missing_source;
 update public.media_social_reaction_sources set media_item_id = null

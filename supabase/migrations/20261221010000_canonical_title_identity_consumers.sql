@@ -838,6 +838,25 @@ end;
 $$;
 
 -- 4. Personal stars: guards, direct legacy sync, canonical RPC, and conflict context.
+-- A rollback write is authoritative for its own resolved mapping. Keep legacy
+-- matching for item rows and leave unresolved rating conflicts for owner review.
+create function media_catalogue.mirror_legacy_star_rating(item public.media_items)
+returns void language sql volatile set search_path = '' as $$
+  update media_catalogue.user_media_titles personal
+  set star_rating = item.star_rating,
+      rating_status = case when item.star_rating is null then 'unrated' else 'consistent' end,
+      updated_at = statement_timestamp()
+  from media_catalogue.item_map mapped
+  join public.collections collection on collection.owner_id = mapped.user_id
+  where mapped.item_id = item.id
+    and collection.id = item.collection_id
+    and mapped.user_id = auth.uid()
+    and personal.user_id = mapped.user_id
+    and personal.title_id = mapped.title_id
+    and personal.rating_status <> 'conflict'
+    and personal.star_rating is distinct from item.star_rating;
+$$;
+
 create or replace function public.inherit_matching_star_rating()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
@@ -897,6 +916,7 @@ declare
   target_key text;
   current_rating numeric(2,1);
   mapped media_catalogue.item_map%rowtype;
+  identity_active boolean := public.feature_available('canonical_identity', false);
 begin
   if exists (
     select 1 from media_catalogue.rating_sync_context ctx
@@ -907,7 +927,7 @@ begin
   end if;
 
   -- Direct legacy REST update while canonical_identity is live: mirror canonically.
-  if tg_op = 'UPDATE' and public.feature_available('canonical_identity', false) then
+  if tg_op = 'UPDATE' and identity_active then
     select * into mapped from media_catalogue.item_map where item_id = new.id;
     if found then
       perform media_catalogue.apply_canonical_star_rating(mapped.user_id, mapped.title_id, new.star_rating, new, false);
@@ -930,6 +950,13 @@ begin
     and item.year is not distinct from new.year
     and public.media_reaction_work_key(item.type::text, item.title, item.year) = target_key
     and item.star_rating is distinct from current_rating;
+
+  if not identity_active and tg_op = 'UPDATE' and pg_trigger_depth() = 1
+    and old.collection_id = new.collection_id
+    and public.media_reaction_work_key(old.type::text, old.title, old.year) = target_key
+  then
+    perform media_catalogue.mirror_legacy_star_rating(new);
+  end if;
 
   return new;
 end;
@@ -973,18 +1000,24 @@ begin
     return media_catalogue.apply_canonical_star_rating(owner_id, resolved_title_id, rating_value, target, true);
   end if;
 
-  -- Legacy path (exact existing behavior).
+  -- Keep the legacy response and matching behavior during rollback.
   target_key := public.media_reaction_work_key(target.type::text, target.title, target.year);
   perform pg_advisory_xact_lock(hashtextextended(target.collection_id::text || ':' || target_key, 0));
 
   update public.media_items
   set star_rating = rating_value
   where id = target.id
-    and public.media_reaction_work_key(type::text, title, year) = target_key;
+    and collection_id = target.collection_id
+    and public.media_reaction_work_key(type::text, title, year) = target_key
+  returning * into target;
 
   if not found then
     raise exception 'The item changed. Reopen it and try again.';
   end if;
+
+  -- An explicit clear/edit can be unchanged on this copy after a write on a
+  -- differently named sibling. In that case the UPDATE trigger did not run.
+  perform media_catalogue.mirror_legacy_star_rating(target);
 
   return jsonb_build_object('star_rating', rating_value);
 end;
@@ -3036,14 +3069,20 @@ begin
   values (auth.uid(), selected.id)
   on conflict (user_id) do update set media_item_id = excluded.media_item_id;
 
-  if identity_active then
+  -- The legacy upsert locks this user's choice before we update its existing
+  -- private mirror. First-time legacy choices can still be seeded by rehearsal.
+  if identity_active or exists (
+    select 1 from media_catalogue.title_favourites where user_id = auth.uid()
+  ) then
     resolved_title := media_catalogue.resolve_or_provisional_title_id(selected);
     insert into media_catalogue.title_favourites (user_id, title_id, preferred_media_item_id, updated_at)
     values (auth.uid(), resolved_title, selected.id, statement_timestamp())
     on conflict (user_id) do update set
       title_id = excluded.title_id,
       preferred_media_item_id = excluded.preferred_media_item_id,
-      updated_at = statement_timestamp();
+      updated_at = excluded.updated_at
+    where (title_favourites.title_id, title_favourites.preferred_media_item_id)
+      is distinct from (excluded.title_id, excluded.preferred_media_item_id);
   end if;
 
   return media_catalogue.club_home_card_json(selected, catalogue_active, identity_active);

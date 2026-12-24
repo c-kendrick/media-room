@@ -9,7 +9,7 @@
 | 3. Identity | [#247](https://github.com/c-kendrick/media-room/issues/247), draft [#251](https://github.com/c-kendrick/media-room/pull/251) (includes preflight & reaction fix) | Every consumer passes old and new client checks, including rollback writes. |
 | 4. Release | [#248](https://github.com/c-kendrick/media-room/issues/248), rehearsal checks in [#251](https://github.com/c-kendrick/media-room/pull/251) | Complete archival, review, staging, recovery and approval gates before any production work. |
 
-The consolidated [#251](https://github.com/c-kendrick/media-room/pull/251) branch includes the **unreleased migration 71** rollback-reaction correction formerly in draft `#253` (and the preflight checks from `#252`). Rebuild disposable fixtures that ran an earlier revision of migration 71. If an environment already applied that version, stop and plan a separately reviewed forward migration. Never replay or rewrite an applied migration.
+The consolidated [#251](https://github.com/c-kendrick/media-room/pull/251) branch includes the **unreleased migration 71** rollback corrections for reactions, ratings and Club Favourites, plus the preflight checks from `#252`. Rebuild disposable fixtures that ran an earlier revision of migration 71. If an environment already applied that version, stop and plan a separately reviewed forward migration. Never replay or rewrite an applied migration.
 
 ## 1. Establish identity without changing existing entries
 
@@ -33,20 +33,26 @@ During rollback, a legacy unlike deleted the reaction and its source pointer. Th
 
 Matching requires the same user, kind, legacy key and source-resolved identity. Direct removal also checks the selected item's identity. No private row is inferred from title text alone. An absent source leaves the private reaction unchanged. Treat missing or conflicting evidence and pre-fix divergence as review items before reactivation. No historical deletion is reconstructed. The helper is private, invoker-only and covered by the catalogue privilege audit.
 
+### Star ratings and Club Favourites during rollback
+
+An explicit owner rating edit or clear updates the resolved personal rating for the selected entry's existing mapping. Legacy item rows continue to use legacy matching until identity is re-enabled. A no-op on a legacy copy can still change the shared rating if a differently named copy was edited during rollback. Unresolved rating conflicts stay available for explicit owner resolution, and the mirror creates no additional activity events.
+
+Changing a Club Favourite updates its existing private mirror with the selected work and preferred copy. A first-time legacy choice remains eligible for seeding. A repeat selection is idempotent. On reactivation the chosen work can fall back to a surviving copy of that work.
+
 ## 4. Collect release evidence
 
 Run the [isolated checks and ordered rollout](canonical-title-foundation.md#phase-4-verification-and-release-hold). The [consumer fixture](../../tests/canonical-title-consumers-database.sql) now runs recovery unconditionally. It covers missing evidence, a mirrored unlike, batch retry, re-add, unrelated rows, stamp removal and both request responses. It rolls back synthetic changes. The [operator rehearsal](../../supabase/operations/canonical-title-rehearsal.sql) separately checks exact protected rows and repeatability.
 
 | Evidence | Current status |
 | --- | --- |
-| PostgreSQL 17.12, commit tracking, 71 migrations, minimal Auth stubs | Ten SQL suites, expanded synthetic rehearsal, 28 Social and 21 enrichment pgTAP assertions passed locally. [home_update.test.sql](../../supabase/tests/home_update.test.sql) updated for permanently live Home/Christmas flags (SQL re-run pending). |
-| Full isolated Supabase | **Next stage.** Run updated `home_update.test.sql`, repeat pgTAP, and run GoTrue, PostgREST, authenticated UI and four Edge Functions with synthetic providers. Verify non-admin preview denial and service-only RPCs. |
-| Rollback recovery | Reaction/Priority Stamp rollback fix is in `#251`. **Next stage:** also fix rollback drift for `set_media_star_rating` and `set_club_favourite` in unreleased migration 71 and add recovery tests in [canonical-title-consumers-database.sql](../../tests/canonical-title-consumers-database.sql). |
+| Disposable PostgreSQL 17.12 with GoTrue, commit tracking and all 71 migrations | Ten SQL suites passed, including the Phase 4 rehearsal and rollback recovery. pgTAP passed 28 Social, 21 enrichment and 1 Home assertion. The Home check verifies permanently live flags, administrator-only date simulation and the migrated RPC signature. |
+| Isolated application and services | [Rollout issue #248](https://github.com/c-kendrick/media-room/issues/248) records GoTrue/PostgREST, role, browser and Edge Function smoke coverage and any remaining gaps. |
+| Rollback recovery | Migration 71 covers reactions, Priority Stamps, star ratings and Club Favourite changes. The [consumer fixture](../../tests/canonical-title-consumers-database.sql) covers rollback with both flags disabled, retries, legacy REST, reactivation and other members' state. |
 | Wrapped 2026 | **Sealed early** on 2026-12-24 19:56:01 AEDT (`08:56:01 UTC`, digest `d719584a…d6ed`, `117/117` journal entries, 1 club + 4 personal editions, cron unscheduled). See [evidence on #248](https://github.com/c-kendrick/media-room/issues/248#issuecomment-8027321867). Confirm archived replay in the app. |
 | Recovery and authorization | Pending next-stage fixes/checks above, independent review, authorized backup, proven restore, fresh staging with recent activity, exact comparisons, private conflict decisions and Kit's recorded go-live approval. |
 
 Keep evidence linked to the tested commit, environment, time and reviewer. Publish only synthetic examples and non-sensitive status. Preserve all 12 journaled tables, legacy replay helpers, historical payloads and the existing media item schema. Require RLS, no private policies or external grants, invoker-only private functions and no catalogue foreign keys to media items or activity events.
 
-**Next stage (before approval/rollout):** Fix star-rating and Club Favourite rollback drift in unreleased migration 71 on `#251`, add recovery assertions, run full isolated Supabase smoke checks (including updated `home_update.test.sql`), and record results on `#248`. Keep PRs `#250` and `#251` in draft — do not merge, deploy, apply production migrations, or flip production flags until Kit approves.
+Keep PRs `#250` and `#251` in draft until the verification and approval gates are met. Record rehearsal and smoke results on `#248` before rollout.
 
 After approval follow the [ordered rollout](canonical-title-foundation.md#required-order). Main pushes deploy Pages. Complete legacy reconciliation before managed writes, then reconcile consumers twice. Verify desktop, mobile, TV and available Android TV previews before staged activation. Publish titles before identity. Disable identity before titles on rollback. Compare mirrors and repeat recovery checks before reactivation. Keep both releases reversible through soak and require separate retirement approval.
