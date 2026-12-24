@@ -118,6 +118,49 @@ async function confidentPoster(item: MediaItem) {
   return uniqueUrls.length === 1 ? uniqueUrls[0] : null;
 }
 
+async function overlayEffectivePosters(client: SupabaseClient, items: MediaItem[], cataloguePreview: boolean): Promise<MediaItem[]> {
+  if (!items.length) return items;
+  const { data, error } = await client.rpc('load_effective_media_items', {
+    target_media_item_ids: items.map((item) => item.id),
+    catalogue_preview: cataloguePreview,
+  });
+  if (error) {
+    if (error.code === 'PGRST202') return items;
+    console.warn('Could not read effective poster metadata; using raw entry rows.', error.code);
+    return items;
+  }
+  if (!Array.isArray(data)) return items;
+  const byId = new Map(data.map((row: MediaItem) => [row.id, row]));
+  return items.map((item) => byId.has(item.id) ? { ...item, ...byId.get(item.id) } : item);
+}
+
+async function saveEnrichedPoster(client: SupabaseClient, itemId: string, posterUrl: string, cataloguePreview: boolean, onlyIfBlank = false) {
+  if (onlyIfBlank) {
+    const [effective] = await overlayEffectivePosters(client, [{ id: itemId } as MediaItem], cataloguePreview);
+    if (effective?.poster_url) return { error: null, updated: false, affected_item_ids: [], affected_library_ids: [] };
+  }
+  const { data, error } = await client.rpc('save_media_item_details', {
+    target_media_item_id: itemId,
+    changes: { poster_url: posterUrl },
+    catalogue_preview: cataloguePreview,
+  });
+  if (!error) {
+    return {
+      error: null,
+      updated: true,
+      affected_item_ids: Array.isArray(data?.affected_item_ids) ? data.affected_item_ids : [itemId],
+      affected_library_ids: Array.isArray(data?.affected_library_ids) ? data.affected_library_ids : [],
+    };
+  }
+  if (error.code !== 'PGRST202') return { error, updated: false, affected_item_ids: [], affected_library_ids: [] };
+  if (onlyIfBlank) {
+    const { data: updated, error: updateError } = await client.from('media_items').update({ poster_url: posterUrl }).eq('id', itemId).or('poster_url.is.null,poster_url.eq.').select('id');
+    return { error: updateError, updated: Boolean(!updateError && updated?.length), affected_item_ids: updated?.length ? [itemId] : [], affected_library_ids: [] };
+  }
+  const { error: updateError } = await client.from('media_items').update({ poster_url: posterUrl }).eq('id', itemId);
+  return { error: updateError, updated: !updateError, affected_item_ids: updateError ? [] : [itemId], affected_library_ids: [] };
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -127,6 +170,7 @@ Deno.serve(async (request) => {
     const { data: { user } } = await client.auth.getUser();
     if (!user) return json({ error: 'Session expired.' }, 401);
     const body = await request.json();
+    const cataloguePreview = body.catalogue_preview === true;
     const { data: profile } = await client.from('profiles').select('role,approved_at,deactivated_at').eq('id', user.id).single();
     if (body.draft !== undefined) {
       if (!profile?.approved_at || profile.deactivated_at) return json({ error: 'An approved account is required to enrich drafts.' }, 403);
@@ -147,7 +191,8 @@ Deno.serve(async (request) => {
       const { data: collectionItems, error: itemsError } = await itemQuery;
       if (itemsError) return json({ error: itemsError.message }, 400);
       const sectionTypes = body.enrich_section === 'screen' ? ['film', 'television'] : [body.enrich_section];
-      const targets = (collectionItems || []).filter((item: MediaItem) => !item.poster_url && sectionTypes.includes(item.type)).slice(0, 50);
+      const effectiveItems = await overlayEffectivePosters(client, (collectionItems || []) as MediaItem[], cataloguePreview);
+      const targets = effectiveItems.filter((item: MediaItem) => !item.poster_url && sectionTypes.includes(item.type)).slice(0, 50);
       if (targets.length) {
         const limited = await enforceRateLimit(client, 'poster-batch');
         if (limited) return limited;
@@ -163,8 +208,8 @@ Deno.serve(async (request) => {
         }));
         for (const { item, candidate } of matches) {
           if (!candidate) continue;
-          const { data: updated, error: updateError } = await client.from('media_items').update({ poster_url: candidate.poster_url }).eq('id', item.id).or('poster_url.is.null,poster_url.eq.').select('id');
-          if (!updateError && updated?.length) enriched += 1;
+          const saved = await saveEnrichedPoster(client, item.id, candidate.poster_url, cataloguePreview, true);
+          if (!saved.error && saved.updated) enriched += 1;
         }
       }
       return json({ enriched, reviewed: targets.length, unmatched: targets.length - enriched, warnings: [...warnings] });
@@ -174,12 +219,15 @@ Deno.serve(async (request) => {
     const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,contributor_id,contributed_to_shelf_id').eq('id', media_item_id).single();
     if (error || !item) return json({ error: 'Media item was not found.' }, 404);
     if (!await canEnrichMediaItem(client, item, user.id, isAdmin)) return json({ error: 'Only the collection owner, an administrator, or the active collaborator who added this item can enrich its poster.' }, 403);
+    const [effectiveItem] = await overlayEffectivePosters(client, [item as MediaItem], cataloguePreview);
     if (choose_url) {
-      const { error: updateError } = await client.from('media_items').update({ poster_url: choose_url }).eq('id', item.id);
-      return updateError ? json({ error: updateError.message }, 400) : json({ poster_url: choose_url, source: 'chosen' });
+      const saved = await saveEnrichedPoster(client, effectiveItem.id, choose_url, cataloguePreview, false);
+      return saved.error
+        ? json({ error: saved.error.message }, 400)
+        : json({ poster_url: choose_url, source: 'chosen', affected_item_ids: saved.affected_item_ids, affected_library_ids: saved.affected_library_ids });
     }
     const limited = await enforceRateLimit(client, 'poster-search');
     if (limited) return limited;
-    return json({ candidates: (await providerCandidates(item, query)).slice(0, 8) });
+    return json({ candidates: (await providerCandidates(effectiveItem, query)).slice(0, 8) });
   } catch (error) { return json({ error: error instanceof Error ? error.message : 'Poster enrichment failed.' }, 500); }
 });

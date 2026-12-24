@@ -53,6 +53,20 @@ async function selectMediaCards(parameters, options) {
   }
 }
 
+async function selectEffectiveMediaItems(mediaIds, fallbackParams, { fresh, accessToken, signal, cataloguePreview = false } = {}) {
+  if (!mediaIds.length) return [];
+  try {
+    const rows = await supabaseRpc('load_effective_media_items', {
+      target_media_item_ids: mediaIds,
+      ...(cataloguePreview ? { catalogue_preview: true } : {}),
+    }, { fresh, accessToken, signal });
+    if (Array.isArray(rows)) return rows;
+  } catch (error) {
+    if (error?.code !== 'PGRST202') throw error;
+  }
+  return selectMediaItems(fallbackParams, { fresh, accessToken, signal });
+}
+
 export function mapSnapshot(collection, shelves, mediaItems, memberships, interests = [], publicProfiles = [], reactions = [], loadedSections = null, libraries = [], selectedLibrary = null) {
   const membershipsByItem = new Map();
   const profileById = new Map(publicProfiles.map((profile) => [profile.id, profile]));
@@ -152,6 +166,7 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
         lists: membership.map((entry) => entry.shelf_id),
         list_positions: Object.fromEntries(membership.map((entry) => [entry.shelf_id, entry.position])),
         external_ids: item.external_ids,
+        ...(item.canonical_title_id ? { canonical_title_id: item.canonical_title_id } : {}),
         interests: interests.filter((entry) => entry.media_item_id === item.id).map((entry) => publicProfiles.find((profile) => profile.id === entry.user_id)).filter(Boolean),
         likes: workReactions.like,
         priorities: workReactions.priority,
@@ -247,7 +262,7 @@ export function mergeSectionSnapshot(current, sectionSnapshot) {
   const currentMediaById = new Map(current.media.map((row) => [row.database_id, row]));
   const nextSectionMedia = (sectionSnapshot.media || []).map((row) => {
     const previous = currentMediaById.get(row.database_id);
-    return previous?.details_loaded ? { ...row, notes: previous.notes, creator: previous.creator, director: previous.director, description: previous.description, genres: previous.genres, runtime: previous.runtime, external_ids: row.external_ids ?? previous.external_ids, details_loaded: true } : row;
+    return (!row.details_loaded && previous?.details_loaded) ? { ...row, notes: previous.notes, creator: previous.creator, director: previous.director, description: previous.description, genres: previous.genres, runtime: previous.runtime, external_ids: row.external_ids ?? previous.external_ids, details_loaded: true } : row;
   });
   const replacedShelfIds = new Set((current.mediaShelves || []).filter(replacesIncomingSection).map((shelf) => shelf.shelf_id));
   const retainedMedia = (current.media || []).filter((row) => !replacesIncomingSection(row)).map((row) => {
@@ -467,7 +482,12 @@ async function loadLibraryDirect(collection, library, options) {
   const linkedItems = linkedIds.length ? await selectMediaItems({
     id: 'in.(' + linkedIds.join(',') + ')', collection_id: 'eq.' + collection.id, type: mediaTypeFilter, deleted_at: 'is.null', order: 'created_at.asc',
   }, { fresh, accessToken }) : [];
-  const mediaItems = [...homeItems, ...linkedItems];
+  const rawMediaItems = [...homeItems, ...linkedItems];
+  const mediaItems = rawMediaItems.length ? await selectEffectiveMediaItems(
+    rawMediaItems.map((item) => item.id),
+    { id: 'in.(' + rawMediaItems.map((item) => item.id).join(',') + ')', collection_id: 'eq.' + collection.id, type: mediaTypeFilter, order: 'created_at.asc' },
+    { fresh, accessToken, cataloguePreview: options.cataloguePreview },
+  ) : [];
   const mediaIds = mediaItems.map((item) => item.id);
   const memberships = mediaIds.length ? await supabaseSelect(query('shelf_media_items', {
     media_item_id: 'in.(' + mediaIds.join(',') + ')',
@@ -494,10 +514,11 @@ async function loadLibraryDirect(collection, library, options) {
 
 // The library RPC includes the collection and library metadata. With a known
 // collection, the web can sometimes use that single response for startup.
-async function loadKnownLibrary({ collectionId, libraryId, section, fresh, accessToken }) {
+async function loadKnownLibrary({ collectionId, libraryId, section, fresh, accessToken, cataloguePreview = false }) {
   const payload = await supabaseRpc('load_collection_library', {
     target_collection_id: collectionId,
     target_library_id: libraryId,
+    ...(cataloguePreview ? { catalogue_preview: true } : {}),
   }, { fresh, accessToken });
   if (payload?.collection?.id !== collectionId || !payload.library
     || !Array.isArray(payload.libraries) || !Array.isArray(payload.shelves)
@@ -526,9 +547,9 @@ function mapLibraryPayload(collection, payload, libraries, chosenLibrary, sectio
   );
 }
 
-export async function loadCollectionFromSupabase({ collectionId, libraryId = null, section = 'screen', fresh = false, accessToken, preferLibraryRpc = false } = {}) {
+export async function loadCollectionFromSupabase({ collectionId, libraryId = null, section = 'screen', fresh = false, accessToken, preferLibraryRpc = false, cataloguePreview = false } = {}) {
   if (preferLibraryRpc && collectionId && (libraryId || section === 'screen')) {
-    const snapshot = await loadKnownLibrary({ collectionId, libraryId, section, fresh, accessToken }).catch(() => null);
+    const snapshot = await loadKnownLibrary({ collectionId, libraryId, section, fresh, accessToken, cataloguePreview }).catch(() => null);
     if (snapshot) return snapshot;
   }
   const collectionFilter = {
@@ -566,17 +587,19 @@ export async function loadCollectionFromSupabase({ collectionId, libraryId = nul
       payload = await supabaseRpc('load_collection_library', {
         target_collection_id: collection.id,
         target_library_id: chosenLibrary.id,
+        ...(cataloguePreview ? { catalogue_preview: true } : {}),
       }, { fresh, accessToken });
       if (payload?.libraries) libraries = payload.libraries.map(normalizeLibrary);
     } catch (error) {
       if (import.meta.env.DEV) console.warn('[Media Room] load_collection_library RPC failed; using the slower direct fallback.', error);
-      payload = await loadLibraryDirect(collection, chosenLibrary, { fresh, accessToken });
+      payload = await loadLibraryDirect(collection, chosenLibrary, { fresh, accessToken, cataloguePreview });
     }
   } else {
     try {
       payload = await supabaseRpc('load_collection_section', {
         target_collection_id: collection.id,
         target_section: section,
+        ...(cataloguePreview ? { catalogue_preview: true } : {}),
       }, { fresh, accessToken });
     } catch (error) {
       if (import.meta.env.DEV) console.warn('[Media Room] load_collection_section RPC failed; using the slower direct fallback.', error);
@@ -587,12 +610,33 @@ export async function loadCollectionFromSupabase({ collectionId, libraryId = nul
   return mapLibraryPayload(collection, payload, libraries, chosenLibrary, section);
 }
 
-export async function loadMediaDetails({ mediaItemId, fresh = false, accessToken } = {}) {
+export async function loadMediaDetails({ mediaItemId, fresh = false, accessToken, cataloguePreview = false } = {}) {
+  try {
+    const details = await supabaseRpc('load_effective_media_details', {
+      target_media_item_id: mediaItemId,
+      ...(cataloguePreview ? { catalogue_preview: true } : {}),
+    }, { fresh, accessToken });
+    if (details) return { ...details, details_loaded: true };
+    return null;
+  } catch (error) {
+    if (error?.code !== 'PGRST202') throw error;
+  }
   const rows = await selectWithOptionalColumn('media_items', { id: 'eq.' + mediaItemId, select: MEDIA_DETAIL_SELECT, limit: '1' }, 'external_ids', { fresh, accessToken });
   return rows[0] ? { ...rows[0], details_loaded: true } : null;
 }
 
-export async function loadSectionDetails({ collectionId, section, libraryId = null, fresh = false, accessToken } = {}) {
+export async function loadSectionDetails({ collectionId, section, libraryId = null, fresh = false, accessToken, cataloguePreview = false } = {}) {
+  try {
+    const rows = await supabaseRpc('load_effective_section_details', {
+      target_collection_id: collectionId,
+      target_section: libraryId ? null : section,
+      target_library_id: libraryId || null,
+      ...(cataloguePreview ? { catalogue_preview: true } : {}),
+    }, { fresh, accessToken });
+    if (Array.isArray(rows)) return rows;
+  } catch (error) {
+    if (error?.code !== 'PGRST202') throw error;
+  }
   return selectWithOptionalColumn('media_items', {
     collection_id: 'eq.' + collectionId,
     ...(libraryId ? { library_id: 'eq.' + libraryId } : { type: sectionMediaFilter(section) }),
@@ -649,7 +693,7 @@ async function loadMainWatchlistMirrors(collectionIds, options) {
   return { shelves, memberships };
 }
 
-export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken, ownerIds, signal } = {}) {
+export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken, ownerIds, cataloguePreview = false, signal } = {}) {
   const allowedOwnerIds = Array.isArray(ownerIds) ? new Set(ownerIds) : null;
   const scopedOwnerIds = allowedOwnerIds ? [...allowedOwnerIds] : null;
   const options = { fresh, accessToken, signal };
@@ -681,12 +725,12 @@ export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken
   const interestRows = allInterestRows
     .filter((interest) => scopedProfileIds.has(interest.user_id));
   const mediaIds = [...new Set([...memberships.map((membership) => membership.media_item_id), ...interestRows.map((interest) => interest.media_item_id)])];
-  const mediaItems = mediaIds.length ? await selectMediaItems({
+  const mediaItems = mediaIds.length ? await selectEffectiveMediaItems(mediaIds, {
     id: 'in.(' + mediaIds.join(',') + ')',
     collection_id: 'in.(' + collectionIds.join(',') + ')',
     deleted_at: 'is.null',
     order: 'created_at.asc',
-  }, options) : [];
+  }, { ...options, cataloguePreview }) : [];
   const shelfById = new Map(shelves.map((shelf) => [shelf.id, shelf]));
   const mediaById = new Map(mediaItems.map((item) => [item.id, item]));
   const mirroredMemberships = memberships.filter((membership) => {
