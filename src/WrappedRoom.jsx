@@ -434,7 +434,7 @@ export default function WrappedRoom({ club, viewerId, accessToken, preview, admi
     <div inert={Boolean(selection || detail)}>
       {view === 'archive' && <>
         <header className="wrapped-masthead">
-          <button data-wrapped-focus type="button" onClick={onClose}><ArrowLeft size={17} /> Home</button>
+          <button data-wrapped-focus type="button" onClick={onClose}><ArrowLeft size={17} /> Back</button>
           <span><b>Kit’s Media Room</b><span>{club.name}</span></span>
         </header>
         <div className="wrapped-inner wrapped-archive">

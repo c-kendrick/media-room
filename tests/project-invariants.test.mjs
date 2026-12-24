@@ -4857,6 +4857,7 @@ test('Wrapped Archive lives in the signed-in Account menu instead of Home', asyn
   const app = await read('src/App.jsx');
   const invite = await read('src/WrappedInvite.jsx');
   const features = await read('src/feature-releases.js');
+  const wrappedRoom = await read('src/WrappedRoom.jsx');
 
   assert.doesNotMatch(invite, /WrappedArchiveInvite|data-wrapped-archive/);
   assert.doesNotMatch(app, /WrappedArchiveInvite|onOpenWrappedArchive=\{!homeLoading/);
@@ -4866,4 +4867,32 @@ test('Wrapped Archive lives in the signed-in Account menu instead of Home', asyn
   assert.match(app, /\{onOpenWrappedArchive && <Button onClick=\{onOpenWrappedArchive\}>Wrapped Archive<\/Button>\}/);
   assert.match(app, /if \(wrappedArchive\) \{[\s\S]*?document\.querySelector\('\.account-button'\)/);
   assert.match(features, /id: 'wrapped_archive'[\s\S]*from Account\./);
+  assert.match(wrappedRoom, /view === 'archive'[\s\S]*?<ArrowLeft size=\{17\} \/> Back<\/button>/);
+});
+
+test('Provisional fallback, verified-only canonical_title_id, audited relink migration, and Shelf Matches backfill preserve security invariants', async () => {
+  const migration = await read('supabase/migrations/20261224010000_canonical_title_provisional_and_relink.sql');
+  const refreshShelf = await read('supabase/functions/refresh-shelf-matches/index.ts');
+  const app = await read('src/App.jsx');
+
+  assert.doesNotMatch(migration, /alter table public\.media_items/i);
+  assert.doesNotMatch(migration.replace(/--.*$/gm, ''), /wrapped_history\./i);
+  assert.match(migration, /'relink'/);
+  assert.match(migration, /reviewed_links_title_id_idx/);
+  assert.match(migration, /title_identities_title_media_type_idx/);
+  assert.match(migration, /user_media_titles_title_id_idx/);
+  assert.match(migration, /version_history_title_id_idx/);
+  assert.match(migration, /media_catalogue\.is_verified_title\(verified_title_id\)/);
+  assert.match(migration, /revoke all on all functions in schema media_catalogue from public, anon, authenticated, service_role;/i);
+  assert.match(migration, /revoke all on function public\.load_media_social\(uuid, boolean\) from public, anon;/i);
+  assert.match(migration, /grant execute on function public\.load_media_social\(uuid, boolean\) to authenticated;/i);
+  assert.match(migration, /revoke all on function public\.relink_provider_provisional_items\(public\.media_type, text, text, uuid, text, text\) from public, anon, authenticated;/i);
+  assert.match(migration, /grant execute on function public\.relink_provider_provisional_items\(public\.media_type, text, text, uuid, text, text\) to service_role;/i);
+  assert.match(migration, /relink_reviewed_provisional_items/);
+
+  assert.match(refreshShelf, /credits,' \+ tmdbShelfResponse/);
+  assert.match(refreshShelf, /ensure_provider_canonical_title/);
+  assert.match(refreshShelf, /relink_provider_provisional_items/);
+  assert.match(refreshShelf, /sync_seasonal_title_metadata/);
+  assert.match(app, /const titleSearchEnabled = Boolean\(accessToken && section === 'screen' && !importMode\);/);
 });

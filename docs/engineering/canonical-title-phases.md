@@ -1,17 +1,17 @@
 # Canonical titles across all four phases
 
-**Release on hold.** [Master #244](https://github.com/c-kendrick/media-room/issues/244) governs scope. [Rollout #248](https://github.com/c-kendrick/media-room/issues/248) records release decisions. A green isolated test does not authorize production changes.
+**Live (reversible soak).** [Master #244](https://github.com/c-kendrick/media-room/issues/244) governs scope. [Rollout #248](https://github.com/c-kendrick/media-room/issues/248) records release decisions and production verification. Both `canonical_titles` and `canonical_identity` remain reversible (`permanently_live = false`).
 
-The [Gemini handover](canonical-title-gemini-handover.md) defines the next update, including the Wrapped Archive move to Account and the remaining Supabase and merge steps.
+The [rollout record](canonical-title-gemini-handover.md) summarizes what shipped on 24 December 2026 and the post-rollout provisional fallback & TMDB relink update.
 
-| Phase | Review history | What must be true before advancing |
+| Phase | Review history | Status |
 | --- | --- | --- |
-| 1. Foundation | [#245](https://github.com/c-kendrick/media-room/pull/245) and [#249](https://github.com/c-kendrick/media-room/pull/249) merged | A disposable rehearsal preserves every legacy record and every placement. |
-| 2. Application | [#246](https://github.com/c-kendrick/media-room/issues/246), draft [#250](https://github.com/c-kendrick/media-room/pull/250) | Personal edits, enrichment, imports and sharing respect ownership and visibility. |
-| 3. Identity | [#247](https://github.com/c-kendrick/media-room/issues/247), draft [#251](https://github.com/c-kendrick/media-room/pull/251) (includes preflight & reaction fix) | Every consumer passes old and new client checks, including rollback writes. |
-| 4. Release | [#248](https://github.com/c-kendrick/media-room/issues/248), rehearsal checks in [#251](https://github.com/c-kendrick/media-room/pull/251) | Complete archival, review, staging, recovery and approval gates before any production work. |
+| 1. Foundation | [#245](https://github.com/c-kendrick/media-room/pull/245) and [#249](https://github.com/c-kendrick/media-room/pull/249) merged | Applied on `sswmltwdflqqspsokyrb` |
+| 2. Application | [#246](https://github.com/c-kendrick/media-room/issues/246), [#250](https://github.com/c-kendrick/media-room/pull/250) merged | `canonical_titles` published (`permanently_live = false`) |
+| 3. Identity | [#247](https://github.com/c-kendrick/media-room/issues/247), [#251](https://github.com/c-kendrick/media-room/pull/251) merged | `canonical_identity` published after provisional fallback migration (`permanently_live = false`) |
+| 4. Release | [#248](https://github.com/c-kendrick/media-room/issues/248), forward fix `20261224010000` | Live soak, TMDB backfill via **Shelf Matches**, and device smoke checks |
 
-The consolidated [#251](https://github.com/c-kendrick/media-room/pull/251) branch includes the **unreleased migration 71** rollback corrections for reactions, ratings and Club Favourites, plus the preflight checks from `#252`. Rebuild disposable fixtures that ran an earlier revision of migration 71. If an environment already applied that version, stop and plan a separately reviewed forward migration. Never replay or rewrite an applied migration.
+Forward migration [`20261224010000_canonical_title_provisional_and_relink.sql`](../../supabase/migrations/20261224010000_canonical_title_provisional_and_relink.sql) supersedes the original strict provisional isolation in `load_media_social` and `apply_canonical_star_rating` without rewriting applied migrations 69–71. Never replay or rewrite an applied migration.
 
 ## 1. Establish identity without changing existing entries
 

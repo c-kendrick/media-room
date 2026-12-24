@@ -5917,7 +5917,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     allowTmdbFallback: section === 'screen',
     includeViewerState: !fixedShelf,
   });
-  const titleSearchEnabled = Boolean((accessToken && section === 'screen' && !importMode) || (canonicalTitlesAvailable && accessToken && !importMode));
+  const titleSearchEnabled = Boolean(accessToken && section === 'screen' && !importMode);
   useEffect(() => {
     if (!importMode || !importInspection) return;
     const defaultSource = importInspection.has_canonical_defaults ? 'canonical_default' : 'source_snapshot';
