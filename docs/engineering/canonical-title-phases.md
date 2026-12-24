@@ -2,6 +2,8 @@
 
 **Release on hold.** [Master #244](https://github.com/c-kendrick/media-room/issues/244) governs scope. [Rollout #248](https://github.com/c-kendrick/media-room/issues/248) records release decisions. A green isolated test does not authorize production changes.
 
+The [Gemini handover](canonical-title-gemini-handover.md) defines the next update, including the Wrapped Archive move to Account and the remaining Supabase and merge steps.
+
 | Phase | Review history | What must be true before advancing |
 | --- | --- | --- |
 | 1. Foundation | [#245](https://github.com/c-kendrick/media-room/pull/245) and [#249](https://github.com/c-kendrick/media-room/pull/249) merged | A disposable rehearsal preserves every legacy record and every placement. |
@@ -48,7 +50,7 @@ Run the [isolated checks and ordered rollout](canonical-title-foundation.md#phas
 | Disposable PostgreSQL 17.12 with GoTrue, commit tracking and all 71 migrations | Ten SQL suites passed, including the Phase 4 rehearsal and rollback recovery. pgTAP passed 28 Social, 21 enrichment and 1 Home assertion. The Home check verifies permanently live flags, administrator-only date simulation and the migrated RPC signature. |
 | Isolated application and services | [Rollout issue #248](https://github.com/c-kendrick/media-room/issues/248) records GoTrue/PostgREST, role, browser and Edge Function smoke coverage and any remaining gaps. |
 | Rollback recovery | Migration 71 covers reactions, Priority Stamps, star ratings and Club Favourite changes. The [consumer fixture](../../tests/canonical-title-consumers-database.sql) covers rollback with both flags disabled, retries, legacy REST, reactivation and other members' state. |
-| Wrapped 2026 | **Sealed early** on 2026-12-24 19:56:01 AEDT (`08:56:01 UTC`, digest `d719584a…d6ed`, `117/117` journal entries, 1 club + 4 personal editions, cron unscheduled). See [evidence on #248](https://github.com/c-kendrick/media-room/issues/248#issuecomment-8027321867). Confirm archived replay in the app. |
+| Wrapped 2026 | **Confirmed by Kit.** Sealed on 2026-12-24 at 19:56:01 AEDT (`08:56:01 UTC`, digest `d719584a…d6ed`, `117/117` journal entries, 1 club + 4 personal editions, cron unscheduled). Move the archive button to Account in the next update. [Seal evidence](https://github.com/c-kendrick/media-room/issues/248#issuecomment-8027321867) |
 | Recovery and authorization | Pending next-stage fixes/checks above, independent review, authorized backup, proven restore, fresh staging with recent activity, exact comparisons, private conflict decisions and Kit's recorded go-live approval. |
 
 Keep evidence linked to the tested commit, environment, time and reviewer. Publish only synthetic examples and non-sensitive status. Preserve all 12 journaled tables, legacy replay helpers, historical payloads and the existing media item schema. Require RLS, no private policies or external grants, invoker-only private functions and no catalogue foreign keys to media items or activity events.
