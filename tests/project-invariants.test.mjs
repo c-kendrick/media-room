@@ -4071,7 +4071,7 @@ test('Home starts independent Watchlist reads before the mirrored shelf chain se
 
   const request = loadMainWatchlistFromSupabase({ accessToken: 'test-token', ownerIds: ['owner'], signal: controller.signal });
   assert.deepEqual(seen, ['collections', 'public_profiles', 'media_reactions', 'media_interest']);
-  collections.resolve(reply([{ id: 'collection', owner_id: 'owner', title: 'Owner’s Collection' }]));
+  collections.resolve(reply([{ id: 'collection', owner_id: 'owner', title: 'Ownerâ€™s Collection' }]));
   await Promise.race([request, membership.promise, new Promise((resolve) => setImmediate(resolve))]);
   assert.ok(seen.includes('shelf_media_items'), 'membership started while profiles were pending');
   profiles.resolve(reply([{ id: 'owner', display_name: 'Owner' }]));

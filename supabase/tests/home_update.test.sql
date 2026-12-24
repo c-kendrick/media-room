@@ -72,7 +72,8 @@ begin
   assert not has_table_privilege('authenticated', 'public.seasonal_media_metadata', 'SELECT');
   assert not has_function_privilege('authenticated', 'public.seasonal_catalogue_candidates(uuid)', 'EXECUTE');
   assert not has_function_privilege('anon', 'public.get_christmas_shelf(uuid,boolean,date)', 'EXECUTE');
-  assert public.get_home_features()->'live' = '{"home_redesign":false,"christmas_shelf":false,"christmas_theme":false}'::jsonb;
+  assert public.get_home_features()->'live' @> '{"home_redesign":true,"christmas_shelf":true,"christmas_theme":true}'::jsonb;
+  assert public.get_home_features()->'permanent' @> '{"home_redesign":true,"christmas_shelf":true,"christmas_theme":true}'::jsonb;
 end;
 $$;
 
@@ -84,7 +85,9 @@ declare
 begin
   perform set_config('request.jwt.claim.sub', pg_temp.home_id('eddie')::text, true);
   assert public.get_home_features()->>'admin' = 'false';
-  assert public.get_christmas_shelf(club, false, '2026-12-25') = '[]'::jsonb;
+  assert public.get_christmas_shelf(club, false, '2026-11-30') = '[]'::jsonb;
+  assert public.get_christmas_shelf(club, false, '2026-12-28') = '[]'::jsonb;
+  assert jsonb_array_length(public.get_christmas_shelf(club, false, '2026-12-25')) = 4;
   begin
     perform public.set_home_feature('home_redesign', true);
     raise exception 'A member could publish Home.';
@@ -118,7 +121,17 @@ begin
   end;
   begin
     perform public.set_home_feature('christmas_shelf', true);
-    raise exception 'The Christmas shelf could be published with Home disabled.';
+    raise exception 'A permanently integrated Christmas shelf could be modified.';
+  exception when check_violation then null;
+  end;
+  begin
+    perform public.set_home_feature('home_redesign', false);
+    raise exception 'A permanently integrated Home redesign could be disabled.';
+  exception when check_violation then null;
+  end;
+  begin
+    perform public.set_home_feature('christmas_theme', false);
+    raise exception 'A permanently integrated Christmas theme could be disabled.';
   exception when check_violation then null;
   end;
 
@@ -138,11 +151,6 @@ begin
   assert not exists (select 1 from public.christmas_metadata_batch(club) where work_key in ('film:tmdb:619', 'television:tmdb:619', 'film:tmdb:456'));
   assert exists (select 1 from public.christmas_metadata_batch(club) where work_key = 'film:tmdb:214');
 
-  assert public.set_home_feature('home_redesign', true)->'live'->>'home_redesign' = 'true';
-  assert public.set_home_feature('christmas_shelf', true)->'live'->>'christmas_shelf' = 'true';
-  assert public.set_home_feature('christmas_theme', true)->'live'->>'christmas_theme' = 'true';
-  perform public.set_home_feature('christmas_theme', true);
-
   perform set_config('request.jwt.claim.sub', pg_temp.home_id('outsider')::text, true);
   begin
     perform public.get_christmas_shelf(club, false, null);
@@ -153,24 +161,20 @@ begin
   if to_char(now() at time zone 'Australia/Sydney', 'MM-DD') between '12-01' and '12-27' then
     assert public.get_christmas_shelf(club, false, null) = shelf;
   else
-    assert public.get_christmas_shelf(club, false, '2026-12-25') = '[]'::jsonb;
+    assert public.get_christmas_shelf(club, false, null) = '[]'::jsonb;
   end if;
-
-  perform set_config('request.jwt.claim.sub', pg_temp.home_id('admin')::text, true);
-  assert public.set_home_feature('home_redesign', false)->'live'->>'christmas_shelf' = 'false';
-  perform public.set_home_feature('christmas_theme', false);
-  perform set_config('request.jwt.claim.sub', pg_temp.home_id('eddie')::text, true);
-  assert public.get_christmas_shelf(club, false, null) = '[]'::jsonb;
 end;
 $$;
 reset role;
 
 do $$
 begin
-  assert (select count(*) from public.home_feature_audit where actor_id = pg_temp.home_id('admin')) = 6;
+  assert (select count(*) from public.home_feature_audit where actor_id = pg_temp.home_id('admin')) = 0;
+  assert (select count(*) from public.home_feature_audit where actor_id = '00000000-0000-0000-0000-000000000000'::uuid
+    and feature_id in ('home_redesign', 'christmas_shelf', 'christmas_theme') and live and permanently_live) = 3;
   assert (select count(*) from public.media_items where notes = 'Private fixture note') = 11;
 end;
 $$;
 
-select 'ok 1 - Home release defaults, permissions, audit, Sydney dates and seasonal catalogue isolation';
+select 'ok 1 - Home permanent release protections, permissions, audit, Sydney dates and seasonal catalogue isolation';
 rollback;

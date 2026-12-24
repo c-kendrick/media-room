@@ -6,10 +6,10 @@
 | --- | --- | --- |
 | 1. Foundation | [#245](https://github.com/c-kendrick/media-room/pull/245) and [#249](https://github.com/c-kendrick/media-room/pull/249) merged | A disposable rehearsal preserves every legacy record and every placement. |
 | 2. Application | [#246](https://github.com/c-kendrick/media-room/issues/246), draft [#250](https://github.com/c-kendrick/media-room/pull/250) | Personal edits, enrichment, imports and sharing respect ownership and visibility. |
-| 3. Identity | [#247](https://github.com/c-kendrick/media-room/issues/247), draft [#251](https://github.com/c-kendrick/media-room/pull/251) | Every consumer passes old and new client checks, including rollback writes. |
-| 4. Release | [#248](https://github.com/c-kendrick/media-room/issues/248), draft [#252](https://github.com/c-kendrick/media-room/pull/252) and this follow-up | Complete archival, review, staging, recovery and approval gates before any production work. |
+| 3. Identity | [#247](https://github.com/c-kendrick/media-room/issues/247), draft [#251](https://github.com/c-kendrick/media-room/pull/251) (includes preflight & reaction fix) | Every consumer passes old and new client checks, including rollback writes. |
+| 4. Release | [#248](https://github.com/c-kendrick/media-room/issues/248), rehearsal checks in [#251](https://github.com/c-kendrick/media-room/pull/251) | Complete archival, review, staging, recovery and approval gates before any production work. |
 
-The follow-up revises **unreleased migration 71** on top of the preflight branch. Review the combined diff including this fix before selecting the SQL artifact. Integrate the correction into the reviewed Phase 3 candidate before rollout. An older checkout of #251 lacks it. Rebuild disposable fixtures that already ran the old 71. If an environment already applied that version, stop and plan a separately reviewed forward migration. Never replay or rewrite an applied migration.
+The consolidated [#251](https://github.com/c-kendrick/media-room/pull/251) branch includes the **unreleased migration 71** rollback-reaction correction formerly in draft `#253` (and the preflight checks from `#252`). Rebuild disposable fixtures that ran an earlier revision of migration 71. If an environment already applied that version, stop and plan a separately reviewed forward migration. Never replay or rewrite an applied migration.
 
 ## 1. Establish identity without changing existing entries
 
