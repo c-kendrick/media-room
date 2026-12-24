@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { processShelfMatchBatch } from '../_shared/refresh-shelf-matches-core.js';
+import { processShelfMatchBatch, resolveCanonicalSyncMode } from '../_shared/refresh-shelf-matches-core.js';
 import { loadTmdbJson, resolveTmdbId, type TmdbType } from '../_shared/tmdb-identity.ts';
 import { tmdbShelfClassification, tmdbShelfResponse } from '../_shared/tmdb-shelf-metadata.ts';
 import { tmdbItemFields, type TmdbItemDetails } from '../_shared/tmdb-title-search.ts';
@@ -89,12 +89,19 @@ Deno.serve(async (request) => {
   const checkedAt = new Date().toISOString();
   const service = createClient(url, serviceKey);
 
+  const { data: flagRows, error: flagError } = await service
+    .from('home_feature_flags')
+    .select('id')
+    .in('id', ['canonical_titles', 'canonical_identity']);
+  const syncMode = resolveCanonicalSyncMode(flagRows, flagError);
+
   const outcome = await processShelfMatchBatch({
     batch,
     clubId: body.clubId,
     actorId,
     checkedAt,
     startedAt,
+    allowLegacyOnly: syncMode.allowLegacyOnly,
     classifyCandidate: (item: Candidate, ts: string) => classify(item, apiKey, ts),
     // Never promote user-supplied fields into canonical defaults; only provider data is registered.
     ensureCanonicalTitle: (params: Record<string, unknown>) => service.rpc('ensure_provider_canonical_title', params),

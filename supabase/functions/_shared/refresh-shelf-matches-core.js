@@ -7,6 +7,25 @@ const FAILURE_MESSAGES = {
   legacy_save_failed: 'Some shelf matches could not be saved.',
 };
 
+const CANONICAL_FLAG_IDS = new Set(['canonical_titles', 'canonical_identity']);
+
+/**
+ * Determine whether a database is explicitly pre-canonical (legacy-only) based
+ * on `public.home_feature_flags`. Fails closed (canonical required) when flags
+ * cannot be read or when either canonical rollout flag is installed.
+ */
+export function resolveCanonicalSyncMode(flagRows, flagError = null) {
+  if (flagError || !Array.isArray(flagRows)) {
+    return { allowLegacyOnly: false, canonicalInstalled: true, reason: 'flags_unavailable' };
+  }
+  const canonicalInstalled = flagRows.some((row) => CANONICAL_FLAG_IDS.has(row?.id));
+  return {
+    allowLegacyOnly: !canonicalInstalled,
+    canonicalInstalled,
+    reason: canonicalInstalled ? 'canonical_installed' : 'legacy_only',
+  };
+}
+
 export async function processShelfMatchBatch({
   batch,
   clubId,
@@ -18,6 +37,7 @@ export async function processShelfMatchBatch({
   ensureCanonicalTitle,
   relinkProvisionalItems,
   syncSeasonalTitle,
+  allowLegacyOnly = false,
   chunkSize = 4,
 }) {
   const classified = [];
@@ -39,11 +59,13 @@ export async function processShelfMatchBatch({
   let registered = 0;
   let relinked = 0;
   let seasonalSynced = 0;
+  let legacyCompatibility = false;
   const failures = [];
   const completedKeys = [];
 
   for (const { kind, row, canonicalDefaults } of classified) {
     let titleId = null;
+    let rowLegacyFallback = false;
 
     if (row.tmdb_id) {
       const endpoint = kind === 'film' ? 'movie' : 'tv';
@@ -63,8 +85,16 @@ export async function processShelfMatchBatch({
       });
 
       if (ensureError) {
-        if (ensureError.code !== 'PGRST202') {
-          failures.push({ workKey: row.work_key, stage: 'ensure_canonical_failed', message: ensureError.message });
+        if (allowLegacyOnly && ensureError.code === 'PGRST202') {
+          rowLegacyFallback = true;
+          legacyCompatibility = true;
+        } else {
+          failures.push({
+            workKey: row.work_key,
+            stage: 'ensure_canonical_failed',
+            code: ensureError.code ?? null,
+            message: ensureError.message,
+          });
           continue;
         }
       } else if (typeof ensured?.title_id === 'string' && ensured.title_id) {
@@ -76,6 +106,8 @@ export async function processShelfMatchBatch({
       }
 
       if (titleId) {
+        // Once canonical registration succeeded, relink is strictly required
+        // (never mask PGRST202 / missing signature drift as compatibility success).
         const { data: relinkData, error: relinkError } = await relinkProvisionalItems({
           target_club_id: clubId,
           acting_user_id: actorId,
@@ -86,8 +118,13 @@ export async function processShelfMatchBatch({
           target_work_key: row.work_key,
           evidence_reference: sourceRef,
         });
-        if (relinkError && relinkError.code !== 'PGRST202') {
-          failures.push({ workKey: row.work_key, stage: 'relink_failed', message: relinkError.message });
+        if (relinkError) {
+          failures.push({
+            workKey: row.work_key,
+            stage: 'relink_failed',
+            code: relinkError.code ?? null,
+            message: relinkError.message,
+          });
           continue;
         }
         relinked += Number(relinkData?.relinked_items || 0);
@@ -101,16 +138,31 @@ export async function processShelfMatchBatch({
         metadata: row.shelf_metadata ?? null,
         checked_ts: row.shelf_checked_at ?? row.checked_at,
       });
-      if (syncError && syncError.code !== 'PGRST202') {
-        failures.push({ workKey: row.work_key, stage: 'seasonal_sync_failed', message: syncError.message });
-        continue;
+      if (syncError) {
+        if (rowLegacyFallback && allowLegacyOnly && syncError.code === 'PGRST202') {
+          legacyCompatibility = true;
+        } else {
+          failures.push({
+            workKey: row.work_key,
+            stage: 'seasonal_sync_failed',
+            code: syncError.code ?? null,
+            message: syncError.message,
+          });
+          continue;
+        }
+      } else {
+        seasonalSynced += 1;
       }
-      if (!syncError) seasonalSynced += 1;
     }
 
     const { error: saveError } = await saveLegacyRow(row);
     if (saveError) {
-      failures.push({ workKey: row.work_key, stage: 'legacy_save_failed', message: saveError.message });
+      failures.push({
+        workKey: row.work_key,
+        stage: 'legacy_save_failed',
+        code: saveError.code ?? null,
+        message: saveError.message,
+      });
       continue;
     }
 
@@ -130,6 +182,7 @@ export async function processShelfMatchBatch({
     registered,
     relinked,
     seasonalSynced,
+    legacyCompatibility,
     more: batch.length === 16 || failed > 0,
     interrupted: failed > 0,
     failureStage,

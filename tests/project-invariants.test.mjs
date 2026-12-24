@@ -7,7 +7,17 @@ import { buildWatchDemand, buildWatchGroupIdentities } from '../src/watch-demand
 import { attachViewerRatingsToSeasonalRows, matchHomeShelves } from '../src/home-shelf-matching.js';
 import { presentClubHome } from '../src/home-update.js';
 import { applyMatchingStarRating, matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from '../src/star-rating.js';
-import { processShelfMatchBatch } from '../supabase/functions/_shared/refresh-shelf-matches-core.js';
+import { processShelfMatchBatch, resolveCanonicalSyncMode } from '../supabase/functions/_shared/refresh-shelf-matches-core.js';
+import { processChristmasMetadataBatch } from '../supabase/functions/_shared/refresh-christmas-metadata-core.js';
+import {
+  clearShelfMatchResume,
+  clearShelfMatchResumeForUser,
+  formatShelfMatchResumeStatus,
+  readShelfMatchResume,
+  runShelfMatchRefresh,
+  shelfMatchResumeKey,
+  writeShelfMatchResume,
+} from '../src/shelf-match-refresh.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from '../src/shelf-membership.js';
 import { SECTION_NOTE_COLUMNS, SECTION_NOTE_DEFAULTS } from '../src/section-notes.js';
 import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from '../src/ownership-filter.js';
@@ -4849,7 +4859,7 @@ test('Phase 3 SQL migration and seasonal Edge Functions preserve Wrapped invaria
   assert.match(refreshShelf, /sync_seasonal_title_metadata/);
   assert.match(await read('supabase/functions/_shared/refresh-shelf-matches-core.js'), /PGRST202/);
   assert.match(refreshXmas, /sync_seasonal_title_metadata/);
-  assert.match(refreshXmas, /PGRST202/);
+  assert.match(await read('supabase/functions/_shared/refresh-christmas-metadata-core.js'), /PGRST202/);
   assert.match(features, /id: 'canonical_identity'[\s\S]*requires: 'canonical_titles'/);
   assert.match(supabaseData, /load_club_main_watchlist_context/);
 });
@@ -4988,7 +4998,117 @@ test('processShelfMatchBatch checkpoints rows only after canonical RPCs succeed 
   assert.equal(second.afterKey, 'title:bbb');
   assert.deepEqual([...saved].sort(), ['title:aaa', 'title:bbb']);
 
-  // PGRST202 compatibility fallback still saves legacy shelf metadata cleanly.
+  // Default canonical rollout mode MUST fail visibly on PGRST202 for any required canonical RPC
+  // and leave the row uncheckpointed and retryable.
+  for (const [label, overrides, expectedStage] of [
+    [
+      'missing ensure_provider_canonical_title',
+      { ensureCanonicalTitle: async () => ({ data: null, error: { code: 'PGRST202', message: 'missing ensure rpc' } }) },
+      'ensure_canonical_failed',
+    ],
+    [
+      'missing relink_provider_provisional_items',
+      { relinkProvisionalItems: async () => ({ data: null, error: { code: 'PGRST202', message: 'missing relink rpc' } }) },
+      'relink_failed',
+    ],
+    [
+      'missing sync_seasonal_title_metadata',
+      { syncSeasonalTitle: async () => ({ error: { code: 'PGRST202', message: 'missing seasonal rpc' } }) },
+      'seasonal_sync_failed',
+    ],
+  ]) {
+    const missingSaved = [];
+    const missingRes = await processShelfMatchBatch({
+      batch: [batch[0]],
+      clubId: 'club-1',
+      actorId: 'admin-1',
+      checkedAt,
+      startedAt,
+      classifyCandidate,
+      ensureCanonicalTitle: async () => ({ data: { title_id: 'title-1', created: false }, error: null }),
+      relinkProvisionalItems: async () => ({ data: { relinked_items: 0 }, error: null }),
+      syncSeasonalTitle: async () => ({ error: null }),
+      saveLegacyRow: async (row) => {
+        missingSaved.push(row.work_key);
+        return { error: null };
+      },
+      ...overrides,
+    });
+    assert.equal(missingRes.checked, 0, label);
+    assert.equal(missingRes.failed, 1, label);
+    assert.equal(missingRes.interrupted, true, label);
+    assert.equal(missingRes.more, true, label);
+    assert.equal(missingRes.failureStage, expectedStage, label);
+    assert.equal(missingRes.afterKey, null, label);
+    assert.equal(missingRes.legacyCompatibility, false, label);
+    assert.deepEqual(missingSaved, [], label);
+    assert.deepEqual(missingRes.failedWorkKeys, ['title:aaa'], label);
+  }
+
+  // Partial batch success when row 2 hits PGRST202: row 1 checkpoints once; retry skips row 1 and completes row 2 without duplicate relinks.
+  const partialSaved = new Set();
+  const partialRelinkCounts = new Map();
+  let missingSecondSync = true;
+  const partialFirst = await processShelfMatchBatch({
+    batch,
+    clubId: 'club-1',
+    actorId: 'admin-1',
+    checkedAt,
+    startedAt,
+    classifyCandidate,
+    ensureCanonicalTitle: async ({ provider_work_id }) => ({
+      data: { title_id: provider_work_id === '991230' ? 'title-1' : 'title-2', created: false },
+      error: null,
+    }),
+    relinkProvisionalItems: async ({ target_work_key }) => {
+      partialRelinkCounts.set(target_work_key, (partialRelinkCounts.get(target_work_key) || 0) + 1);
+      return { data: { relinked_items: partialRelinkCounts.get(target_work_key) === 1 ? 1 : 0 }, error: null };
+    },
+    syncSeasonalTitle: async ({ target_tmdb_id }) => {
+      if (target_tmdb_id === '991224' && missingSecondSync) {
+        missingSecondSync = false;
+        return { error: { code: 'PGRST202', message: 'missing seasonal rpc' } };
+      }
+      return { error: null };
+    },
+    saveLegacyRow: async (row) => {
+      partialSaved.add(row.work_key);
+      return { error: null };
+    },
+  });
+  assert.equal(partialFirst.checked, 1);
+  assert.equal(partialFirst.failed, 1);
+  assert.equal(partialFirst.interrupted, true);
+  assert.equal(partialFirst.failureStage, 'seasonal_sync_failed');
+  assert.equal(partialFirst.afterKey, null);
+  assert.deepEqual([...partialSaved], ['title:aaa']);
+
+  const partialRetry = await processShelfMatchBatch({
+    batch: batch.filter((entry) => !partialSaved.has(entry.work_key)),
+    clubId: 'club-1',
+    actorId: 'admin-1',
+    checkedAt: '2026-12-24T12:03:00.000Z',
+    startedAt,
+    classifyCandidate,
+    ensureCanonicalTitle: async () => ({ data: { title_id: 'title-2', created: false }, error: null }),
+    relinkProvisionalItems: async ({ target_work_key }) => {
+      partialRelinkCounts.set(target_work_key, (partialRelinkCounts.get(target_work_key) || 0) + 1);
+      return { data: { relinked_items: 0 }, error: null };
+    },
+    syncSeasonalTitle: async () => ({ error: null }),
+    saveLegacyRow: async (row) => {
+      partialSaved.add(row.work_key);
+      return { error: null };
+    },
+  });
+  assert.equal(partialRetry.checked, 1);
+  assert.equal(partialRetry.failed, 0);
+  assert.equal(partialRetry.relinked, 0);
+  assert.equal(partialRetry.interrupted, false);
+  assert.equal(partialRelinkCounts.get('title:aaa'), 1);
+  assert.deepEqual([...partialSaved].sort(), ['title:aaa', 'title:bbb']);
+
+  // Explicit legacy-only mode (pre-canonical DB confirmed via home_feature_flags) saves legacy metadata when all canonical RPCs return PGRST202.
   const legacySaved = [];
   const compat = await processShelfMatchBatch({
     batch: [batch[0]],
@@ -4996,6 +5116,7 @@ test('processShelfMatchBatch checkpoints rows only after canonical RPCs succeed 
     actorId: 'admin-1',
     checkedAt,
     startedAt,
+    allowLegacyOnly: true,
     classifyCandidate,
     ensureCanonicalTitle: async () => ({ data: null, error: { code: 'PGRST202', message: 'missing rpc' } }),
     relinkProvisionalItems: async () => ({ data: null, error: { code: 'PGRST202', message: 'missing rpc' } }),
@@ -5007,7 +5128,31 @@ test('processShelfMatchBatch checkpoints rows only after canonical RPCs succeed 
   });
   assert.equal(compat.checked, 1);
   assert.equal(compat.failed, 0);
+  assert.equal(compat.legacyCompatibility, true);
   assert.deepEqual(legacySaved, ['title:aaa']);
+
+  // Even when allowLegacyOnly is passed, a half-deployed canonical rollout (ensure succeeds, relink/sync PGRST202) MUST still fail visibly.
+  const partialLegacySaved = [];
+  const partialLegacy = await processShelfMatchBatch({
+    batch: [batch[0]],
+    clubId: 'club-1',
+    actorId: 'admin-1',
+    checkedAt,
+    startedAt,
+    allowLegacyOnly: true,
+    classifyCandidate,
+    ensureCanonicalTitle: async () => ({ data: { title_id: 'title-1', created: false }, error: null }),
+    relinkProvisionalItems: async () => ({ data: null, error: { code: 'PGRST202', message: 'missing 8-arg relink' } }),
+    syncSeasonalTitle: async () => ({ error: null }),
+    saveLegacyRow: async (row) => {
+      partialLegacySaved.push(row.work_key);
+      return { error: null };
+    },
+  });
+  assert.equal(partialLegacy.checked, 0);
+  assert.equal(partialLegacy.failed, 1);
+  assert.equal(partialLegacy.failureStage, 'relink_failed');
+  assert.deepEqual(partialLegacySaved, []);
 
   // TMDB classification rejection leaves remaining entries uncheckpointed and reports tmdb_unavailable.
   const tmdbFail = await processShelfMatchBatch({
@@ -5030,6 +5175,293 @@ test('processShelfMatchBatch checkpoints rows only after canonical RPCs succeed 
   assert.equal(tmdbFail.interrupted, true);
   assert.equal(tmdbFail.failureStage, 'tmdb_unavailable');
   assert.equal(tmdbFail.afterKey, null);
+});
+
+test('resolveCanonicalSyncMode and processChristmasMetadataBatch report missing canonical RPCs on canonical rollouts and preserve explicit legacy-only mode', async () => {
+  assert.deepEqual(resolveCanonicalSyncMode([{ id: 'canonical_titles' }]), {
+    allowLegacyOnly: false, canonicalInstalled: true, reason: 'canonical_installed',
+  });
+  assert.deepEqual(resolveCanonicalSyncMode([{ id: 'canonical_identity' }]), {
+    allowLegacyOnly: false, canonicalInstalled: true, reason: 'canonical_installed',
+  });
+  assert.deepEqual(resolveCanonicalSyncMode([]), {
+    allowLegacyOnly: true, canonicalInstalled: false, reason: 'legacy_only',
+  });
+  assert.deepEqual(resolveCanonicalSyncMode(null, { message: 'db error' }), {
+    allowLegacyOnly: false, canonicalInstalled: true, reason: 'flags_unavailable',
+  });
+
+  const checkedAt = '2026-12-24T12:00:00.000Z';
+  const batch = [
+    { work_key: 'film:tmdb:991230', kind: 'film', tmdb_id: '991230', title: 'Harbour Beacon', year: 2022 },
+    { work_key: 'television:tmdb:991231', kind: 'television', tmdb_id: '991231', title: 'Winter Harbour', year: 2021 },
+  ];
+  const classifyCandidate = async (item) => ({
+    kind: item.kind,
+    row: { work_key: item.work_key, tmdb_id: item.tmdb_id, christmas_match: true, checked_at: checkedAt },
+  });
+
+  // Canonical rollout (default): PGRST202 fails the row and leaves it uncheckpointed.
+  const canonicalSaved = [];
+  const missingRpc = await processChristmasMetadataBatch({
+    batch: [batch[0]],
+    checkedAt,
+    classifyCandidate,
+    syncSeasonalTitle: async () => ({ error: { code: 'PGRST202', message: 'missing seasonal rpc' } }),
+    saveLegacyRow: async (row) => {
+      canonicalSaved.push(row.work_key);
+      return { error: null };
+    },
+  });
+  assert.equal(missingRpc.checked, 0);
+  assert.equal(missingRpc.failed, 1);
+  assert.equal(missingRpc.interrupted, true);
+  assert.equal(missingRpc.more, true);
+  assert.equal(missingRpc.failureStage, 'seasonal_sync_failed');
+  assert.ok(missingRpc.error);
+  assert.deepEqual(canonicalSaved, []);
+
+  // Partial success + retry in Christmas Metadata: row 1 saves, row 2 fails PGRST202, retry completes row 2 cleanly.
+  const xmasSaved = new Set();
+  let failSecond = true;
+  const xmasFirst = await processChristmasMetadataBatch({
+    batch,
+    checkedAt,
+    classifyCandidate,
+    syncSeasonalTitle: async ({ target_work_key }) => {
+      if (target_work_key === 'television:tmdb:991231' && failSecond) {
+        failSecond = false;
+        return { error: { code: 'PGRST202', message: 'missing seasonal rpc' } };
+      }
+      return { error: null };
+    },
+    saveLegacyRow: async (row) => {
+      xmasSaved.add(row.work_key);
+      return { error: null };
+    },
+  });
+  assert.equal(xmasFirst.checked, 1);
+  assert.equal(xmasFirst.failed, 1);
+  assert.equal(xmasFirst.seasonalSynced, 1);
+  assert.equal(xmasFirst.interrupted, true);
+  assert.deepEqual([...xmasSaved], ['film:tmdb:991230']);
+
+  const xmasRetry = await processChristmasMetadataBatch({
+    batch: batch.filter((entry) => !xmasSaved.has(entry.work_key)),
+    checkedAt,
+    classifyCandidate,
+    syncSeasonalTitle: async () => ({ error: null }),
+    saveLegacyRow: async (row) => {
+      xmasSaved.add(row.work_key);
+      return { error: null };
+    },
+  });
+  assert.equal(xmasRetry.checked, 1);
+  assert.equal(xmasRetry.failed, 0);
+  assert.equal(xmasRetry.seasonalSynced, 1);
+  assert.equal(xmasRetry.interrupted, false);
+  assert.deepEqual([...xmasSaved].sort(), ['film:tmdb:991230', 'television:tmdb:991231']);
+
+  // Explicit legacy-only mode permits PGRST202 while still failing non-PGRST202 errors.
+  const xmasLegacySaved = [];
+  const xmasLegacy = await processChristmasMetadataBatch({
+    batch: [batch[0]],
+    checkedAt,
+    allowLegacyOnly: true,
+    classifyCandidate,
+    syncSeasonalTitle: async () => ({ error: { code: 'PGRST202', message: 'missing seasonal rpc' } }),
+    saveLegacyRow: async (row) => {
+      xmasLegacySaved.push(row.work_key);
+      return { error: null };
+    },
+  });
+  assert.equal(xmasLegacy.checked, 1);
+  assert.equal(xmasLegacy.failed, 0);
+  assert.equal(xmasLegacy.legacyCompatibility, true);
+  assert.deepEqual(xmasLegacySaved, ['film:tmdb:991230']);
+
+  const xmasLegacyHardFail = await processChristmasMetadataBatch({
+    batch: [batch[0]],
+    checkedAt,
+    allowLegacyOnly: true,
+    classifyCandidate,
+    syncSeasonalTitle: async () => ({ error: { code: '42501', message: 'permission denied' } }),
+    saveLegacyRow: async () => ({ error: null }),
+  });
+  assert.equal(xmasLegacyHardFail.checked, 0);
+  assert.equal(xmasLegacyHardFail.failed, 1);
+  assert.equal(xmasLegacyHardFail.failureStage, 'seasonal_sync_failed');
+});
+
+test('Shelf Matches resume state survives dialog close/reopen, isolates clubs and accounts, ties progress to checkpoints, and clears on completion', async () => {
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: (index) => [...map.keys()][index] ?? null,
+      getItem: (key) => (map.has(key) ? map.get(key) : null),
+      setItem: (key, value) => map.set(key, String(value)),
+      removeItem: (key) => map.delete(key),
+    };
+  };
+  const makeJwt = (payload) => `hdr.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+
+  const storage = makeStorage();
+  const tokenAdminA1 = makeJwt({ sub: 'admin-a', session_id: 'sess-1' });
+  const tokenAdminA2 = makeJwt({ sub: 'admin-a', session_id: 'sess-2' });
+  const tokenAdminB = makeJwt({ sub: 'admin-b', session_id: 'sess-9' });
+
+  const keyA1Club1 = shelfMatchResumeKey({ userId: 'admin-a', accessToken: tokenAdminA1, clubId: 'club-1' });
+  const keyA1Club2 = shelfMatchResumeKey({ userId: 'admin-a', accessToken: tokenAdminA1, clubId: 'club-2' });
+  const keyA2Club1 = shelfMatchResumeKey({ userId: 'admin-a', accessToken: tokenAdminA2, clubId: 'club-1' });
+  const keyBClub1 = shelfMatchResumeKey({ userId: 'admin-b', accessToken: tokenAdminB, clubId: 'club-1' });
+
+  assert.notEqual(keyA1Club1, keyA1Club2);
+  assert.notEqual(keyA1Club1, keyA2Club1);
+  assert.notEqual(keyA1Club1, keyBClub1);
+  assert.equal(shelfMatchResumeKey({ userId: null, accessToken: null, clubId: 'club-1' }), null);
+
+  // 1. Dialog closes after batch 1 completes (16 checkpoints, more: true): resume state persists.
+  let dialogOpen = true;
+  const calls = [];
+  const startedAt = '2026-12-24T10:00:00.000Z';
+  const statuses = [];
+  const firstRun = await runShelfMatchRefresh({
+    scopeKey: keyA1Club1,
+    clubId: 'club-1',
+    accessToken: tokenAdminA1,
+    storage,
+    isActive: () => dialogOpen,
+    onStatus: (text) => statuses.push(text),
+    now: () => Date.parse('2026-12-24T10:05:00.000Z'),
+    fetchBatch: async (_token, clubId, position) => {
+      calls.push({ clubId, ...position });
+      // User closes Account while batch 1 is in flight; batch 1 still saves 16 checkpoints server-side.
+      dialogOpen = false;
+      return { startedAt, checked: 16, failed: 0, more: true, interrupted: false, afterKey: 'film:tmdb:100' };
+    },
+  });
+  assert.equal(firstRun.completed, false);
+  assert.equal(firstRun.cancelled, true);
+  assert.equal(firstRun.checked, 16);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].startedAt, undefined);
+
+  // Reopening Account -> Shelf Matches for admin-a / club-1 sees persisted checkpoint count and resume prompt.
+  const reopened = readShelfMatchResume(keyA1Club1, storage, Date.parse('2026-12-24T10:06:00.000Z'));
+  assert.deepEqual(reopened, { startedAt, checked: 16, error: null });
+  assert.equal(
+    formatShelfMatchResumeStatus(reopened),
+    '16 catalogue entries checked. Select Refresh Shelf Matches to resume.',
+  );
+
+  // Switching to club-2 or admin-b or a fresh login session does NOT inherit club-1's resume state.
+  assert.equal(readShelfMatchResume(keyA1Club2, storage, Date.parse('2026-12-24T10:06:00.000Z')), null);
+  assert.equal(readShelfMatchResume(keyBClub1, storage, Date.parse('2026-12-24T10:06:00.000Z')), null);
+  assert.equal(readShelfMatchResume(keyA2Club1, storage, Date.parse('2026-12-24T10:06:00.000Z')), null);
+
+  // 2. Resume after reopen hits an interrupted batch with 2 checkpoints + 3 failures:
+  //    progress advances ONLY by the 2 confirmed checkpoints (16 -> 18), never counting failures.
+  const resumeStatuses = [];
+  const secondRun = await runShelfMatchRefresh({
+    scopeKey: keyA1Club1,
+    clubId: 'club-1',
+    accessToken: tokenAdminA1,
+    storage,
+    isActive: () => true,
+    onStatus: (text) => resumeStatuses.push(text),
+    now: () => Date.parse('2026-12-24T10:07:00.000Z'),
+    fetchBatch: async (_token, clubId, position) => {
+      calls.push({ clubId, ...position });
+      return {
+        startedAt,
+        checked: 2,
+        failed: 3,
+        more: true,
+        interrupted: true,
+        failureStage: 'seasonal_sync_failed',
+        error: 'Canonical seasonal metadata could not be synced for some entries.',
+        afterKey: null,
+      };
+    },
+  });
+  assert.equal(calls[1].startedAt, startedAt);
+  assert.equal(calls[1].afterKey, null);
+  assert.equal(secondRun.completed, false);
+  assert.equal(secondRun.checked, 18);
+  assert.equal(resumeStatuses[0], '16 catalogue entries checked. Resuming…');
+  assert.match(resumeStatuses.at(-1), /^18 catalogue entries checked\. Canonical seasonal metadata could not be synced/);
+  assert.deepEqual(readShelfMatchResume(keyA1Club1, storage, Date.parse('2026-12-24T10:08:00.000Z')), {
+    startedAt,
+    checked: 18,
+    error: 'Canonical seasonal metadata could not be synced for some entries.',
+  });
+
+  // 3. Final resume completes remaining 3 checkpoints -> clears stored resume state.
+  const finalStatuses = [];
+  const thirdRun = await runShelfMatchRefresh({
+    scopeKey: keyA1Club1,
+    clubId: 'club-1',
+    accessToken: tokenAdminA1,
+    storage,
+    isActive: () => true,
+    onStatus: (text) => finalStatuses.push(text),
+    now: () => Date.parse('2026-12-24T10:09:00.000Z'),
+    fetchBatch: async (_token, clubId, position) => {
+      calls.push({ clubId, ...position });
+      return { startedAt, checked: 3, failed: 0, more: false, interrupted: false, afterKey: 'title:zzz' };
+    },
+  });
+  assert.equal(calls[2].startedAt, startedAt);
+  assert.equal(calls[2].afterKey, null);
+  assert.equal(thirdRun.completed, true);
+  assert.equal(thirdRun.checked, 21);
+  assert.equal(finalStatuses.at(-1), '21 catalogue entries checked. Matches are ready.');
+  assert.equal(readShelfMatchResume(keyA1Club1, storage, Date.parse('2026-12-24T10:10:00.000Z')), null);
+
+  // 4. Starting again after a completed run begins a fresh pass (startedAt: undefined).
+  const freshCalls = [];
+  const freshRun = await runShelfMatchRefresh({
+    scopeKey: keyA1Club1,
+    clubId: 'club-1',
+    accessToken: tokenAdminA1,
+    storage,
+    isActive: () => true,
+    now: () => Date.parse('2026-12-24T10:11:00.000Z'),
+    fetchBatch: async (_token, clubId, position) => {
+      freshCalls.push({ clubId, ...position });
+      return { startedAt: '2026-12-24T10:11:00.000Z', checked: 0, failed: 0, more: false, interrupted: false };
+    },
+  });
+  assert.equal(freshCalls[0].startedAt, undefined);
+  assert.equal(freshRun.completed, true);
+  assert.equal(freshRun.status, 'Shelf matches are up to date.');
+
+  // 5. Sign-out clears all clubs for the signing-out admin without touching another admin,
+  //    and blocks an in-flight batch from re-persisting stale state after sign-out.
+  writeShelfMatchResume(keyA1Club2, { startedAt, checked: 4, error: null }, storage);
+  writeShelfMatchResume(keyBClub1, { startedAt, checked: 7, error: null }, storage);
+  let resolveInFlight;
+  const inFlightPromise = runShelfMatchRefresh({
+    scopeKey: keyA1Club1,
+    clubId: 'club-1',
+    accessToken: tokenAdminA1,
+    storage,
+    isActive: () => false,
+    now: () => Date.parse('2026-12-24T10:12:00.000Z'),
+    fetchBatch: () => new Promise((resolve) => { resolveInFlight = resolve; }),
+  });
+  clearShelfMatchResumeForUser('admin-a', storage);
+  resolveInFlight({ startedAt, checked: 5, failed: 0, more: true, interrupted: false });
+  await inFlightPromise;
+  assert.equal(readShelfMatchResume(keyA1Club1, storage, Date.parse('2026-12-24T10:13:00.000Z')), null);
+  assert.equal(readShelfMatchResume(keyA1Club2, storage, Date.parse('2026-12-24T10:13:00.000Z')), null);
+  assert.equal(readShelfMatchResume(keyBClub1, storage, Date.parse('2026-12-24T10:13:00.000Z'))?.checked, 7);
+
+  // 6. Future startedAt or corrupted storage values are discarded cleanly.
+  writeShelfMatchResume(keyBClub1, { startedAt: '2099-01-01T00:00:00.000Z', checked: 9, error: null }, storage);
+  assert.equal(readShelfMatchResume(keyBClub1, storage, Date.parse('2026-12-24T10:14:00.000Z')), null);
+  clearShelfMatchResume(keyBClub1, storage);
 });
 
 test('applyMatchingStarRating strictCanonical isolates yearless duplicates, provider conflicts, and director mismatches', () => {
@@ -5076,11 +5508,15 @@ test('applyMatchingStarRating strictCanonical isolates yearless duplicates, prov
   assert.equal(reconciled.media[6].star_rating, 3.5);
 });
 
-test('Hardening migration 20261224020000 and refresh clients uphold relink, scoping, retry, and security_invoker invariants', async () => {
+test('Hardening migration 20261224020000, attribution migration 20261224030000, and refresh clients uphold relink, scoping, retry, attribution, and security_invoker invariants', async () => {
   const migration = await read('supabase/migrations/20261224020000_canonical_title_relink_refresh_hardening.sql');
+  const attributionMigration = await read('supabase/migrations/20261224030000_canonical_relink_actor_attribution.sql');
   const refreshShelf = await read('supabase/functions/refresh-shelf-matches/index.ts');
   const refreshXmas = await read('supabase/functions/refresh-christmas-metadata/index.ts');
+  const refreshXmasCore = await read('supabase/functions/_shared/refresh-christmas-metadata-core.js');
   const dialog = await read('src/HomeFeaturesDialog.jsx');
+  const refreshRunner = await read('src/shelf-match-refresh.js');
+  const appSource = await read('src/App.jsx');
   const agents = await read('AGENTS.md');
   const depsDoc = await read('docs/engineering/canonical-title-dependencies.md');
 
@@ -5099,10 +5535,28 @@ test('Hardening migration 20261224020000 and refresh clients uphold relink, scop
   assert.match(migration, /public_profile_directory/);
   assert.match(migration, /revoke all on all functions in schema media_catalogue from public, anon, authenticated, service_role;/i);
 
+  assert.doesNotMatch(attributionMigration, /alter table public\.media_items/i);
+  assert.doesNotMatch(attributionMigration.replace(/--.*$/gm, ''), /wrapped_history\./i);
+  assert.doesNotMatch(attributionMigration.replace(/--.*$/gm, ''), /update\s+media_catalogue\.version_history/i);
+  assert.match(attributionMigration, /drop function if exists media_catalogue\.relink_reviewed_provisional_items\(uuid\[\]\);/i);
+  assert.match(attributionMigration, /acting_user_id uuid default null/i);
+  assert.match(attributionMigration, /grp\.user_id, grp\.target_title_id, acting_user_id, 'relink'/);
+  assert.match(attributionMigration, /return media_catalogue\.relink_reviewed_provisional_items\(matched_ids, acting_user_id\);/);
+  assert.match(attributionMigration, /revoke all on function public\.relink_provider_provisional_items\(uuid, uuid, public\.media_type, text, text, uuid, text, text\) from public, anon, authenticated;/i);
+  assert.match(attributionMigration, /grant execute on function public\.relink_provider_provisional_items\(uuid, uuid, public\.media_type, text, text, uuid, text, text\) to service_role;/i);
+  assert.match(attributionMigration, /revoke all on all functions in schema media_catalogue from public, anon, authenticated, service_role;/i);
+
   assert.match(refreshShelf, /processShelfMatchBatch/);
+  assert.match(refreshShelf, /resolveCanonicalSyncMode/);
   assert.match(refreshShelf, /client\.auth\.getUser\(\)/);
-  assert.match(refreshXmas, /`\$\{kind\}:tmdb:\$\{row\.tmdb_id\}`/);
-  assert.match(dialog, /batch\.interrupted \|\| failed > 0/);
+  assert.match(refreshXmas, /processChristmasMetadataBatch/);
+  assert.match(refreshXmas, /resolveCanonicalSyncMode/);
+  assert.match(refreshXmasCore, /`\$\{kind\}:tmdb:\$\{row\.tmdb_id\}`/);
+  assert.match(dialog, /runShelfMatchRefresh/);
+  assert.match(dialog, /shelfMatchResumeKey/);
+  assert.match(refreshRunner, /batch\?\.interrupted \|\| failed > 0/);
+  assert.match(appSource, /clearShelfMatchResumeForUser\(viewerId\)/);
+  assert.match(appSource, /accountId=\{viewerId\}/);
   assert.match(agents, /State-changing or destructive production SQL/);
   assert.doesNotMatch(depsDoc, /load_media_social` dual-write/);
   assert.match(depsDoc, /load_media_social` is read-only/);

@@ -101,6 +101,22 @@ begin
     raise exception 'public.public_profiles must enable security_invoker = true';
   end if;
 
+  if exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'media_catalogue' and p.proname = 'relink_reviewed_provisional_items'
+      and pg_get_function_identity_arguments(p.oid) = 'target_item_ids uuid[]'
+  ) then
+    raise exception 'Legacy 1-arg media_catalogue.relink_reviewed_provisional_items overload must be dropped';
+  end if;
+
+  if not exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'media_catalogue' and p.proname = 'relink_reviewed_provisional_items'
+      and pg_get_function_identity_arguments(p.oid) = 'target_item_ids uuid[], acting_user_id uuid'
+  ) then
+    raise exception 'Forward migration 20261224030000 (2-arg relink_reviewed_provisional_items) is required before running this suite.';
+  end if;
+
   if has_table_privilege('anon', 'public.public_profile_directory', 'INSERT,UPDATE,DELETE')
     or has_table_privilege('authenticated', 'public.public_profile_directory', 'INSERT,UPDATE,DELETE')
     or has_table_privilege('anon', 'public.public_profiles', 'INSERT,UPDATE,DELETE')
@@ -682,9 +698,9 @@ begin
 
   select count(*) into hist_count
   from media_catalogue.version_history
-  where title_id = v_film_id and action = 'relink';
+  where title_id = v_film_id and action = 'relink' and actor_id is null;
   if hist_count <> 2 then
-    raise exception 'Expected 2 relink version_history rows (owner + peer), got %', hist_count;
+    raise exception 'Expected 2 system relink version_history rows with actor_id IS NULL (owner + peer), got %', hist_count;
   end if;
 
   select title_id into migrated_fav from media_catalogue.title_favourites where user_id = pg_temp.pid(1);
@@ -773,7 +789,8 @@ $$;
 
 reset role;
 
--- 7. Club-scoped, active-only, corroborated provider relink (Set B) & authorization checks.
+-- 7. Club-scoped, active-only, corroborated provider relink (Set B), authorization checks,
+--    and verified initiating-admin attribution in version_history.actor_id.
 set local role service_role;
 
 do $$
@@ -821,7 +838,7 @@ begin
     raise exception 'Expected exactly 1 relinked item (203 via alt title + poster), got %', res2;
   end if;
 
-  -- Retry is strictly idempotent.
+  -- Retry is strictly idempotent (zero duplicate relinks or audit rows).
   res_retry := public.relink_provider_provisional_items(v_club, pg_temp.pid(3), 'film', 'tmdb', '991230', v_prov, v_key, 'tmdb:movie:991230');
   if (res_retry->>'relinked_items')::int <> 0 then
     raise exception 'Expected 0 on provider relink retry, got %', res_retry;
@@ -837,12 +854,19 @@ $$;
 
 reset role;
 
--- Assert exact Set B outcomes in item_map.
+-- Assert exact Set B outcomes in item_map, provider actor_id attribution,
+-- preservation of prior system relink rows (actor_id IS NULL), and explicit-actor reviewed relink.
 do $$
 declare
+  v_film_id uuid := (select verified_film_id from relink_ids);
   v_prov uuid := (select prov_film_id from relink_ids);
   bad_relinked int;
   good_relinked int;
+  provider_attributed int;
+  provider_total int;
+  prior_system_null int;
+  manual_res jsonb;
+  manual_attributed int;
 begin
   select count(*) into good_relinked
   from media_catalogue.item_map
@@ -854,6 +878,36 @@ begin
     and title_id = v_prov;
   if good_relinked <> 3 or bad_relinked <> 0 then
     raise exception 'Provider relink scope/evidence assertion failed: good=%, bad=%', good_relinked, bad_relinked;
+  end if;
+
+  select count(*), count(*) filter (where actor_id = pg_temp.pid(3))
+  into provider_total, provider_attributed
+  from media_catalogue.version_history
+  where title_id = v_prov and action = 'relink';
+  if provider_total <> 2 or provider_attributed <> 2 then
+    raise exception 'Expected 2 provider relink audit rows attributed to admin pid(3), got total=%, attributed=%', provider_total, provider_attributed;
+  end if;
+
+  select count(*) into prior_system_null
+  from media_catalogue.version_history
+  where title_id = v_film_id and action = 'relink' and actor_id is null;
+  if prior_system_null <> 2 then
+    raise exception 'Prior system relink audit rows were altered or lost NULL actor_id: %', prior_system_null;
+  end if;
+
+  -- Explicit operator reviewed relink records the supplied actor_id without altering prior rows.
+  insert into media_catalogue.reviewed_links (item_id, title_id, expected_evidence, evidence_ref)
+  select le.item_id, v_prov, le.identity_evidence, 'manual-review:207'
+  from media_catalogue.legacy_evidence le
+  where le.item_id = pg_temp.pid(207)
+  on conflict (item_id) do nothing;
+
+  manual_res := media_catalogue.relink_reviewed_provisional_items(array[pg_temp.pid(207)], pg_temp.pid(3));
+  select count(*) into manual_attributed
+  from media_catalogue.version_history
+  where title_id = v_prov and action = 'relink' and source_item_id = pg_temp.pid(207) and actor_id = pg_temp.pid(3);
+  if (manual_res->>'relinked_items')::int <> 1 or manual_attributed <> 1 then
+    raise exception 'Explicit operator relink attribution failed: res=%, attributed=%', manual_res, manual_attributed;
   end if;
 end;
 $$;
