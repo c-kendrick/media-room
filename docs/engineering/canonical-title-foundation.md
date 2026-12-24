@@ -2,6 +2,8 @@
 
 **Status** — The Phase 1 foundation is in the default branch through [PR #245](https://github.com/c-kendrick/media-room/pull/245). The [foundation migration](../../supabase/migrations/20261219010000_canonical_title_foundation.sql) installs the private schema without running a backfill. Phase 2 application integration for [issue #246](https://github.com/c-kendrick/media-room/issues/246) is on branch `feat/canonical-titles-app-integration` ([draft PR #250](https://github.com/c-kendrick/media-room/pull/250)) via the [app integration migration](../../supabase/migrations/20261220010000_canonical_title_app_integration.sql), gated behind the disabled `canonical_titles` feature flag. Phase 3 identity consumer migration for [issue #247](https://github.com/c-kendrick/media-room/issues/247) is stacked on `feat/canonical-titles-app-integration` on branch `feat/canonical-titles-identity-migration` via the [identity consumer migration](../../supabase/migrations/20261221010000_canonical_title_identity_consumers.sql), gated behind the disabled dependent `canonical_identity` flag (`requires = 'canonical_titles'`). Production rollout waits for verified Wrapped 2026 archival and Kit's explicit approval. The [dependency inventory](canonical-title-dependencies.md) traces the existing contracts and consumers.
 
+See the [four-phase implementation and recovery guide](canonical-title-phases.md) for the current review sequence and evidence.
+
 ## Implementation issues and handoff
 
 | Phase | GitHub tracking |
@@ -120,13 +122,13 @@ The [Phase 3 migration](../../supabase/migrations/20261221010000_canonical_title
 
 On 24 December 2026, main was at `0082183`, [draft #250](https://github.com/c-kendrick/media-room/pull/250) at `9e63c5b` and [stacked draft #251](https://github.com/c-kendrick/media-room/pull/251) at `6228855`. Neither draft had submitted reviews. Track the [handover and release evidence](https://github.com/c-kendrick/media-room/issues/248#issuecomment-8024582520) privately where sensitive. Publish only synthetic examples and non-sensitive status.
 
-**Recovery blocker.** With identity disabled, removing an existing Like deletes its legacy row. Consumer reconciliation iterates surviving reactions and skips existing keys. The active canonical Like survives. Zero seed counts can therefore mask divergent state. Require independently reviewed recovery for removals and updates across consumers before rollout. Never infer deletion solely from a missing or ambiguous legacy key.
+**Rollback reaction fix under review.** The draft Phase 3 RPCs now maintain an existing canonical reaction during a legacy change when source evidence resolves to the same identity. The original rollback Like failure and Priority Stamp transitions are covered by the standard consumer suite. Missing evidence, ambiguous matches, older writes and other consumers still require private comparison and independent review. Zero seed counts alone cannot establish recovery.
 
-Run both commands on a disposable synthetic database with all 71 migrations and commit tracking enabled. The recovery check currently raises an exception. Treat that as a release failure. Disconnect after errors to discard the transaction.
+Run both commands on a disposable synthetic database with all 71 migrations and commit tracking enabled. Any recovery assertion failure blocks release. Disconnect after errors to discard the transaction.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -v isolated_rehearsal=true -v phase4=true -f supabase/operations/canonical-title-rehearsal.sql
-psql -X -v ON_ERROR_STOP=1 -v phase4_recovery=true -f tests/canonical-title-consumers-database.sql
+psql -X -v ON_ERROR_STOP=1 -f tests/canonical-title-consumers-database.sql
 ```
 
 The first command also applies on an authorized disposable staging clone after staging verified titles and reviewed links. It checks the disabled flag dependency, runs legacy then consumer reconciliation, compares complete protected rows in both directions, checks catalogue rows and counters across reruns, and rolls back. Review ambiguous reactions and all identity, metadata and rating conflicts privately. The second command creates synthetic users and exercises release transitions inside its transaction. Keep it off real data.
@@ -137,6 +139,6 @@ The first command also applies on an authorized disposable staging clone after s
 
 1. After 2027-01-01 00:00 Australia/Sydney verify the scheduled run, boundary, digest, sealed club and personal payload coverage and actual archive replay per [Wrapped guidance](../../WRAPPED-2026.md) and the [read-only query](../../supabase/operations/wrapped-2026-verify.sql). Record evidence on #248.
 2. Require independent review and passing recovery checks. Repeat SQL and pgTAP on isolated full Supabase. Exercise GoTrue/PostgREST roles, preview denials, authenticated dialogs, public and secure shares, and the four Edge Functions with stub providers. Obtain an authorized recoverable backup, prove restore, rehearse forward and rollback on a fresh isolated clone including recent activity, and review exact preservation and conflicts. Stop on any discrepancy. Record Kit's explicit go-live approval on #248 before production work.
-3. Apply migrations 70 then 71 with both flags disabled. Deploy enrich-details, enrich-poster, refresh-shelf-matches and refresh-christmas-metadata. Merge #250 then retarget and merge #251 after review. Each main push deploys Pages. Verify both web and TV builds.
+3. Apply migrations 70 then 71 from the reviewed revision containing the recovery fix with both flags disabled. Deploy enrich-details, enrich-poster, refresh-shelf-matches and refresh-christmas-metadata. Merge #250 then retarget and merge #251 after review. Each main push deploys Pages. Verify both web and TV builds.
 4. Stage verified identities and reviewed links. Finish legacy reconciliation before any managed writes. Run consumer reconciliation twice, verify zero second-pass seeds and review ambiguity. With global flags disabled, smoke test admin previews on desktop, mobile, TV and available Android TV WebView across the handover matrix.
 5. Publish titles first, verify and monitor, then publish identity and repeat. Stop on privacy, ordering, history, error or mirror discrepancies. Disable identity first on rollback, then titles if needed. Preserve mirrors and audit history. Require verified recovery before reactivation. Keep both reversible until soak, zero legacy-only traffic, archive recheck and separate explicit retirement approval.

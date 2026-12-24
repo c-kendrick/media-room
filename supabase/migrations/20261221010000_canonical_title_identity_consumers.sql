@@ -1337,6 +1337,41 @@ end;
 $$;
 
 -- 6. Reactions & Item Social (dual-write to title_reactions + legacy tables).
+-- While legacy matching is selected, maintain only an existing, evidenced
+-- mirror. A missing row or a shared title/year key alone proves nothing.
+-- Call before deleting the legacy row (its source pointer cascades away).
+create function media_catalogue.sync_legacy_reaction_mirror(
+  actor_id uuid, reaction_kind text, legacy_key text, next_state text, expected_title uuid default null
+)
+returns void language plpgsql security invoker set search_path = '' as $$
+declare
+  matched_title uuid;
+begin
+  select tr.title_id into matched_title
+  from media_catalogue.title_reactions tr
+  join public.media_reactions mr
+    on (mr.user_id, mr.kind, mr.work_key) = (tr.user_id, tr.kind, tr.legacy_work_key)
+  join public.media_social_reaction_sources src
+    on (src.user_id, src.kind, src.work_key) = (mr.user_id, mr.kind, mr.work_key)
+  join public.media_items m on m.id = src.media_item_id
+  where tr.user_id = actor_id and tr.kind = reaction_kind and tr.legacy_work_key = legacy_key
+    and tr.title_id = coalesce(media_catalogue.resolve_item_title_id(m), m.id)
+    and (expected_title is null or tr.title_id = expected_title)
+  for update of tr, mr;
+
+  if matched_title is null then return; end if;
+  if next_state is null then
+    delete from media_catalogue.title_reactions
+    where user_id = actor_id and kind = reaction_kind and title_id = matched_title;
+  else
+    update media_catalogue.title_reactions
+    set state = next_state, updated_at = statement_timestamp()
+    where user_id = actor_id and kind = reaction_kind and title_id = matched_title
+      and state is distinct from next_state;
+  end if;
+end;
+$$;
+
 drop function if exists public.set_media_reaction(uuid, text, boolean);
 create function public.set_media_reaction(
   target_media_item_id uuid,
@@ -1390,11 +1425,14 @@ begin
       insert into public.media_social_reaction_sources (user_id, kind, work_key, media_item_id)
       values (actor, reaction_kind, target_key, target_item.id)
       on conflict (user_id, kind, work_key) do update set media_item_id = excluded.media_item_id;
+      perform media_catalogue.sync_legacy_reaction_mirror(actor, reaction_kind, target_key, 'active');
       if reaction_kind = 'priority' then
         update public.watchlist_requests set status = 'declined', final_response = 'keep_stamp', resolved_at = now(), updated_at = now()
         where request_type = 'priority_stamp_removal' and target_user_id = actor and stamp_work_key = target_key and status = 'pending';
       end if;
     else
+      perform media_catalogue.sync_legacy_reaction_mirror(actor, reaction_kind, target_key, null,
+        coalesce(media_catalogue.resolve_item_title_id(target_item), target_item.id));
       delete from public.media_reactions where user_id = actor and kind = reaction_kind and work_key = target_key;
       if reaction_kind = 'priority' then
         update public.watchlist_requests set status = 'accepted', final_response = 'clear_stamp', resolved_at = now(), updated_at = now()
@@ -2540,6 +2578,9 @@ begin
       end if;
     end if;
 
+    if not identity_active then
+      perform media_catalogue.sync_legacy_reaction_mirror(stamp_user, 'priority', stamp_key, 'removal_requested');
+    end if;
     update public.media_reactions
     set state = 'removal_requested', updated_at = stamp_now
     where user_id = stamp_user and kind = 'priority' and work_key = stamp_key;
@@ -2677,6 +2718,9 @@ begin
 
   if wr.request_type = 'priority_stamp_removal' then
     if response = 'keep_stamp' then
+      if not identity_active then
+        perform media_catalogue.sync_legacy_reaction_mirror(auth.uid(), 'priority', wr.stamp_work_key, 'active');
+      end if;
       update public.media_reactions set state = 'active', updated_at = stamp_now
       where user_id = auth.uid() and kind = 'priority' and work_key = wr.stamp_work_key;
       if identity_active and req_title_id is not null then
@@ -2697,6 +2741,9 @@ begin
           ))
         );
     elsif response = 'clear_stamp' then
+      if not identity_active then
+        perform media_catalogue.sync_legacy_reaction_mirror(auth.uid(), 'priority', wr.stamp_work_key, null);
+      end if;
       insert into media_catalogue.reaction_sync_context (transaction_id, user_id, kind, work_key)
       select txid, auth.uid(), 'priority', mr.work_key
       from public.media_reactions mr

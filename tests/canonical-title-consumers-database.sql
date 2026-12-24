@@ -578,9 +578,71 @@ select set_config('request.jwt.claim.sub', pg_temp.cid(4)::text, true);
 select public.set_feature_release('canonical_identity', 'disabled');
 reset role;
 
-\if :{?phase4_recovery}
-\if :phase4_recovery
--- Simulate a real legacy-only removal during the rollback window.
+-- Recovery is mandatory. A legacy work key alone cannot authorize cleanup.
+savepoint missing_source;
+update public.media_social_reaction_sources set media_item_id = null
+where user_id = pg_temp.cid(2) and kind = 'like';
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(2)::text, true);
+select public.set_media_reaction(pg_temp.cid(103), 'like', false, false);
+reset role;
+do $$
+begin
+  if not exists (select from media_catalogue.title_reactions
+      where user_id = pg_temp.cid(2) and kind = 'like' and state = 'active') then
+    raise exception 'Removed a canonical Like without evidence';
+  end if;
+end;
+$$;
+rollback to missing_source;
+
+-- Legacy stamp requests must carry state through both response paths.
+savepoint legacy_requests;
+update public.profiles set public_collection_enabled = true where id = pg_temp.cid(1);
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(2)::text, true);
+select public.set_media_reaction(pg_temp.cid(102), 'priority', true, false);
+reset role;
+select media_catalogue.reconcile_consumer_identities();
+do $$
+declare
+  answer text;
+  request_id uuid;
+  actual_state text;
+begin
+  foreach answer in array array['keep_stamp', 'clear_stamp'] loop
+    perform set_config('request.jwt.claim.sub', pg_temp.cid(1)::text, true);
+    perform public.request_priority_stamp_removal(pg_temp.cid(102), null, false);
+    select id into strict request_id from public.watchlist_requests
+      where target_user_id = pg_temp.cid(2) and media_item_id = pg_temp.cid(102)
+        and request_type = 'priority_stamp_removal' and status = 'pending';
+    select state into actual_state from media_catalogue.title_reactions
+      where user_id = pg_temp.cid(2) and kind = 'priority';
+    if actual_state is distinct from 'removal_requested' then
+      raise exception 'Legacy request lost its canonical state';
+    end if;
+    perform set_config('request.jwt.claim.sub', pg_temp.cid(2)::text, true);
+    perform public.respond_watchlist_request(request_id, answer, null, false);
+    perform media_catalogue.reconcile_consumer_identities();
+    select state into actual_state from media_catalogue.title_reactions
+      where user_id = pg_temp.cid(2) and kind = 'priority';
+    if actual_state is distinct from (case when answer = 'keep_stamp' then 'active' end) then
+      raise exception 'Legacy response diverged from canonical stamp state';
+    end if;
+  end loop;
+end;
+$$;
+rollback to legacy_requests;
+
+-- Establish a separate Priority Stamp for the same user and title.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(2)::text, true);
+select public.set_media_reaction(pg_temp.cid(103), 'priority', true, false);
+reset role;
+select media_catalogue.reconcile_consumer_identities();
+create temp table other_reactions as
+select * from media_catalogue.title_reactions where user_id <> pg_temp.cid(2) or kind <> 'like';
+
 do $$
 begin
   if not exists (select from media_catalogue.title_reactions
@@ -607,13 +669,39 @@ begin
   end if;
 end;
 $$;
-\endif
-\endif
+-- Retry via the batch endpoint, then check every unrelated reaction.
+set local role authenticated;
+select public.set_media_love_batch(jsonb_build_array(jsonb_build_object(
+  'media_item_id', pg_temp.cid(103), 'enabled', false)), false);
+reset role;
+do $$
+begin
+  perform media_catalogue.reconcile_consumer_identities();
+  if not exists (select from other_reactions where user_id = pg_temp.cid(2) and kind = 'priority')
+    or exists ((table other_reactions except all table media_catalogue.title_reactions)
+      union all (table media_catalogue.title_reactions except all table other_reactions)) then
+    raise exception 'Recovery changed unrelated reactions or restored the removed Like';
+  end if;
+end;
+$$;
+
+-- A later deliberate re-add must still be recoverable.
+set local role authenticated;
+select public.set_media_reaction(pg_temp.cid(103), 'like', true, false);
+select public.set_media_reaction(pg_temp.cid(103), 'priority', false, false);
+reset role;
 do $$
 declare
   rec jsonb;
 begin
   rec := media_catalogue.reconcile_consumer_identities();
+  if not exists (select from media_catalogue.title_reactions
+      where user_id = pg_temp.cid(2) and kind = 'like' and state = 'active'
+      and source_media_item_id = pg_temp.cid(103))
+    or exists (select from media_catalogue.title_reactions
+      where user_id = pg_temp.cid(2) and kind = 'priority') then
+    raise exception 'Recovery lost a re-add or resurrected a Priority Stamp';
+  end if;
   if rec is null then
     raise exception 'Forward recovery reconcile_consumer_identities failed';
   end if;
