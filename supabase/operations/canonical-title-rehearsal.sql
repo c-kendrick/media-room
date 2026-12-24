@@ -12,6 +12,11 @@
   do $$ begin raise exception 'Explicit confirmation of an isolated rehearsal database is required'; end $$;
 \endif
 
+\if :{?phase4}
+\else
+  \set phase4 false
+\endif
+
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '10min';
@@ -79,6 +84,24 @@ $$;
 
 select pg_temp.rehearsal_snapshot(true);
 
+\if :phase4
+do $$
+begin
+  if not exists (select from public.home_feature_flags where id = 'canonical_titles'
+      and not live and not permanently_live and requires is null)
+    or not exists (select from public.home_feature_flags where id = 'canonical_identity'
+      and not live and not permanently_live and requires = 'canonical_titles')
+    or exists (select from media_catalogue.user_media_titles where managed_by_app) then
+    raise exception 'Phase 4 requires both disabled flags, correct dependency and no app-managed versions';
+  end if;
+end;
+$$;
+insert into rehearsal_sources (relation, is_legacy)
+select c.oid, false from pg_class c
+where c.relnamespace = 'media_catalogue'::regnamespace and c.relkind in ('r', 'p')
+on conflict do nothing;
+\endif
+
 do $$
 begin
   if exists (
@@ -126,6 +149,12 @@ $$;
 
 -- The full bidirectional comparison includes every membership key, position
 -- and creation time, and every legacy field including Bin rows and history.
+\if :phase4
+create temporary table consumer_first as
+select media_catalogue.reconcile_consumer_identities() as counts;
+select counts from consumer_first;
+select pg_temp.rehearsal_assert_unchanged();
+\endif
 select pg_temp.rehearsal_snapshot(false);
 set local timezone = 'Australia/Sydney';
 -- Normalize display timezone for the exact full-row comparison afterwards.
@@ -139,6 +168,22 @@ begin
 end;
 $$;
 set local timezone = 'UTC';
+\if :phase4
+do $$
+declare
+  result jsonb := media_catalogue.reconcile_consumer_identities();
+  ambiguous bigint := (select (counts->>'ambiguous_reactions')::bigint from consumer_first);
+begin
+  if ambiguous is null or result is distinct from jsonb_build_object(
+    'seeded_reactions', 0, 'seeded_requests', 0, 'seeded_favourites', 0,
+    'seeded_seasonal_metadata', 0, 'seeded_seasonal_overrides', 0,
+    'seeded_activity_links', 0, 'ambiguous_reactions', ambiguous
+  ) then
+    raise exception 'Consumer reconciliation rerun changed counts or returned an unexpected shape';
+  end if;
+end;
+$$;
+\endif
 select pg_temp.rehearsal_assert_unchanged();
 
 select

@@ -59,11 +59,11 @@ function assertSnapshot(data) {
   return data;
 }
 
-export async function loadMediaSnapshot({ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false, cataloguePreview = false, signal } = {}) {
+export async function loadMediaSnapshot({ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false, cataloguePreview = false, identityEnabled = false, identityPreview = false, signal } = {}) {
   try {
     const supabaseSnapshot = collectionId === 'main-watchlist'
-      ? await loadMainWatchlistFromSupabase({ fresh, accessToken, ownerIds: mainWatchlistOwnerIds, cataloguePreview, signal })
-      : await loadCollectionFromSupabase({ fresh, collectionId, libraryId, section, accessToken, preferLibraryRpc, cataloguePreview });
+      ? await loadMainWatchlistFromSupabase({ fresh, accessToken, ownerIds: mainWatchlistOwnerIds, cataloguePreview, identityEnabled, identityPreview, signal })
+      : await loadCollectionFromSupabase({ fresh, collectionId, libraryId, section, accessToken, preferLibraryRpc, cataloguePreview, identityPreview });
     if (supabaseSnapshot) return assertSnapshot(supabaseSnapshot);
   } catch (error) {
     if (signal?.aborted) throw error;

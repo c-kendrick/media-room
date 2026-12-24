@@ -14,19 +14,26 @@ function rpc(accessToken, name, body = {}, signal) {
   });
 }
 
-export const loadWatchlistRequests = (accessToken, signal) => rpc(accessToken, 'list_watchlist_requests', {}, signal);
+export const loadWatchlistRequests = (accessToken, signal, identityPreview = false) => rpc(
+  accessToken,
+  'list_watchlist_requests',
+  identityPreview ? { identity_preview: true } : {},
+  signal,
+);
 
-export const loadWatchlistRequestActions = (accessToken, mediaItemId, clubId = null) => (
+export const loadWatchlistRequestActions = (accessToken, mediaItemId, clubId = null, identityPreview = false) => (
   rpc(accessToken, 'watchlist_request_actions', {
     target_media_item_id: mediaItemId,
     target_club_id: clubId || null,
+    ...(identityPreview ? { identity_preview: true } : {}),
   })
 );
 
-export const requestPriorityStampRemoval = (accessToken, mediaItemId, clubId = null) => (
+export const requestPriorityStampRemoval = (accessToken, mediaItemId, clubId = null, identityPreview = false) => (
   rpc(accessToken, 'request_priority_stamp_removal', {
     target_media_item_id: mediaItemId,
     target_club_id: clubId || null,
+    ...(identityPreview ? { identity_preview: true } : {}),
   })
 );
 
@@ -38,11 +45,12 @@ export const requestWatchedItemMove = (accessToken, clubId, mediaItemId, sourceS
   })
 );
 
-export const respondWatchlistRequest = (accessToken, requestId, response, destinationShelfId = null) => (
+export const respondWatchlistRequest = (accessToken, requestId, response, destinationShelfId = null, identityPreview = false) => (
   rpc(accessToken, 'respond_watchlist_request', {
     target_request_id: requestId,
     response,
     destination_shelf_id: destinationShelfId || null,
+    ...(identityPreview ? { identity_preview: true } : {}),
   })
 );
 
