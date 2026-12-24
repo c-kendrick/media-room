@@ -1,16 +1,17 @@
 # Critical Rules
 
-1. Agents are **NOT** to merge pull requests—only request that I merge them.
+1. Agents are **NOT** to merge code pull requests—only request that I merge them. Exception: docs-only (non-code) pull requests may be merged without asking for my permission, provided no code is touched.
 2. State-changing or destructive production SQL (migrations, DDL, `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`, stateful RPCs, flag transitions, backfill/refresh writes, or cron changes) requires my explicit permission.
 3. Read-only production SQL (`SELECT`, `EXPLAIN`, schema, and advisor inspection) may be run at will with no permission required. Isolated disposable test databases may run migrations and test writes freely.
-4. Implement the requested changes, then create a new draft pull request for me to review and merge manually. After providing a draft PR, assume it has been merged before any later request. For every later feature or fix, update the default branch, create a new branch, and open a new draft PR. Do not check the previous PR’s merge status, reuse its branch, push additional commits to it, or continue working from it unless I explicitly state that it has not been merged or ask you to add more work to that PR.
+4. Implement the requested changes, then create a new draft pull request for me to review and merge manually (except docs-only, non-code PRs, which may be merged without permission per rule 1). After providing a PR, assume it has been merged before any later request. For every later feature or fix, update the default branch, create a new branch, and open a new draft PR. Do not check the previous PR’s merge status, reuse its branch, push additional commits to it, or continue working from it unless I explicitly state that it has not been merged or ask you to add more work to that PR.
 5. GitHub authentication is expected to already work. Do not ask me to authenticate because gh auth status, a credential-helper lookup, keyring access, or another preliminary authentication check fails. Those failures are not evidence that publishing is unavailable. When the task requires publishing, attempt the actual configured Git push and PR-creation workflow first. Only ask me to authenticate if the required push or PR operation itself fails with a genuine authentication or permission error after using the repository’s existing configured access.
+6. Do not add to or edit documentation unless I explicitly tell you to. Docs updates will be requested explicitly so they can be saved for lower-tier models.
 
 ## Engineering knowledge base
 
 Use the [engineering index](docs/engineering/README.md) to choose the page for your task. Start with the feature index for implementation paths, the backend guide for database or permissions work, and the development guide for setup and checks. Read architecture and constraints when changing shared behavior.
 
-Verify claims against current callers, source, tests and the latest applicable migrations. After substantial changes, follow the [short maintenance policy](docs/engineering/README.md#maintenance) and update only affected guidance.
+Verify claims against current callers, source, tests and the latest applicable migrations. Do not add to or edit docs unless explicitly instructed; when asked to update docs, follow the [short maintenance policy](docs/engineering/README.md#maintenance) and update only affected guidance.
 
 ## Implementation
 
@@ -51,15 +52,15 @@ Before finishing:
 
 * implement the requested changes and run the relevant verification, including `npm test`, `npm run build`, and `git diff --check`;
 * for user-facing changes, perform targeted browser verification at relevant desktop and mobile widths when browser tooling is available, and clearly state when it is unavailable;
-* create a new draft pull request;
-* provide the draft PR link;
+* create a new draft pull request (or open and merge it directly if the change is docs-only and touches no code);
+* provide the PR link;
 * provide a concise but complete summary of the implemented changes and verification performed;
 * identify any known limitations, unresolved issues, unavailable verification, or manual steps remaining;
 * when manual Supabase SQL is required, link to the SQL and clearly explain when it must be executed.
 
 Do not mention manual SQL when none is required.
 
-Do not merge the pull request, deploy the site, apply production Supabase migrations, or make any other production changes unless I explicitly request it.
+Do not merge code pull requests, deploy the site, apply production Supabase migrations, or make any other production changes unless I explicitly request it. Docs-only (non-code) pull requests may be merged without my permission provided no code is touched.
 
 ## Glossary
 
