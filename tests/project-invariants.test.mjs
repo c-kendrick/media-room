@@ -7,6 +7,7 @@ import { buildWatchDemand, buildWatchGroupIdentities } from '../src/watch-demand
 import { attachViewerRatingsToSeasonalRows, matchHomeShelves } from '../src/home-shelf-matching.js';
 import { presentClubHome } from '../src/home-update.js';
 import { applyMatchingStarRating, matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from '../src/star-rating.js';
+import { processShelfMatchBatch } from '../supabase/functions/_shared/refresh-shelf-matches-core.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from '../src/shelf-membership.js';
 import { SECTION_NOTE_COLUMNS, SECTION_NOTE_DEFAULTS } from '../src/section-notes.js';
 import { matchesOwnership, OWNERSHIP_FILTER_OPTIONS } from '../src/ownership-filter.js';
@@ -4846,7 +4847,7 @@ test('Phase 3 SQL migration and seasonal Edge Functions preserve Wrapped invaria
   assert.match(migration, /k\.title_id/);
 
   assert.match(refreshShelf, /sync_seasonal_title_metadata/);
-  assert.match(refreshShelf, /PGRST202/);
+  assert.match(await read('supabase/functions/_shared/refresh-shelf-matches-core.js'), /PGRST202/);
   assert.match(refreshXmas, /sync_seasonal_title_metadata/);
   assert.match(refreshXmas, /PGRST202/);
   assert.match(features, /id: 'canonical_identity'[\s\S]*requires: 'canonical_titles'/);
@@ -4895,4 +4896,214 @@ test('Provisional fallback, verified-only canonical_title_id, audited relink mig
   assert.match(refreshShelf, /relink_provider_provisional_items/);
   assert.match(refreshShelf, /sync_seasonal_title_metadata/);
   assert.match(app, /const titleSearchEnabled = Boolean\(accessToken && section === 'screen' && !importMode\);/);
+});
+
+test('processShelfMatchBatch checkpoints rows only after canonical RPCs succeed and keeps failed rows retryable', async () => {
+  const startedAt = '2026-12-24T12:00:00.000Z';
+  const checkedAt = '2026-12-24T12:01:00.000Z';
+  const batch = [
+    { work_key: 'title:aaa', kind: 'film', tmdb_id: null, title: 'Harbour Beacon', year: 2022 },
+    { work_key: 'title:bbb', kind: 'film', tmdb_id: null, title: 'Retry Lantern', year: 2021 },
+  ];
+  const saved = new Set();
+  const relinkCalls = [];
+  const seasonalCalls = [];
+  let failSyncOnce = true;
+
+  const classifyCandidate = async (item) => ({
+    kind: item.kind,
+    row: {
+      work_key: item.work_key,
+      tmdb_id: item.work_key === 'title:aaa' ? '991230' : '991224',
+      christmas_match: true,
+      shelf_metadata: { genres: ['Drama'] },
+      shelf_checked_at: checkedAt,
+      checked_at: checkedAt,
+    },
+    canonicalDefaults: { title: item.title, year: item.year },
+  });
+
+  const first = await processShelfMatchBatch({
+    batch,
+    clubId: 'club-1',
+    actorId: 'admin-1',
+    checkedAt,
+    startedAt,
+    classifyCandidate,
+    ensureCanonicalTitle: async ({ provider_work_id }) => ({
+      data: { title_id: provider_work_id === '991230' ? 'title-1' : 'title-2', created: true },
+      error: null,
+    }),
+    relinkProvisionalItems: async (params) => {
+      relinkCalls.push(params);
+      return { data: { relinked_items: 1 }, error: null };
+    },
+    syncSeasonalTitle: async (params) => {
+      seasonalCalls.push(params);
+      if (params.target_tmdb_id === '991224' && failSyncOnce) {
+        failSyncOnce = false;
+        return { error: { message: 'transient rpc failure' } };
+      }
+      return { error: null };
+    },
+    saveLegacyRow: async (row) => {
+      saved.add(row.work_key);
+      return { error: null };
+    },
+  });
+
+  assert.equal(first.checked, 1);
+  assert.equal(first.failed, 1);
+  assert.equal(first.interrupted, true);
+  assert.equal(first.more, true);
+  assert.equal(first.failureStage, 'seasonal_sync_failed');
+  assert.equal(first.afterKey, null);
+  assert.deepEqual([...saved], ['title:aaa']);
+  assert.equal(relinkCalls[0].target_club_id, 'club-1');
+  assert.equal(relinkCalls[0].acting_user_id, 'admin-1');
+  assert.equal(seasonalCalls[0].target_work_key, 'canonical:title-1');
+
+  // Resume skips already-checkpointed rows (title:aaa) and retries only title:bbb.
+  const retryBatch = batch.filter((entry) => !saved.has(entry.work_key));
+  const second = await processShelfMatchBatch({
+    batch: retryBatch,
+    clubId: 'club-1',
+    actorId: 'admin-1',
+    checkedAt: '2026-12-24T12:02:00.000Z',
+    startedAt,
+    classifyCandidate,
+    ensureCanonicalTitle: async () => ({ data: { title_id: 'title-2', created: false }, error: null }),
+    relinkProvisionalItems: async () => ({ data: { relinked_items: 0 }, error: null }),
+    syncSeasonalTitle: async () => ({ error: null }),
+    saveLegacyRow: async (row) => {
+      saved.add(row.work_key);
+      return { error: null };
+    },
+  });
+
+  assert.equal(second.checked, 1);
+  assert.equal(second.failed, 0);
+  assert.equal(second.interrupted, false);
+  assert.equal(second.more, false);
+  assert.equal(second.afterKey, 'title:bbb');
+  assert.deepEqual([...saved].sort(), ['title:aaa', 'title:bbb']);
+
+  // PGRST202 compatibility fallback still saves legacy shelf metadata cleanly.
+  const legacySaved = [];
+  const compat = await processShelfMatchBatch({
+    batch: [batch[0]],
+    clubId: 'club-1',
+    actorId: 'admin-1',
+    checkedAt,
+    startedAt,
+    classifyCandidate,
+    ensureCanonicalTitle: async () => ({ data: null, error: { code: 'PGRST202', message: 'missing rpc' } }),
+    relinkProvisionalItems: async () => ({ data: null, error: { code: 'PGRST202', message: 'missing rpc' } }),
+    syncSeasonalTitle: async () => ({ error: { code: 'PGRST202', message: 'missing rpc' } }),
+    saveLegacyRow: async (row) => {
+      legacySaved.push(row.work_key);
+      return { error: null };
+    },
+  });
+  assert.equal(compat.checked, 1);
+  assert.equal(compat.failed, 0);
+  assert.deepEqual(legacySaved, ['title:aaa']);
+
+  // TMDB classification rejection leaves remaining entries uncheckpointed and reports tmdb_unavailable.
+  const tmdbFail = await processShelfMatchBatch({
+    batch,
+    clubId: 'club-1',
+    actorId: 'admin-1',
+    checkedAt,
+    startedAt,
+    classifyCandidate: async (item) => {
+      if (item.work_key === 'title:bbb') throw new Error('TMDB 503');
+      return classifyCandidate(item);
+    },
+    ensureCanonicalTitle: async () => ({ data: { title_id: 'title-1', created: false }, error: null }),
+    relinkProvisionalItems: async () => ({ data: { relinked_items: 0 }, error: null }),
+    syncSeasonalTitle: async () => ({ error: null }),
+    saveLegacyRow: async () => ({ error: null }),
+  });
+  assert.equal(tmdbFail.checked, 1);
+  assert.equal(tmdbFail.failed, 1);
+  assert.equal(tmdbFail.interrupted, true);
+  assert.equal(tmdbFail.failureStage, 'tmdb_unavailable');
+  assert.equal(tmdbFail.afterKey, null);
+});
+
+test('applyMatchingStarRating strictCanonical isolates yearless duplicates, provider conflicts, and director mismatches', () => {
+  const snapshot = {
+    collectionId: 'col-1',
+    mainWatchlist: false,
+    media: [
+      { database_id: 'y1', collection_id: 'col-1', type: 'film', title: 'Untitled Mystery', year: null, star_rating: null },
+      { database_id: 'y2', collection_id: 'col-1', type: 'film', title: 'Untitled Mystery', year: null, star_rating: 2 },
+      { database_id: 'p1', collection_id: 'col-1', type: 'film', title: 'Twin Film', year: 2021, external_ids: { tmdb: '101' }, star_rating: 3 },
+      { database_id: 'p2', collection_id: 'col-1', type: 'film', title: 'Twin Film', year: 2021, external_ids: { tmdb: '102' }, star_rating: 1.5 },
+      { database_id: 'd1', collection_id: 'col-1', type: 'film', title: 'Same Name', year: 2020, director: 'Dir A', star_rating: 4 },
+      { database_id: 'd2', collection_id: 'col-1', type: 'film', title: 'Same Name', year: 2020, director: 'Dir B', star_rating: 2.5 },
+      { database_id: 'd3', collection_id: 'col-1', type: 'film', title: 'Same Name', year: 2020, director: 'Dir A', star_rating: null },
+      { database_id: 'v1', collection_id: 'col-1', type: 'film', title: 'Same Name', year: 2020, canonical_title_id: 'canon-1', star_rating: 1 },
+    ],
+  };
+
+  const yearless = applyMatchingStarRating(snapshot, 'col-1', mediaReactionIdentity(snapshot.media[0]), () => 5, null, {
+    strictCanonical: true, targetItem: snapshot.media[0],
+  });
+  assert.equal(yearless.media[0].star_rating, 5);
+  assert.equal(yearless.media[1].star_rating, 2);
+
+  const conflict = applyMatchingStarRating(snapshot, 'col-1', mediaReactionIdentity(snapshot.media[2]), () => 4.5, null, {
+    strictCanonical: true, targetItem: snapshot.media[2],
+  });
+  assert.equal(conflict.media[2].star_rating, 4.5);
+  assert.equal(conflict.media[3].star_rating, 1.5);
+
+  const director = applyMatchingStarRating(snapshot, 'col-1', mediaReactionIdentity(snapshot.media[4]), () => 4.5, null, {
+    strictCanonical: true, targetItem: snapshot.media[4],
+  });
+  assert.equal(director.media[4].star_rating, 4.5);
+  assert.equal(director.media[5].star_rating, 2.5);
+  assert.equal(director.media[6].star_rating, 4.5);
+  assert.equal(director.media[7].star_rating, 1);
+
+  const reconciled = applyMatchingStarRating(snapshot, 'col-1', 'ignored', () => 3.5, null, {
+    affectedItemIds: ['d1', 'd3'],
+  });
+  assert.equal(reconciled.media[4].star_rating, 3.5);
+  assert.equal(reconciled.media[5].star_rating, 2.5);
+  assert.equal(reconciled.media[6].star_rating, 3.5);
+});
+
+test('Hardening migration 20261224020000 and refresh clients uphold relink, scoping, retry, and security_invoker invariants', async () => {
+  const migration = await read('supabase/migrations/20261224020000_canonical_title_relink_refresh_hardening.sql');
+  const refreshShelf = await read('supabase/functions/refresh-shelf-matches/index.ts');
+  const refreshXmas = await read('supabase/functions/refresh-christmas-metadata/index.ts');
+  const dialog = await read('src/HomeFeaturesDialog.jsx');
+  const agents = await read('AGENTS.md');
+  const depsDoc = await read('docs/engineering/canonical-title-dependencies.md');
+
+  assert.doesNotMatch(migration, /alter table public\.media_items/i);
+  assert.doesNotMatch(migration.replace(/--.*$/gm, ''), /wrapped_history\./i);
+  assert.match(migration, /resolved_fields = array\[\]::text\[\]/);
+  assert.doesNotMatch(migration, /resolved_fields\s*=\s*null/i);
+  assert.match(migration, /drop function if exists public\.relink_provider_provisional_items\(public\.media_type, text, text, uuid, text, text\);/i);
+  assert.match(migration, /revoke all on function public\.relink_provider_provisional_items\(uuid, uuid, public\.media_type, text, text, uuid, text, text\) from public, anon, authenticated;/i);
+  assert.match(migration, /grant execute on function public\.relink_provider_provisional_items\(uuid, uuid, public\.media_type, text, text, uuid, text, text\) to service_role;/i);
+  assert.match(migration, /m\.deleted_at is null/);
+  assert.match(migration, /l\.deleted_at is null/);
+  assert.match(migration, /item_matches_canonical_corroboration/);
+  assert.match(migration, /provisional_items_can_share_rating/);
+  assert.match(migration, /with \(security_invoker = true\)/);
+  assert.match(migration, /public_profile_directory/);
+  assert.match(migration, /revoke all on all functions in schema media_catalogue from public, anon, authenticated, service_role;/i);
+
+  assert.match(refreshShelf, /processShelfMatchBatch/);
+  assert.match(refreshShelf, /client\.auth\.getUser\(\)/);
+  assert.match(refreshXmas, /`\$\{kind\}:tmdb:\$\{row\.tmdb_id\}`/);
+  assert.match(dialog, /batch\.interrupted \|\| failed > 0/);
+  assert.match(agents, /State-changing or destructive production SQL/);
+  assert.doesNotMatch(depsDoc, /load_media_social` dual-write/);
+  assert.match(depsDoc, /load_media_social` is read-only/);
 });

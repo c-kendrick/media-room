@@ -22,7 +22,9 @@ type Candidate = { work_key: string; kind: 'film' | 'television'; tmdb_id: strin
 type Keyword = { id: number };
 type Classification = { work_key: string; tmdb_id: string | null; christmas_match: boolean; checked_at: string };
 
-async function classify(candidate: Candidate, apiKey: string, checkedAt: string): Promise<Classification> {
+type Classified = { kind: 'film' | 'television'; row: Classification };
+
+async function classify(candidate: Candidate, apiKey: string, checkedAt: string): Promise<Classified> {
   const type: TmdbType = candidate.kind === 'film' ? 'movie' : 'tv';
   const id = candidate.tmdb_id
     ? Number(candidate.tmdb_id)
@@ -32,9 +34,12 @@ async function classify(candidate: Candidate, apiKey: string, checkedAt: string)
     : null;
   const keywords = payload?.keywords ?? payload?.results ?? [];
   return {
-    work_key: candidate.work_key, tmdb_id: id && id <= 2147483647 ? String(id) : null,
-    christmas_match: keywords.some(({ id }) => christmasKeywords.has(id)),
-    checked_at: checkedAt,
+    kind: candidate.kind,
+    row: {
+      work_key: candidate.work_key, tmdb_id: id && id <= 2147483647 ? String(id) : null,
+      christmas_match: keywords.some(({ id }) => christmasKeywords.has(id)),
+      checked_at: checkedAt,
+    },
   };
 }
 
@@ -56,36 +61,48 @@ Deno.serve(async (request) => {
     ? reply({ error: 'An active administrator in this club is required.' }, 403)
     : reply({ error: 'The catalogue could not be loaded.' }, 503);
   const batch = data as Candidate[];
-  if (!batch.length) return reply({ checked: 0, more: false });
+  if (!batch.length) return reply({ checked: 0, failed: 0, more: false, interrupted: false });
 
   const apiKey = Deno.env.get('TMDB_API_KEY');
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!apiKey || !serviceKey) return reply({ error: 'Christmas catalogue enrichment is unavailable.' }, 503);
 
-  const classified: Classification[] = [];
+  const classified: Classified[] = [];
   const checkedAt = new Date().toISOString();
   for (let start = 0; start < batch.length; start += 4) {
     const checked = await Promise.allSettled(batch.slice(start, start + 4).map((item) => classify(item, apiKey, checkedAt)));
     for (const result of checked) if (result.status === 'fulfilled') classified.push(result.value);
     if (checked.some((result) => result.status === 'rejected')) break;
   }
+
+  let savedCount = 0;
+  let syncFailures = 0;
   if (classified.length) {
     const service = createClient(url, serviceKey);
-    const { error: saveError } = await service.from('seasonal_media_metadata').upsert(classified);
-    if (saveError) return reply({ error: 'Christmas matches could not be saved.' }, 503);
-    for (const row of classified) {
-      if (!row.tmdb_id) continue;
-      const { error: syncError } = await service.rpc('sync_seasonal_title_metadata', {
-        target_work_key: row.work_key,
-        target_tmdb_id: row.tmdb_id,
-        is_christmas: row.christmas_match,
-        metadata: null,
-        checked_ts: row.checked_at,
-      });
-      if (syncError && syncError.code !== 'PGRST202') {
-        console.warn('sync_seasonal_title_metadata skipped:', syncError.message);
+    for (const { kind, row } of classified) {
+      if (row.tmdb_id) {
+        const { error: syncError } = await service.rpc('sync_seasonal_title_metadata', {
+          target_work_key: `${kind}:tmdb:${row.tmdb_id}`,
+          target_tmdb_id: row.tmdb_id,
+          is_christmas: row.christmas_match,
+          metadata: null,
+          checked_ts: row.checked_at,
+        });
+        if (syncError && syncError.code !== 'PGRST202') {
+          console.warn('sync_seasonal_title_metadata failed:', syncError.message);
+          syncFailures += 1;
+          continue;
+        }
       }
+      const { error: saveError } = await service.from('seasonal_media_metadata').upsert([row]);
+      if (saveError) {
+        console.warn('seasonal_media_metadata save failed:', saveError.message);
+        syncFailures += 1;
+        continue;
+      }
+      savedCount += 1;
     }
   }
-  return reply({ checked: classified.length, more: batch.length === 16, interrupted: classified.length < batch.length });
+  const failed = (batch.length - classified.length) + syncFailures;
+  return reply({ checked: savedCount, failed, more: batch.length === 16 || failed > 0, interrupted: failed > 0 });
 });

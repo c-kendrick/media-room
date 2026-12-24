@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { processShelfMatchBatch } from '../_shared/refresh-shelf-matches-core.js';
 import { loadTmdbJson, resolveTmdbId, type TmdbType } from '../_shared/tmdb-identity.ts';
 import { tmdbShelfClassification, tmdbShelfResponse } from '../_shared/tmdb-shelf-metadata.ts';
 import { tmdbItemFields, type TmdbItemDetails } from '../_shared/tmdb-title-search.ts';
@@ -69,6 +70,10 @@ Deno.serve(async (request) => {
   const startedAt = new Date(start).toISOString();
   const url = Deno.env.get('SUPABASE_URL')!;
   const client = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: authorization } } });
+  const { data: authData, error: authError } = await client.auth.getUser();
+  if (authError || !authData?.user?.id) return reply({ error: 'Sign in is required.' }, 401);
+  const actorId = authData.user.id;
+
   const { data, error } = await client.rpc('home_shelf_metadata_batch', {
     target_club_id: body.clubId, after_key: body.afterKey ?? null, started_at: startedAt,
   });
@@ -76,70 +81,43 @@ Deno.serve(async (request) => {
     ? reply({ error: 'An active administrator in this club is required.' }, 403)
     : reply({ error: 'The catalogue could not be loaded.' }, 503);
   const batch = data as Candidate[];
-  if (!batch.length) return reply({ checked: 0, more: false, startedAt });
+  if (!batch.length) return reply({ checked: 0, failed: 0, relinked: 0, registered: 0, seasonalSynced: 0, more: false, interrupted: false, startedAt });
 
   const apiKey = Deno.env.get('TMDB_API_KEY');
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!apiKey || !serviceKey) return reply({ error: 'Shelf metadata refresh is unavailable.' }, 503);
   const checkedAt = new Date().toISOString();
-  const classified: Awaited<ReturnType<typeof classify>>[] = [];
-  for (let index = 0; index < batch.length; index += 4) {
-    const results = await Promise.allSettled(batch.slice(index, index + 4).map((item) => classify(item, apiKey, checkedAt)));
-    for (const result of results) if (result.status === 'fulfilled') classified.push(result.value);
-    if (results.some((result) => result.status === 'rejected')) break;
+  const service = createClient(url, serviceKey);
+
+  const outcome = await processShelfMatchBatch({
+    batch,
+    clubId: body.clubId,
+    actorId,
+    checkedAt,
+    startedAt,
+    classifyCandidate: (item: Candidate, ts: string) => classify(item, apiKey, ts),
+    // Never promote user-supplied fields into canonical defaults; only provider data is registered.
+    ensureCanonicalTitle: (params: Record<string, unknown>) => service.rpc('ensure_provider_canonical_title', params),
+    relinkProvisionalItems: (params: Record<string, unknown>) => service.rpc('relink_provider_provisional_items', params),
+    syncSeasonalTitle: (params: Record<string, unknown>) => service.rpc('sync_seasonal_title_metadata', params),
+    saveLegacyRow: (row: Record<string, unknown>) => service.from('seasonal_media_metadata').upsert([row], { defaultToNull: false }),
+  });
+
+  if (outcome.failedWorkKeys.length > 0) {
+    console.warn('refresh-shelf-matches partial failure:', { stage: outcome.failureStage, failed: outcome.failed });
   }
-  if (classified.length) {
-    const service = createClient(url, serviceKey);
-    const { error: saveError } = await service.from('seasonal_media_metadata').upsert(
-      classified.map((entry) => entry.row),
-      { defaultToNull: false },
-    );
-    if (saveError) return reply({ error: 'Shelf matches could not be saved.' }, 503);
-    for (const { kind, row, canonicalDefaults } of classified) {
-      if (!row.tmdb_id) continue;
-      const endpoint = kind === 'film' ? 'movie' : 'tv';
-      const sourceRef = `tmdb:${endpoint}:${row.tmdb_id}`;
-      // Never promote user-supplied fields into canonical defaults; only provider data is registered.
-      if (canonicalDefaults) {
-        const { data: ensured, error: ensureError } = await service.rpc('ensure_provider_canonical_title', {
-          kind,
-          provider_name: 'tmdb',
-          provider_work_id: row.tmdb_id,
-          canonical_defaults: canonicalDefaults,
-          source_reference: sourceRef,
-        });
-        if (ensureError && ensureError.code !== 'PGRST202') {
-          console.warn('ensure_provider_canonical_title skipped:', ensureError.message);
-        }
-        const titleId = typeof ensured?.title_id === 'string' ? ensured.title_id : null;
-        if (titleId) {
-          const { error: relinkError } = await service.rpc('relink_provider_provisional_items', {
-            kind,
-            provider_name: 'tmdb',
-            provider_work_id: row.tmdb_id,
-            target_title_id: titleId,
-            target_work_key: row.work_key,
-            evidence_reference: sourceRef,
-          });
-          if (relinkError && relinkError.code !== 'PGRST202') {
-            console.warn('relink_provider_provisional_items skipped:', relinkError.message);
-          }
-        }
-      }
-      const { error: syncError } = await service.rpc('sync_seasonal_title_metadata', {
-        target_work_key: row.work_key,
-        target_tmdb_id: row.tmdb_id,
-        is_christmas: row.christmas_match,
-        metadata: row.shelf_metadata ?? null,
-        checked_ts: row.shelf_checked_at ?? row.checked_at,
-      });
-      if (syncError && syncError.code !== 'PGRST202') {
-        console.warn('sync_seasonal_title_metadata skipped:', syncError.message);
-      }
-    }
-  }
+
   return reply({
-    checked: classified.length, more: batch.length === 16, interrupted: classified.length < batch.length,
-    startedAt, afterKey: batch.at(-1)?.work_key,
+    checked: outcome.checked,
+    failed: outcome.failed,
+    registered: outcome.registered,
+    relinked: outcome.relinked,
+    seasonalSynced: outcome.seasonalSynced,
+    more: outcome.more,
+    interrupted: outcome.interrupted,
+    failureStage: outcome.failureStage,
+    error: outcome.error,
+    startedAt: outcome.startedAt,
+    afterKey: outcome.afterKey,
   });
 });
