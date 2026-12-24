@@ -248,3 +248,27 @@ export function detailChangesFromFormPayload(details, savedDetails, fallbackFiel
   }
   return changes;
 }
+
+export function mediaFormPayload(form) {
+  const optionalNumber = (value, { min, max } = {}) => {
+    if (value === '') return null;
+    const number = Number(value);
+    if (!Number.isInteger(number) || (min !== undefined && number < min) || (max !== undefined && number > max)) return undefined;
+    return number;
+  };
+  const year = optionalNumber(form.year, { min: 1000, max: 3000 });
+  const runtime = optionalNumber(form.runtime, { min: 1 });
+  if (!form.title.trim() || year === undefined || runtime === undefined) return null;
+  const list = (value) => [...new Set(value.split(',').map((part) => part.trim()).filter(Boolean))];
+  return {
+    title: form.title.trim(), type: form.type, year, creator: form.creator.trim() || null, director: form.director.trim() || null,
+    description: form.description.trim() || null, notes: form.notes.trim() || null, poster_url: form.poster_url.trim() || null,
+    format: form.format.trim() || null, platforms: list(form.platforms), genres: list(form.genres), runtime, owned: form.owned,
+  };
+}
+
+export function buildImportOverrides(item, sourceItem, inspection, options) {
+  const { descriptive, entry } = splitMediaChanges(item);
+  const baseline = mediaFormPayload(buildImportForm(sourceItem, inspection, options)) || {};
+  return { ...detailChangesFromFormPayload(descriptive, baseline), ...entry };
+}

@@ -16,8 +16,8 @@ export function homeAccessDenied(error) {
 }
 
 // Owned by App so switching to a library or searching Home keeps settled data.
-export function useHomeSection(rpc, { clubId, token, enabled, active, preview, members, revision, scopeKey, load }) {
-  const scope = useMemo(() => ({ clubId, token, enabled, preview, members, scopeKey }), [clubId, token, enabled, preview, members, scopeKey]);
+export function useHomeSection(rpc, { clubId, token, enabled, active, preview, identityPreview, members, revision, scopeKey, load }) {
+  const scope = useMemo(() => ({ clubId, token, enabled, preview, identityPreview, members, scopeKey }), [clubId, token, enabled, preview, identityPreview, members, scopeKey]);
   const [result, setResult] = useState(null);
   const [retry, setRetry] = useState(0);
   const updateVersion = useRef(0);
@@ -36,7 +36,11 @@ export function useHomeSection(rpc, { clubId, token, enabled, active, preview, m
       try {
         const requestArgs = scopeKey !== undefined
           ? scopeKey
-          : { target_club_id: clubId, ...(preview === undefined ? {} : { device_preview: preview }) };
+          : {
+            target_club_id: clubId,
+            ...(preview === undefined ? {} : { device_preview: preview }),
+            ...(identityPreview ? { identity_preview: true } : {}),
+          };
         const rows = await readHomeSection(
           rpc,
           requestArgs,

@@ -1,7 +1,7 @@
 import { supabaseRpc, supabaseSelect } from './supabase.js';
 import { buildWatchDemand, buildWatchGroupIdentities } from './watch-demand.js';
 import { SECTION_NOTE_DEFAULTS } from './section-notes.js';
-import { mediaReactionIdentity, qualifyingInterestCount } from './media-reactions.js';
+import { canonicalReactionWorkKey, mediaReactionIdentity, qualifyingInterestCount } from './media-reactions.js';
 import { chooseLibrary, normalizeLibrary } from './library-system.js';
 
 const MEDIA_SELECT = 'id,legacy_id,collection_id,library_id,type,title,year,status,priority,notes,poster_url,creator,director,description,format,platforms,genres,rating,star_rating,owned,runtime,external_ids,deleted_at,created_at,updated_at';
@@ -82,7 +82,7 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
   for (const reaction of reactions) {
     if (reaction.state && reaction.state !== 'active') continue;
     const person = profileById.get(reaction.user_id);
-    const keys = [reaction.work_key, ...(reaction.title_id ? [`canonical:${reaction.title_id}`] : [])].filter(Boolean);
+    const keys = [reaction.title_id ? `canonical:${reaction.title_id}` : reaction.work_key].filter(Boolean);
     for (const key of keys) {
       const current = reactionsByWork.get(key) || { like: [], priority: [] };
       if (person && !current[reaction.kind].some((entry) => entry.id === person.id)) current[reaction.kind].push(person);
@@ -136,7 +136,7 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
     loadedSections: loadedSections || ['screen', 'book', 'game'],
     media: mediaItems.map((item) => {
       const membership = membershipsByItem.get(item.id) || [];
-      const workReactions = (item.canonical_title_id && reactionsByWork.get(`canonical:${item.canonical_title_id}`)) || reactionsByWork.get(mediaReactionIdentity(item)) || { like: [], priority: [] };
+      const workReactions = reactionsByWork.get(canonicalReactionWorkKey(item)) || { like: [], priority: [] };
       return {
         item_id: item.legacy_id || item.id,
         database_id: item.id,
@@ -323,13 +323,9 @@ export function buildPriorityStampCounts(mediaItems, interests) {
 }
 
 export function buildPriorityStampInterests(mediaItems, reactions) {
-  const mediaIdByCanonical = new Map();
   const mediaIdByWorkKey = new Map();
   for (const item of mediaItems || []) {
-    if (item.canonical_title_id && !mediaIdByCanonical.has(item.canonical_title_id)) {
-      mediaIdByCanonical.set(item.canonical_title_id, item.id);
-    }
-    const workKey = mediaReactionIdentity(item);
+    const workKey = canonicalReactionWorkKey(item);
     if (!mediaIdByWorkKey.has(workKey)) mediaIdByWorkKey.set(workKey, item.id);
   }
 
@@ -340,7 +336,7 @@ export function buildPriorityStampInterests(mediaItems, reactions) {
       (reaction.state && reaction.state !== 'active') ||
       !reaction.user_id
     ) return [];
-    const mediaItemId = (reaction.title_id && mediaIdByCanonical.get(reaction.title_id)) || mediaIdByWorkKey.get(reaction.work_key);
+    const mediaItemId = mediaIdByWorkKey.get(reaction.title_id ? `canonical:${reaction.title_id}` : reaction.work_key);
     const identity = `${mediaItemId}|${reaction.user_id}`;
     if (!mediaItemId || seen.has(identity)) return [];
     seen.add(identity);
@@ -784,7 +780,7 @@ function buildMainWatchlistSnapshot({
     if (reaction.state && reaction.state !== 'active') continue;
     const person = profileById.get(reaction.user_id);
     if (!person) continue;
-    const keys = [reaction.work_key, ...(reaction.title_id ? [`canonical:${reaction.title_id}`] : [])].filter(Boolean);
+    const keys = [reaction.title_id ? `canonical:${reaction.title_id}` : reaction.work_key].filter(Boolean);
     for (const key of keys) {
       const current = reactionsByWork[key] || (reactionsByWork[key] = { like: [], priority: [] });
       if (current[reaction.kind] && !current[reaction.kind].some((entry) => entry.id === person.id)) {
@@ -804,20 +800,32 @@ function buildMainWatchlistSnapshot({
   }) };
 }
 
-export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken, ownerIds, cataloguePreview = false, identityEnabled = false, identityPreview = false, signal } = {}) {
+export async function loadMainWatchlistFromSupabase({ fresh = false, accessToken, ownerIds, clubId, cataloguePreview = false, identityEnabled = false, identityPreview = false, signal } = {}) {
   const allowedOwnerIds = Array.isArray(ownerIds) ? new Set(ownerIds) : null;
   const scopedOwnerIds = allowedOwnerIds ? [...allowedOwnerIds] : null;
   const options = { fresh, accessToken, signal };
   if (accessToken && (identityEnabled || identityPreview) && scopedOwnerIds?.length) {
     let context = null;
-    try {
-      context = await supabaseRpc('load_club_main_watchlist_context', {
-        target_owner_ids: scopedOwnerIds,
-        ...(cataloguePreview ? { catalogue_preview: true } : {}),
-        ...(identityPreview ? { identity_preview: true } : {}),
-      }, options);
-    } catch (error) {
-      if (error?.code !== 'PGRST202' && error?.status !== 403 && error?.code !== '42501') throw error;
+    const args = {
+      target_owner_ids: scopedOwnerIds,
+      ...(cataloguePreview ? { catalogue_preview: true } : {}),
+      ...(identityPreview ? { identity_preview: true } : {}),
+    };
+    if (clubId) {
+      try {
+        context = await supabaseRpc('load_club_main_watchlist_context', {
+          ...args, catalogue_preview: cataloguePreview, identity_preview: identityPreview, target_club_id: clubId,
+        }, options);
+      } catch (error) {
+        if (error?.code !== 'PGRST202') throw error;
+      }
+    }
+    if (!context) {
+      try {
+        context = await supabaseRpc('load_club_main_watchlist_context', args, options);
+      } catch (error) {
+        if (error?.code !== 'PGRST202') throw error;
+      }
     }
     if (context) {
       return context.collections?.length
@@ -901,7 +909,7 @@ export async function loadViewerScreenRatings({ collectionId, accessToken, catal
       }, options);
       if (Array.isArray(effectiveRows)) return effectiveRows;
     } catch (error) {
-      if (error?.code !== 'PGRST202' && error?.status !== 403 && error?.code !== '42501') throw error;
+      if (error?.code !== 'PGRST202') throw error;
     }
   }
   return rows;
