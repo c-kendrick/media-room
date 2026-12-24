@@ -77,18 +77,25 @@ export function presentClubHome(snapshot, { clubName, memberIds, day, christmasI
   }));
   const itemById = new Map(snapshot.media.map((item) => [item.database_id, item]));
   const mediaByWork = new Map();
+  const mediaByCanonical = new Map();
   for (const item of snapshot.media) {
     const workKey = mediaReactionIdentity(item);
     if (!mediaByWork.has(workKey)) mediaByWork.set(workKey, item);
+    if (item.canonical_title_id && !mediaByCanonical.has(item.canonical_title_id)) {
+      mediaByCanonical.set(item.canonical_title_id, item);
+    }
   }
   const copies = new Map();
   for (const { id, items } of featured) {
     items.forEach((row, index) => {
       let item = copies.get(row.id) || itemById.get(row.id);
       if (!item) {
+        const canonicalId = row.canonicalTitleId || row.card?.canonical_title_id || null;
         const reactionKey = mediaReactionIdentity(row.card);
-        const workReactions = snapshot.reactionsByWork?.[reactionKey];
-        const matchingSnapshotItem = mediaByWork.get(reactionKey);
+        const workReactions = (canonicalId && snapshot.reactionsByWork?.[`canonical:${canonicalId}`])
+          || snapshot.reactionsByWork?.[reactionKey];
+        const matchingSnapshotItem = (canonicalId && mediaByCanonical.get(canonicalId))
+          || mediaByWork.get(reactionKey);
         const likes = workReactions?.like ?? matchingSnapshotItem?.likes;
         const priorities = workReactions?.priority ?? matchingSnapshotItem?.priorities;
         item = {

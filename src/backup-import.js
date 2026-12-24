@@ -1,5 +1,5 @@
-const SECTIONS = new Set(['screen', 'book', 'game']);
-const TYPES = new Set(['film', 'television', 'book', 'game']);
+const SECTIONS = new Set(['screen', 'book', 'game', 'other']);
+const TYPES = new Set(['film', 'television', 'book', 'game', 'other']);
 
 export const BACKUP_IMPORT_LIMITS = Object.freeze({
   bytes: 25 * 1024 * 1024,

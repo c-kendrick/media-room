@@ -67,6 +67,7 @@ function recordUnique(map, key, entry) {
 }
 
 function buildViewerRatingIndex(viewerEntries) {
+  const byCanonical = new Map();
   const byTmdb = new Map();
   const byTitle = new Map();
   const byReaction = new Map();
@@ -76,18 +77,22 @@ function buildViewerRatingIndex(viewerEntries) {
   for (const entry of sorted) {
     const card = entry.card;
     const rating = normalizeStarRating(card.star_rating);
+    const canonicalId = entry.canonicalTitleId || card?.canonical_title_id || null;
     const tmdbKey = tmdbKeyOf(entry);
     const record = { rating, tmdbKey };
+    if (canonicalId && !byCanonical.has(canonicalId)) byCanonical.set(canonicalId, rating);
     if (tmdbKey && !byTmdb.has(tmdbKey)) byTmdb.set(tmdbKey, rating);
     if (card.year != null && card.year !== '') {
       recordUnique(byTitle, titleIdentity(card), record);
       recordUnique(byReaction, mediaReactionIdentity(card), record);
     }
   }
-  return { byTmdb, byTitle, byReaction };
+  return { byCanonical, byTmdb, byTitle, byReaction };
 }
 
-function lookupViewerRating(index, card, explicitTmdbKey = null) {
+function lookupViewerRating(index, card, explicitTmdbKey = null, explicitCanonicalId = null) {
+  const canonicalId = explicitCanonicalId || card?.canonical_title_id || null;
+  if (canonicalId && index.byCanonical.has(canonicalId)) return index.byCanonical.get(canonicalId);
   const tmdbKey = explicitTmdbKey || extractTmdbKey(card);
   if (tmdbKey && index.byTmdb.has(tmdbKey)) return index.byTmdb.get(tmdbKey);
   if (card?.year != null && card.year !== '') {
@@ -132,7 +137,7 @@ function compile(rules) {
 
 function matchingRow(shelf, row, rules) {
   if (shelf.id === 'seasonal-christmas') return row.christmasMatch;
-  if (curated[shelf.id]?.some((key) => key === row.workKey || key === titleIdentity(row.card))) return true;
+  if (curated[shelf.id]?.some((key) => key === row.workKey || key === row.legacyWorkKey || key === titleIdentity(row.card))) return true;
   return rules.some((alternative) => alternative.every((predicate) => predicate(row)));
 }
 
@@ -140,13 +145,16 @@ export function attachViewerRatingsToSeasonalRows(rows, viewerItems = [], viewer
   if (!Array.isArray(rows)) return rows;
   if (!viewerCollectionId) return rows.map((row) => ({ ...row, viewerStarRating: null }));
   const index = buildViewerRatingIndex(
-    (viewerItems || []).map((item) => ({ id: String(item.id || ''), watchlisted: false, workKey: extractTmdbKey(item), card: item })),
+    (viewerItems || []).map((item) => ({
+      id: String(item.id || ''), watchlisted: false, workKey: extractTmdbKey(item),
+      canonicalTitleId: item.canonical_title_id || null, card: item,
+    })),
   );
   return rows.map((row) => ({
     ...row,
     viewerStarRating: row.card?.collection_id === viewerCollectionId
       ? normalizeStarRating(row.card.star_rating)
-      : lookupViewerRating(index, row.card || {}, tmdbKeyOf(row)),
+      : lookupViewerRating(index, row.card || {}, tmdbKeyOf(row), row.canonicalTitleId || row.card?.canonical_title_id || null),
   }));
 }
 
@@ -161,11 +169,13 @@ export function matchHomeShelves(definitions, catalogue, { viewerCollectionId = 
   }
   for (const row of catalogue) {
     const metadata = row.metadata || {};
-    const key = row.workKey.includes(':tmdb:') || !row.card.year
+    const canonicalId = row.canonicalTitleId || row.card?.canonical_title_id || null;
+    const legacyKey = row.workKey.includes(':tmdb:') || !row.card.year
       ? row.workKey : known.get(titleIdentity(row.card)) || row.workKey;
-    if (!works.has(key)) works.set(key, []);
-    works.get(key).push({
-      ...row, workKey: key, metadata,
+    const groupKey = canonicalId ? `canonical:${canonicalId}` : legacyKey;
+    if (!works.has(groupKey)) works.set(groupKey, []);
+    works.get(groupKey).push({
+      ...row, workKey: legacyKey, legacyWorkKey: row.workKey, canonicalTitleId: canonicalId, metadata,
       genres: [...(row.card.genres || []), ...(metadata.genres || [])].map(normalize),
       keywords: (metadata.keywords || []).map(({ name }) => normalize(name)),
       countries: (metadata.countries || []).map(normalize),
@@ -188,9 +198,10 @@ export function matchHomeShelves(definitions, catalogue, { viewerCollectionId = 
       if (ratedViewerRows.length) {
         viewerStarRating = normalizeStarRating(pickRepresentative(ratedViewerRows).card.star_rating);
       } else if (!viewerRows.length && viewerIndex) {
-        const explicitTmdbKey = key.includes(':tmdb:') ? key : null;
+        const explicitTmdbKey = rows.find((row) => row.workKey.includes(':tmdb:'))?.workKey || null;
+        const explicitCanonicalId = key.startsWith('canonical:') ? key.slice(10) : null;
         for (const row of rows) {
-          const matched = lookupViewerRating(viewerIndex, row.card, explicitTmdbKey);
+          const matched = lookupViewerRating(viewerIndex, row.card, explicitTmdbKey, explicitCanonicalId);
           if (matched !== null) {
             viewerStarRating = matched;
             break;

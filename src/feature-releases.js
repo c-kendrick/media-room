@@ -10,4 +10,5 @@ export const FEATURES = [
   { id: 'date_logged_prompt', name: 'Date Logged prompts', description: 'Offer a date when adding an existing item to a dated shelf.', requires: 'account_settings' },
   { id: 'new_item_placement', name: 'New item placement', description: 'Add items to the beginning of ordinary shelves by default.', requires: 'account_settings' },
   { id: 'canonical_titles', name: 'Canonical Titles', description: 'Shared canonical works with owner-only personal versions across libraries.' },
+  { id: 'canonical_identity', name: 'Canonical Identity Consumers', description: 'Use canonical title IDs for ratings, reactions, Interest, requests, favourites, seasonal shelves, activity and backups.', requires: 'canonical_titles' },
 ];

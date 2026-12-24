@@ -73,6 +73,19 @@ Deno.serve(async (request) => {
     const service = createClient(url, serviceKey);
     const { error: saveError } = await service.from('seasonal_media_metadata').upsert(classified);
     if (saveError) return reply({ error: 'Christmas matches could not be saved.' }, 503);
+    for (const row of classified) {
+      if (!row.tmdb_id) continue;
+      const { error: syncError } = await service.rpc('sync_seasonal_title_metadata', {
+        target_work_key: row.work_key,
+        target_tmdb_id: row.tmdb_id,
+        is_christmas: row.christmas_match,
+        metadata: null,
+        checked_ts: row.checked_at,
+      });
+      if (syncError && syncError.code !== 'PGRST202') {
+        console.warn('sync_seasonal_title_metadata skipped:', syncError.message);
+      }
+    }
   }
   return reply({ checked: classified.length, more: batch.length === 16, interrupted: classified.length < batch.length });
 });

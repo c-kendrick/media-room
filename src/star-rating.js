@@ -15,11 +15,14 @@ export function matchesStarRatings(value, selectedRatings) {
   return rating !== null && selectedRatings.includes(String(rating));
 }
 
-export function applyMatchingStarRating(snapshot, collectionId, workKey, ratingForItem) {
+export function applyMatchingStarRating(snapshot, collectionId, workKey, ratingForItem, canonicalTitleId = null) {
   if (snapshot?.mainWatchlist || snapshot?.collectionId !== collectionId || !snapshot?.media?.length) return snapshot;
   let changed = false;
   const media = snapshot.media.map((item) => {
-    if ((item.collection_id ?? snapshot.collectionId) !== collectionId || mediaReactionIdentity(item) !== workKey) return item;
+    if ((item.collection_id ?? snapshot.collectionId) !== collectionId) return item;
+    const matchesCanonical = Boolean(canonicalTitleId && item.canonical_title_id && item.canonical_title_id === canonicalTitleId);
+    const matchesLegacy = !(canonicalTitleId && item.canonical_title_id) && mediaReactionIdentity(item) === workKey;
+    if (!matchesCanonical && !matchesLegacy) return item;
     const rating = ratingForItem(item);
     if (rating === item.star_rating) return item;
     changed = true;

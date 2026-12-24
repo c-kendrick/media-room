@@ -11,10 +11,13 @@ export const loadUserHub = (token, signal) => rpc(token, 'list_user_hub', {}, si
 
 const pendingMediaSocial = new Map();
 
-export function loadMediaSocial(token, itemId) {
-  const key = JSON.stringify([token, itemId]);
+export function loadMediaSocial(token, itemId, identityPreview = false) {
+  const key = JSON.stringify([token, itemId, Boolean(identityPreview)]);
   if (pendingMediaSocial.has(key)) return pendingMediaSocial.get(key);
-  const request = rpc(token, 'load_media_social', { target_media_item_id: itemId })
+  const request = rpc(token, 'load_media_social', {
+    target_media_item_id: itemId,
+    ...(identityPreview ? { identity_preview: true } : {}),
+  })
     .finally(() => pendingMediaSocial.delete(key));
   pendingMediaSocial.set(key, request);
   return request;

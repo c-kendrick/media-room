@@ -48,11 +48,15 @@ export async function updateMediaItem(accessToken, databaseId, changes) {
   return updated[0];
 }
 
-export function setMediaStarRating(accessToken, databaseId, starRating) {
+export function setMediaStarRating(accessToken, databaseId, starRating, identityPreview = false) {
   if (!accessToken || !databaseId) throw new Error('You must be signed in to rate this item.');
   return supabaseRequest('/rest/v1/rpc/set_media_star_rating', {
     method: 'POST', fresh: true,
-    body: { target_media_item_id: databaseId, rating_value: starRating },
+    body: {
+      target_media_item_id: databaseId,
+      rating_value: starRating,
+      ...(identityPreview ? { identity_preview: true } : {}),
+    },
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
   });
 }
@@ -340,9 +344,13 @@ export async function bulkImportMedia(accessToken, collectionId, shelfIds, secti
   }
 }
 
-export function importCollectionBackup(accessToken, collectionId, backup) {
+export function importCollectionBackup(accessToken, collectionId, backup, identityPreview = false) {
   return supabaseRequest('/rest/v1/rpc/import_collection_backup', { method: 'POST', fresh: true,
-    body: { target_collection_id: collectionId, backup },
+    body: {
+      target_collection_id: collectionId,
+      backup,
+      ...(identityPreview ? { identity_preview: true } : {}),
+    },
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' } });
 }
 

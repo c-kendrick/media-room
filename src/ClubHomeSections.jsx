@@ -23,7 +23,10 @@ const recordedDate = new Intl.DateTimeFormat('en-AU', {
 
 const dateLabel = (day) => activityDate.format(new Date(day + 'T00:00:00Z'));
 const request = (rpc, scope, args = {}) => supabaseRpc(rpc, {
-  target_club_id: scope.clubId, device_preview: scope.preview, ...args,
+  target_club_id: scope.clubId,
+  device_preview: scope.preview,
+  ...(scope.identityPreview ? { identity_preview: true } : {}),
+  ...args,
 }, { accessToken: scope.token, fresh: true });
 
 function Artwork({ media, Poster, posterUrl }) {

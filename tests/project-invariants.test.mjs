@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import './wrapped-refinements.test.mjs';
 import './navigation-swipe.test.mjs';
-import { buildWatchDemand } from '../src/watch-demand.js';
+import { buildWatchDemand, buildWatchGroupIdentities } from '../src/watch-demand.js';
+import { attachViewerRatingsToSeasonalRows, matchHomeShelves } from '../src/home-shelf-matching.js';
+import { presentClubHome } from '../src/home-update.js';
 import { applyMatchingStarRating, matchesStarRatings, normalizeStarRating, STAR_RATING_STEPS } from '../src/star-rating.js';
 import { applyShelfMemberships, OPTIMISTIC_APPEND_POSITION } from '../src/shelf-membership.js';
 import { SECTION_NOTE_COLUMNS, SECTION_NOTE_DEFAULTS } from '../src/section-notes.js';
@@ -19,7 +21,7 @@ import { createTvLibraryIndex } from '../src/tv/library-index.js';
 import { preloadShelfPosters } from '../src/tv/preload-posters.js';
 import { collectionSummaryStats } from '../src/collection-stats.js';
 import { appSiteUrl, authenticatedProfilePath, selectAuthenticatedProfile, signupRateLimitDetails } from '../src/auth.js';
-import { applyMainWatchlistInterest, applyReactionToSnapshot, mediaReactionIdentity, priorityInterestPresentation, qualifyingInterestCount } from '../src/media-reactions.js';
+import { applyMainWatchlistInterest, applyReactionToSnapshot, canonicalReactionWorkKey, mediaReactionIdentity, priorityInterestPresentation, qualifyingInterestCount } from '../src/media-reactions.js';
 import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayName, personInitial } from '../src/identity.js';
 import {
   buildPriorityStampCounts,
@@ -1313,8 +1315,8 @@ test('private clubs restrict collection visibility and stay admin-only', async (
   assert.match(migration, /if not public\.is_admin\(\) then raise exception 'Admin access required'/);
 
   assert.match(client, /Authorization: 'Bearer ' \+ \(accessToken \|\| SUPABASE_PUBLISHABLE_KEY\)/);
-  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false, (?:cataloguePreview = false, )?signal \}/);
-  assert.match(supabaseData, /loadMainWatchlistFromSupabase\(\{ fresh = false, accessToken, ownerIds, (?:cataloguePreview = false, )?signal \}/);
+  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false, (?:cataloguePreview = false, )?(?:identityEnabled = false, )?(?:identityPreview = false, )?signal \}/);
+  assert.match(supabaseData, /loadMainWatchlistFromSupabase\(\{ fresh = false, accessToken, ownerIds, (?:cataloguePreview = false, )?(?:identityEnabled = false, )?(?:identityPreview = false, )?signal \}/);
   assert.match(supabaseData, /\.filter\(\(interest\) => scopedProfileIds\.has\(interest\.user_id\)\)/);
   assert.match(supabaseData, /collection_id: 'in\.\(' \+ collectionIds\.join\(','\) \+ '\)'/);
   assert.match(admin, /rpc\/admin_list_clubs/);
@@ -1910,7 +1912,7 @@ test('each Club has an isolated Main Watchlist with personal fallback and distin
   const data = await read('src/supabase-data.js');
   const migration = await read('supabase/migrations/20260719030000_friends_and_member_clubs.sql');
   assert.match(app, /selectedMainWatchlistClub\?\.member_ids \|\| \[account\.profile\.id\]/);
-  assert.match(app, /loadMediaSnapshot\(\{\s*fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, (?:cataloguePreview: canonicalTitlesPreview, )?signal,\s*\}\)/);
+  assert.match(app, /loadMediaSnapshot\(\{\s*fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, (?:cataloguePreview: canonicalTitlesPreview, )?(?:identityEnabled: canonicalIdentityAvailable, )?(?:identityPreview: canonicalIdentityPreview, )?signal,\s*\}\)/);
   assert.match(app, /const selectedMainWatchlistClub = memberClubs\.find\([^\n]+\) \|\| memberClubs\[0\]/);
   assert.match(app, /clubs\.map\(\(club\) => <button/);
   assert.match(app, /if \(clubs\.length <= 1\) return <h1>\{title\}<\/h1>/);
@@ -2110,11 +2112,11 @@ test('Love changes debounce into an atomic last-state-wins batch with scoped rol
   assert.match(app, /const delay = Math\.min\(700 \+ \(loveActivityCount\.current \* 180\), 2_200\)/);
   assert.match(app, /window\.setTimeout\(\(\) => flushPendingLovesRef\.current\(\), delay\)/);
   assert.match(app, /setMediaLoveBatch\(accessToken, batch\)/);
-  assert.match(app, /loveFlushChain\.current = loveFlushChain\.current[\s\S]*\.then\(\(\) => setMediaLoveBatch\(accessToken, batch\)\)/);
+  assert.match(app, /loveFlushChain\.current = loveFlushChain\.current[\s\S]*\.then\(\(\) => (?:canonicalIdentityPreview \? setMediaLoveBatch\(accessToken, batch, true\) : )?setMediaLoveBatch\(accessToken, batch\)\)/);
   assert.match(app, /loveVersions\.current\.get\(change\.identity\) !== change\.version/);
   assert.match(app, /updateLoveSnapshots\(change\.item, change\.initialEnabled, person\)/);
   assert.match(app, /document\.visibilityState === 'hidden'/);
-  assert.match(reactions, /body: \{ reaction_changes: reactions \}/);
+  assert.match(reactions, /body: (?:identityPreview \? \{ reaction_changes: reactions, identity_preview: true \} : )?\{ reaction_changes: reactions \}/);
 });
 
 test('the user directory leads the Friends tab and admins opt in to Admin view', async () => {
@@ -4684,4 +4686,169 @@ test('Phase 2 canonical titles migration, Edge Functions and UI preserve privacy
   assert.match(app, /Replace details across all my entries/);
   assert.match(app, /canonical-dotted-bar/);
   assert.match(css, /\.canonical-dotted-bar\{/);
+});
+test('Phase 3 canonical star rating propagation matches canonicalTitleId across localised copies with legacy fallback', () => {
+  const snapshot = {
+    collectionId: 'col-1',
+    mainWatchlist: false,
+    media: [
+      { database_id: 'a', collection_id: 'col-1', type: 'film', title: 'Northern Lantern', year: 2019, canonical_title_id: 'canon-1', star_rating: 3 },
+      { database_id: 'b', collection_id: 'col-1', type: 'film', title: 'Die Nordlaterne', year: 2019, canonical_title_id: 'canon-1', star_rating: 2.5 },
+      { database_id: 'c', collection_id: 'col-1', type: 'film', title: 'Northern Lantern', year: 2019, canonical_title_id: 'canon-2', star_rating: 4 },
+      { database_id: 'd', collection_id: 'col-1', type: 'film', title: 'Northern Lantern', year: 2019, star_rating: 3.5 },
+    ],
+  };
+  const canonicalUpdated = applyMatchingStarRating(snapshot, 'col-1', mediaReactionIdentity(snapshot.media[0]), () => 4.5, 'canon-1');
+  assert.equal(canonicalUpdated.media[0].star_rating, 4.5);
+  assert.equal(canonicalUpdated.media[1].star_rating, 4.5);
+  assert.equal(canonicalUpdated.media[2].star_rating, 4);
+  assert.equal(canonicalUpdated.media[3].star_rating, 4.5);
+
+  const legacyUpdated = applyMatchingStarRating(snapshot, 'col-1', mediaReactionIdentity(snapshot.media[0]), () => 5, null);
+  assert.equal(legacyUpdated.media[0].star_rating, 5);
+  assert.equal(legacyUpdated.media[1].star_rating, 2.5);
+  assert.equal(legacyUpdated.media[2].star_rating, 5);
+  assert.equal(legacyUpdated.media[3].star_rating, 5);
+});
+
+test('Phase 3 watch demand, priority stamps, Main Watchlist interest, and reactions unify canonical titles while leaving Wrapped 2026 legacy items unchanged', () => {
+  const owner = { id: 'u1', username: 'owner', display_name: 'Owner' };
+  const peer = { id: 'u2', username: 'peer', display_name: 'Peer' };
+  const collections = [
+    { id: 'c1', owner_id: 'u1', title: "Owner's Collection" },
+    { id: 'c2', owner_id: 'u2', title: "Peer's Collection" },
+  ];
+  const canonItems = [
+    { id: 'm1', collection_id: 'c1', type: 'film', title: 'Northern Lantern', year: 2019, canonical_title_id: 'canon-1' },
+    { id: 'm2', collection_id: 'c2', type: 'film', title: 'Die Nordlaterne', year: 2019, canonical_title_id: 'canon-1' },
+  ];
+  const legacyItems = [
+    { id: 'l1', collection_id: 'c1', type: 'film', title: 'Northern Lantern', year: 2019 },
+    { id: 'l2', collection_id: 'c2', type: 'film', title: 'Die Nordlaterne', year: 2019 },
+  ];
+
+  const canonGroups = buildWatchGroupIdentities(canonItems);
+  assert.equal(canonGroups.get('m1'), 'canonical:canon-1');
+  assert.equal(canonGroups.get('m2'), 'canonical:canon-1');
+
+  const legacyGroups = buildWatchGroupIdentities(legacyItems);
+  assert.notEqual(legacyGroups.get('l1'), legacyGroups.get('l2'));
+
+  const canonDemand = buildWatchDemand(canonItems, collections, [], [owner, peer]);
+  assert.equal(canonDemand.get('m1').length, 2);
+  assert.equal(canonDemand.get('m2').length, 2);
+
+  const legacyDemand = buildWatchDemand(legacyItems, collections, [], [owner, peer]);
+  assert.equal(legacyDemand.get('l1').length, 1);
+  assert.equal(legacyDemand.get('l2').length, 1);
+
+  assert.equal(canonicalReactionWorkKey(canonItems[0]), 'canonical:canon-1');
+  assert.equal(canonicalReactionWorkKey(legacyItems[0]), mediaReactionIdentity(legacyItems[0]));
+
+  const reactions = [{ user_id: 'u2', kind: 'priority', work_key: mediaReactionIdentity(canonItems[1]), title_id: 'canon-1', state: 'active' }];
+  const interests = buildPriorityStampInterests(canonItems, reactions);
+  assert.ok(interests.some((row) => row.media_item_id === 'm1' && row.user_id === 'u2'));
+
+  const collectionSnapshot = {
+    collectionId: 'c1',
+    mainWatchlist: false,
+    mediaShelves: [{ shelf_id: 's1', showInMainWatchlist: true, deleted_at: null }],
+    media: [{ database_id: 'm1', type: 'film', title: 'Northern Lantern', year: 2019, canonical_title_id: 'canon-1', lists: ['s1'] }],
+  };
+  const mainWatchlist = {
+    mainWatchlist: true,
+    media: [{ database_id: 'm2', type: 'film', title: 'Die Nordlaterne', year: 2019, canonical_title_id: 'canon-1', watchDemand: [owner, peer], watchlistedBy: [owner, peer], priorities: [peer], demandCount: 2 }],
+  };
+  const enriched = applyMainWatchlistInterest(collectionSnapshot, mainWatchlist);
+  assert.equal(enriched.media[0].demandCount, 2);
+  assert.equal(enriched.media[0].watchDemand.length, 2);
+
+  const reacted = applyReactionToSnapshot({
+    reactionsByWork: {},
+    media: [
+      { database_id: 'm1', type: 'film', title: 'Northern Lantern', year: 2019, canonical_title_id: 'canon-1', likes: [], priorities: [] },
+      { database_id: 'm2', type: 'film', title: 'Die Nordlaterne', year: 2019, canonical_title_id: 'canon-1', likes: [], priorities: [] },
+    ],
+  }, { database_id: 'm1', type: 'film', title: 'Northern Lantern', year: 2019, canonical_title_id: 'canon-1' }, 'priority', true, peer);
+  assert.equal(reacted.media[1].priorities.length, 1);
+  assert.equal(reacted.reactionsByWork['canonical:canon-1'].priority.length, 1);
+});
+
+test('Phase 3 Home shelf matching, seasonal viewer ratings, and Club Home presentation honour canonical_title_id and curated TMDB compatibility', () => {
+  const catalogue = [
+    {
+      id: 'a', workKey: 'film:northern lantern:2019', canonicalTitleId: 'canon-1', watchlisted: true, metadata: { genres: ['Drama'] }, overrides: {},
+      card: { collection_id: 'col-peer', type: 'film', title: 'Northern Lantern', year: 2019, owned: false, poster_url: 'https://example.invalid/a.jpg', external_ids: {}, canonical_title_id: 'canon-1' },
+    },
+    {
+      id: 'b', workKey: 'film:die nordlaterne:2019', canonicalTitleId: 'canon-1', watchlisted: false, metadata: { genres: ['Drama'] }, overrides: {},
+      card: { collection_id: 'col-me', type: 'film', title: 'Die Nordlaterne', year: 2019, owned: true, star_rating: 4.5, poster_url: 'https://example.invalid/b.jpg', external_ids: {}, canonical_title_id: 'canon-1' },
+    },
+    {
+      id: 'cur', workKey: 'film:tmdb:391713', watchlisted: false, metadata: {}, overrides: {},
+      card: { collection_id: 'col-peer', type: 'film', title: 'Lady Bird', year: 2017, owned: false, external_ids: { tmdb: '391713' } },
+    },
+  ];
+  const matched = matchHomeShelves([
+    { id: 'spotlight-drama', title: 'Drama', rules: 'g:drama' },
+    { id: 'seasonal-women', title: 'Women in Film', rules: '' },
+  ], catalogue, { viewerCollectionId: 'col-me' });
+  const drama = matched.find((shelf) => shelf.id === 'spotlight-drama');
+  assert.equal(drama.items.length, 1);
+  assert.equal(drama.items[0].viewerStarRating, 4.5);
+  assert.equal(matched.find((shelf) => shelf.id === 'seasonal-women').items.length, 1);
+
+  const seasonalWithRatings = attachViewerRatingsToSeasonalRows(
+    [{ id: 'x1', canonicalTitleId: 'canon-1', card: { collection_id: 'col-peer', type: 'film', title: 'Northern Lantern', year: 2019, canonical_title_id: 'canon-1' } }],
+    [{ id: 'v1', type: 'film', title: 'Die Nordlaterne', year: 2019, star_rating: 4.0, canonical_title_id: 'canon-1' }],
+    'col-me',
+  );
+  assert.equal(seasonalWithRatings[0].viewerStarRating, 4.0);
+
+  const home = presentClubHome({
+    mediaShelves: [{ shelf_id: 'main-priority-watchlist', name: 'Watchlist', virtual: true }],
+    media: [{ database_id: 'm1', type: 'film', title: 'Northern Lantern', year: 2019, canonical_title_id: 'canon-1', likes: [{ id: 'u2', display_name: 'Peer' }], priorities: [] }],
+    reactionsByWork: { 'canonical:canon-1': { like: [{ id: 'u2', display_name: 'Peer' }], priority: [] } },
+    collectionOwnerNames: { 'col-me': 'Owner' },
+  }, {
+    clubName: 'Film Club',
+    memberIds: ['u1'],
+    day: '2026-12-24',
+    featuredShelves: [{
+      id: 'seasonal-christmas', title: 'Home for Christmas', subtitle: 'Festive',
+      items: [{ id: 'seasonal-copy', canonicalTitleId: 'canon-1', card: { collection_id: 'col-peer', type: 'film', title: 'Die Nordlaterne', year: 2019, canonical_title_id: 'canon-1' } }],
+    }],
+    viewerCollectionId: 'col-me',
+  });
+  const seasonalItem = home.media.find((item) => item.database_id === 'seasonal-copy');
+  assert.equal(seasonalItem.likes.length, 1);
+  assert.equal(seasonalItem.likes[0].id, 'u2');
+});
+
+test('Phase 3 SQL migration and seasonal Edge Functions preserve Wrapped invariants, feature gates, and security boundaries', async () => {
+  const migration = await read('supabase/migrations/20261221010000_canonical_title_identity_consumers.sql');
+  const refreshShelf = await read('supabase/functions/refresh-shelf-matches/index.ts');
+  const refreshXmas = await read('supabase/functions/refresh-christmas-metadata/index.ts');
+  const features = await read('src/feature-releases.js');
+  const supabaseData = await read('src/supabase-data.js');
+
+  assert.match(migration, /values \('canonical_identity', false, false, 'canonical_titles'\)/);
+  assert.doesNotMatch(migration, /alter table public\.media_items/i);
+  assert.doesNotMatch(migration, /create(?: or replace)? function public\.(media_reaction_work_key|media_social_provider_ids|media_social_match_rank|media_social_item_is_visible|load_wrapped_2026)/i);
+  assert.doesNotMatch(migration.replace(/--.*$/gm, ''), /wrapped_history\./i);
+  assert.match(migration, /revoke all on all tables in schema media_catalogue from public, anon, authenticated, service_role;/i);
+  assert.match(migration, /revoke all on function public\.sync_seasonal_title_metadata\(text, text, boolean, jsonb, timestamptz\) from public, anon, authenticated;/i);
+  assert.match(migration, /grant execute on function public\.sync_seasonal_title_metadata\(text, text, boolean, jsonb, timestamptz\) to service_role;/i);
+  assert.match(migration, /public\.can_view_media_reaction\(/);
+  assert.match(migration, /reconcile_consumer_identities\(\)/);
+  assert.match(migration, /cl\.owner_id = actor/);
+  assert.match(migration, /ti\.recorded_at desc/);
+  assert.match(migration, /k\.title_id/);
+
+  assert.match(refreshShelf, /sync_seasonal_title_metadata/);
+  assert.match(refreshShelf, /PGRST202/);
+  assert.match(refreshXmas, /sync_seasonal_title_metadata/);
+  assert.match(refreshXmas, /PGRST202/);
+  assert.match(features, /id: 'canonical_identity'[\s\S]*requires: 'canonical_titles'/);
+  assert.match(supabaseData, /load_club_main_watchlist_context/);
 });

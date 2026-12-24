@@ -26,14 +26,18 @@ export function watchIdentity(item) {
 
 export function buildWatchGroupIdentities(mediaItems) {
   const itemsByBase = new Map();
+  const identityByMediaId = new Map();
   for (const item of mediaItems) {
+    if (item.canonical_title_id) {
+      identityByMediaId.set(item.id, `canonical:${item.canonical_title_id}`);
+      continue;
+    }
     const base = watchBaseIdentity(item);
     const items = itemsByBase.get(base) || [];
     items.push(item);
     itemsByBase.set(base, items);
   }
 
-  const identityByMediaId = new Map();
   for (const [base, items] of itemsByBase) {
     const knownYears = [...new Set(items.map((item) => Number(item.year) || null).filter(Boolean))];
     for (const item of items) {
