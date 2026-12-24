@@ -577,6 +577,38 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', pg_temp.cid(4)::text, true);
 select public.set_feature_release('canonical_identity', 'disabled');
 reset role;
+
+\if :{?phase4_recovery}
+\if :phase4_recovery
+-- Simulate a real legacy-only removal during the rollback window.
+do $$
+begin
+  if not exists (select from media_catalogue.title_reactions
+    where user_id = pg_temp.cid(2) and kind = 'like' and state = 'active')
+    or not exists (select from public.media_reactions
+    where user_id = pg_temp.cid(2) and kind = 'like' and state = 'active') then
+    raise exception 'Expected a mirrored peer Like before rollback write';
+  end if;
+end;
+$$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(2)::text, true);
+select public.set_media_reaction(pg_temp.cid(103), 'like', false, false);
+reset role;
+do $$
+begin
+  if exists (select from public.media_reactions where user_id = pg_temp.cid(2) and kind = 'like') then
+    raise exception 'Legacy removal failed';
+  end if;
+  perform media_catalogue.reconcile_consumer_identities();
+  if exists (select from media_catalogue.title_reactions
+    where user_id = pg_temp.cid(2) and kind = 'like' and state = 'active') then
+    raise exception 'Recovery blocked: legacy unlike left an active canonical Like';
+  end if;
+end;
+$$;
+\endif
+\endif
 do $$
 declare
   rec jsonb;

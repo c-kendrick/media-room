@@ -91,19 +91,19 @@ begin
 end;
 $$;
 
-select ok(not has_function_privilege('anon', 'public.load_media_social(uuid)', 'execute'),
+select ok(not has_function_privilege('anon', 'public.load_media_social(uuid,boolean)', 'execute'),
   'anonymous and link-only viewers have no Social endpoint access');
-select ok(has_function_privilege('authenticated', 'public.load_media_social(uuid)', 'execute'),
+select ok(has_function_privilege('authenticated', 'public.load_media_social(uuid,boolean)', 'execute'),
   'signed-in users can call Social through the guarded RPC');
 select ok(not has_table_privilege('authenticated', 'public.media_social_reaction_sources', 'select'),
   'reaction source pointers are inaccessible via the Data API');
 do $$begin perform pg_temp.social_as('inactive'); end$$;
-select throws_ok($$select pg_temp.social_snapshot()$$, 'P0001', 'Approved active account required',
+select throws_ok($$select pg_temp.social_snapshot()$$, '42501', 'Approved active account required.',
   'inactive viewers cannot load Social');
 do $$begin perform pg_temp.social_as('viewer'); end$$;
-select throws_ok($$select pg_temp.social_snapshot('private-anchor')$$, 'P0001', 'Visible media item required',
+select throws_ok($$select pg_temp.social_snapshot('private-anchor')$$, '42501', 'Visible media item required.',
   'a private item ID cannot be used as the lookup target');
-select throws_ok($$select pg_temp.social_snapshot('deleted')$$, 'P0001', 'Visible media item required',
+select throws_ok($$select pg_temp.social_snapshot('deleted')$$, '42501', 'Visible media item required.',
   'a deleted item ID cannot be used as the lookup target');
 
 select is(jsonb_array_length(pg_temp.social_snapshot()->'activity'), 5,
