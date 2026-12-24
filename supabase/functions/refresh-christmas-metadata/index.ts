@@ -1,6 +1,8 @@
 // Reuse the TMDB_API_KEY already used by the Film & TV enrichment functions.
 // This worker neither inserts nor changes media records.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { processChristmasMetadataBatch } from '../_shared/refresh-christmas-metadata-core.js';
+import { resolveCanonicalSyncMode } from '../_shared/refresh-shelf-matches-core.js';
 import { loadTmdbJson, resolveTmdbId, type TmdbType } from '../_shared/tmdb-identity.ts';
 
 const cors = {
@@ -61,48 +63,41 @@ Deno.serve(async (request) => {
     ? reply({ error: 'An active administrator in this club is required.' }, 403)
     : reply({ error: 'The catalogue could not be loaded.' }, 503);
   const batch = data as Candidate[];
-  if (!batch.length) return reply({ checked: 0, failed: 0, more: false, interrupted: false });
+  if (!batch.length) return reply({ checked: 0, failed: 0, seasonalSynced: 0, more: false, interrupted: false });
 
   const apiKey = Deno.env.get('TMDB_API_KEY');
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!apiKey || !serviceKey) return reply({ error: 'Christmas catalogue enrichment is unavailable.' }, 503);
 
-  const classified: Classified[] = [];
   const checkedAt = new Date().toISOString();
-  for (let start = 0; start < batch.length; start += 4) {
-    const checked = await Promise.allSettled(batch.slice(start, start + 4).map((item) => classify(item, apiKey, checkedAt)));
-    for (const result of checked) if (result.status === 'fulfilled') classified.push(result.value);
-    if (checked.some((result) => result.status === 'rejected')) break;
+  const service = createClient(url, serviceKey);
+
+  const { data: flagRows, error: flagError } = await service
+    .from('home_feature_flags')
+    .select('id')
+    .in('id', ['canonical_titles', 'canonical_identity']);
+  const syncMode = resolveCanonicalSyncMode(flagRows, flagError);
+
+  const outcome = await processChristmasMetadataBatch({
+    batch,
+    checkedAt,
+    allowLegacyOnly: syncMode.allowLegacyOnly,
+    classifyCandidate: (item: Candidate, ts: string) => classify(item, apiKey, ts),
+    syncSeasonalTitle: (params: Record<string, unknown>) => service.rpc('sync_seasonal_title_metadata', params),
+    saveLegacyRow: (row: Record<string, unknown>) => service.from('seasonal_media_metadata').upsert([row]),
+  });
+
+  if (outcome.failedWorkKeys.length > 0) {
+    console.warn('refresh-christmas-metadata partial failure:', { stage: outcome.failureStage, failed: outcome.failed });
   }
 
-  let savedCount = 0;
-  let syncFailures = 0;
-  if (classified.length) {
-    const service = createClient(url, serviceKey);
-    for (const { kind, row } of classified) {
-      if (row.tmdb_id) {
-        const { error: syncError } = await service.rpc('sync_seasonal_title_metadata', {
-          target_work_key: `${kind}:tmdb:${row.tmdb_id}`,
-          target_tmdb_id: row.tmdb_id,
-          is_christmas: row.christmas_match,
-          metadata: null,
-          checked_ts: row.checked_at,
-        });
-        if (syncError && syncError.code !== 'PGRST202') {
-          console.warn('sync_seasonal_title_metadata failed:', syncError.message);
-          syncFailures += 1;
-          continue;
-        }
-      }
-      const { error: saveError } = await service.from('seasonal_media_metadata').upsert([row]);
-      if (saveError) {
-        console.warn('seasonal_media_metadata save failed:', saveError.message);
-        syncFailures += 1;
-        continue;
-      }
-      savedCount += 1;
-    }
-  }
-  const failed = (batch.length - classified.length) + syncFailures;
-  return reply({ checked: savedCount, failed, more: batch.length === 16 || failed > 0, interrupted: failed > 0 });
+  return reply({
+    checked: outcome.checked,
+    failed: outcome.failed,
+    seasonalSynced: outcome.seasonalSynced,
+    more: outcome.more,
+    interrupted: outcome.interrupted,
+    failureStage: outcome.failureStage,
+    error: outcome.error,
+  });
 });

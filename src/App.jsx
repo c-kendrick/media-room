@@ -61,6 +61,7 @@ import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayNa
 import { clearCachedAccount, deleteCachedSection, invalidateLibrarySnapshot, readCachedSection, writeCachedSnapshot } from './section-cache.js';
 import { canMoveShelfItem, canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, setShelfDraftDateOrder, SHELF_SET_SIZE, sortShelfDraftByStars, validateShelfDraft } from './shelf-order.js';
 import { formatLoggedDate, normalizeLoggedDate } from './logged-date.js';
+import { clearShelfMatchResumeForUser } from './shelf-match-refresh.js';
 import { AccountPreferences, useAccountPreferences } from './AccountPreferences.jsx';
 import LoggedDatePrompt from './LoggedDatePrompt.jsx';
 import { WrappedInvite } from './WrappedInvite.jsx';
@@ -3058,6 +3059,7 @@ export default function App({ tv = false } = {}) {
           }}
           onSignedOut={() => {
             homeFeatures.clearPreview();
+            clearShelfMatchResumeForUser(viewerId);
             setFeaturesOpen(false);
             setWrappedDemo(false);
             setWrappedClubId(null);
@@ -3097,7 +3099,7 @@ export default function App({ tv = false } = {}) {
           notify={setToast}
         />
       )}
-      {recoveryOpen && <RecoveryPasswordDialog account={account} onClose={() => setRecoveryOpen(false)} onComplete={async () => { await signOut(); homeFeatures.clearPreview(); setAccount(null); setRecoveryOpen(false); setAccountOpen(true); window.history.replaceState({}, '', appSiteUrl()); setToast('Password updated. Sign in with your new password.'); }} />}
+      {recoveryOpen && <RecoveryPasswordDialog account={account} onClose={() => setRecoveryOpen(false)} onComplete={async () => { await signOut(); homeFeatures.clearPreview(); clearShelfMatchResumeForUser(viewerId); setAccount(null); setRecoveryOpen(false); setAccountOpen(true); window.history.replaceState({}, '', appSiteUrl()); setToast('Password updated. Sign in with your new password.'); }} />}
 
       {shareOpen && ownCollection && <ShareCollectionDialog accessToken={accessToken} collectionId={ownCollection.id} collectionTitle={ownCollection.title} notify={setToast} onClose={() => setShareOpen(false)} />}
       {usersOpen && <UsersDialog accessToken={accessToken} currentUser={account.profile} hub={userHub} setHub={setUserHub} refreshHub={refreshUserHub} notify={setToast} onClose={() => setUsersOpen(false)} onVisibilityChanged={async () => { const nextCollections = await loadPublicCollections({ fresh: true, accessToken }); setCollections(nextCollections); clearSnapshotCaches({ persistent: true }); }} />}
@@ -3134,7 +3136,7 @@ export default function App({ tv = false } = {}) {
       {datePrompt && <LoggedDatePrompt item={datePrompt.item} shelf={datePrompt.shelf} Button={Button} onAnswer={answerDatePrompt} />}
       {preferencesVisible && <AccountPreferences preferences={preferences} features={homeFeatures} Button={Button}
         onClose={() => { setPreferencesOpen(false); setAccountOpen(true); }} />}
-      {featuresVisible && <FeaturesLayer settings={homeFeatures} club={activeClub} accessToken={accessToken} catalogue={featuresOpen === 'catalogue'}
+      {featuresVisible && <FeaturesLayer settings={homeFeatures} club={activeClub} accountId={viewerId} accessToken={accessToken} catalogue={featuresOpen === 'catalogue'}
         confirming={Boolean(confirmation)} allowPublishedActivityPreview={!tv && !activityCanRecord} onConfirm={setConfirmation}
         onOpenDemo={tv ? null : () => { setFeaturesOpen(false); setWrappedDemo(true); }}
         onMetadataChange={() => setMetadataRevision((current) => current + 1)}

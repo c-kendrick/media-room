@@ -1,53 +1,50 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCw, X } from 'lucide-react';
 import { FEATURES } from './feature-releases.js';
+import {
+  formatShelfMatchResumeStatus,
+  readShelfMatchResume,
+  runShelfMatchRefresh,
+  shelfMatchResumeKey,
+} from './shelf-match-refresh.js';
 import { refreshShelfMatches } from './use-home-features.js';
 
-export default function HomeFeaturesDialog({ settings, club, accessToken, catalogue, confirming, allowPublishedActivityPreview, onConfirm, onMetadataChange, onOpenDemo, onClose, Button }) {
+export default function HomeFeaturesDialog({ settings, club, accountId, accessToken, catalogue, confirming, allowPublishedActivityPreview, onConfirm, onMetadataChange, onOpenDemo, onClose, Button }) {
+  const scopeKey = useMemo(
+    () => shelfMatchResumeKey({ userId: accountId, accessToken, clubId: club?.id }),
+    [accountId, accessToken, club?.id],
+  );
   const [refreshing, setRefreshing] = useState(false);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(() => (catalogue ? formatShelfMatchResumeStatus(readShelfMatchResume(scopeKey)) : ''));
   const refreshVersion = useRef(0);
   const dialog = useRef(null);
-  const refreshStart = useRef(null);
   useEffect(() => {
     dialog.current?.querySelector('button')?.focus();
     return () => { refreshVersion.current += 1; };
   }, []);
 
+  useEffect(() => {
+    refreshVersion.current += 1;
+    setRefreshing(false);
+    setStatus(catalogue ? formatShelfMatchResumeStatus(readShelfMatchResume(scopeKey)) : '');
+  }, [catalogue, scopeKey]);
+
   const refreshMatches = async () => {
     if (refreshing || !club) return;
     const version = ++refreshVersion.current;
     setRefreshing(true);
-    setStatus('Checking the club catalogue…');
-    let checked = 0;
     try {
-      let more;
-      let afterKey = null;
-      if (refreshStart.current?.clubId !== club.id) refreshStart.current = null;
-      do {
-        const batch = await refreshShelfMatches(accessToken, club.id, { startedAt: refreshStart.current?.startedAt, afterKey });
-        if (version !== refreshVersion.current) return;
-        refreshStart.current = { clubId: club.id, startedAt: batch.startedAt };
-        checked += batch.checked || 0;
-        const failed = Number(batch.failed || 0);
-        setStatus(checked + ' catalogue entries checked.');
-        if (batch.interrupted || failed > 0) {
-          throw new Error(batch.error || (batch.failureStage === 'tmdb_unavailable'
-            ? 'TMDB is temporarily unavailable.'
-            : 'Some shelf matches could not be synced.'));
-        }
-        afterKey = batch.afterKey ?? null;
-        more = batch.more;
-      } while (more);
-      refreshStart.current = null;
-      setStatus(checked ? checked + ' catalogue entries checked. Matches are ready.' : 'Shelf matches are up to date.');
-    } catch (error) {
-      if (version === refreshVersion.current) setStatus(error.message + ' Select Refresh Shelf Matches to resume.');
+      const result = await runShelfMatchRefresh({
+        scopeKey,
+        clubId: club.id,
+        accessToken,
+        fetchBatch: refreshShelfMatches,
+        isActive: () => version === refreshVersion.current,
+        onStatus: setStatus,
+      });
+      if (result.sessionChecked > 0) onMetadataChange();
     } finally {
-      if (version === refreshVersion.current) {
-        setRefreshing(false);
-        if (checked) onMetadataChange();
-      }
+      if (version === refreshVersion.current) setRefreshing(false);
     }
   };
 
