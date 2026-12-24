@@ -156,6 +156,75 @@ async function cacheTitleShelfMetadata(result: NonNullable<Awaited<ReturnType<ty
   if (error) console.warn('Could not cache shelf metadata for the selected title.', error.code);
 }
 
+async function ensureCanonicalTmdbTitle(result: NonNullable<Awaited<ReturnType<typeof getTmdbTitle>>>): Promise<string | null> {
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!serviceKey) return null;
+  const { match, detail } = result;
+  const service = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey);
+  const endpoint = match.type === 'film' ? 'movie' : 'tv';
+  const original = endpoint === 'movie' ? detail.original_title : detail.original_name;
+  const year = typeof match.year === 'number' && Number.isInteger(match.year) && match.year >= 1000 && match.year <= 9999 ? match.year : null;
+  const runtime = typeof match.details?.runtime === 'number' && Number.isInteger(match.details.runtime) && match.details.runtime > 0 ? match.details.runtime : null;
+  const canonicalDefaults: Record<string, unknown> = {
+    title: match.title,
+    year,
+    director: match.details?.director || null,
+    creator: match.details?.creator || null,
+    description: match.details?.description || null,
+    poster_url: match.poster_url || null,
+    genres: Array.isArray(match.details?.genres) ? match.details.genres.filter((genre) => typeof genre === 'string') : [],
+    runtime,
+  };
+  if (original && original !== match.title) canonicalDefaults.alternate_titles = [original];
+  // Never promote user-supplied fields into canonical defaults; only provider data is registered.
+  const { data, error } = await service.rpc('ensure_provider_canonical_title', {
+    kind: match.type,
+    provider_name: 'tmdb',
+    provider_work_id: String(match.tmdb_id),
+    canonical_defaults: canonicalDefaults,
+    source_reference: `tmdb:${endpoint}:${match.tmdb_id}`,
+  }).abortSignal(AbortSignal.timeout(2500));
+  if (error) {
+    if (error.code !== 'PGRST202') console.warn('Could not register canonical title for TMDB match.', error.code);
+    return null;
+  }
+  return typeof data?.title_id === 'string' ? data.title_id : null;
+}
+
+async function overlayEffectiveDetails(client: SupabaseClient, items: MediaItem[], cataloguePreview: boolean): Promise<MediaItem[]> {
+  if (!items.length) return items;
+  const { data, error } = await client.rpc('load_effective_media_items', {
+    target_media_item_ids: items.map((item) => item.id),
+    catalogue_preview: cataloguePreview,
+  });
+  if (error) {
+    if (error.code === 'PGRST202') return items;
+    console.warn('Could not read effective media details; using raw entry rows.', error.code);
+    return items;
+  }
+  if (!Array.isArray(data)) return items;
+  const byId = new Map(data.map((row: MediaItem) => [row.id, row]));
+  return items.map((item) => byId.has(item.id) ? { ...item, ...byId.get(item.id) } : item);
+}
+
+async function saveEnrichedDetails(client: SupabaseClient, itemId: string, changes: Details, cataloguePreview: boolean) {
+  const { data, error } = await client.rpc('save_media_item_details', {
+    target_media_item_id: itemId,
+    changes,
+    catalogue_preview: cataloguePreview,
+  });
+  if (!error) {
+    return {
+      error: null,
+      affected_item_ids: Array.isArray(data?.affected_item_ids) ? data.affected_item_ids : [itemId],
+      affected_library_ids: Array.isArray(data?.affected_library_ids) ? data.affected_library_ids : [],
+    };
+  }
+  if (error.code !== 'PGRST202') return { error, affected_item_ids: [], affected_library_ids: [] };
+  const { error: updateError } = await client.from('media_items').update(changes).eq('id', itemId);
+  return { error: updateError, affected_item_ids: updateError ? [] : [itemId], affected_library_ids: [] };
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -165,6 +234,7 @@ Deno.serve(async (request) => {
     const { data: { user } } = await client.auth.getUser();
     if (!user) return json({ error: 'Session expired.' }, 401);
     const body = await request.json();
+    const cataloguePreview = body.catalogue_preview === true;
     const { data: profile } = await client.from('profiles').select('role,approved_at,deactivated_at').eq('id', user.id).single();
     if (body.screen_title_query !== undefined || body.screen_title_match !== undefined) {
       if (!profile?.approved_at || profile.deactivated_at) return json({ error: 'An approved account is required to search for titles.' }, 403);
@@ -190,7 +260,11 @@ Deno.serve(async (request) => {
         const result = await getTmdbTitle(type, id, key);
         if (!result) return json({ error: 'The selected title is no longer available.' }, 404);
         await cacheTitleShelfMetadata(result).catch(() => console.warn('Could not cache shelf metadata for the selected title.'));
-        return json({ match: result.match });
+        const canonicalTitleId = await ensureCanonicalTmdbTitle(result).catch(() => {
+          console.warn('Could not register canonical title for the selected title.');
+          return null;
+        });
+        return json({ match: canonicalTitleId ? { ...result.match, canonical_title_id: canonicalTitleId } : result.match });
       } catch { return json({ error: 'Details for the selected title could not be loaded. Try again.' }, 503); }
     }
     if (body.draft !== undefined) {
@@ -211,8 +285,9 @@ Deno.serve(async (request) => {
       if (body.library_id) itemQuery = itemQuery.eq('library_id', body.library_id);
       const { data: rows, error } = await itemQuery;
       if (error) return json({ error: error.message }, 400);
+      const effectiveRows = await overlayEffectiveDetails(client, (rows || []) as MediaItem[], cataloguePreview);
       const types = body.enrich_section === 'screen' ? ['film', 'television'] : [body.enrich_section];
-      const targets = (rows || []).filter((item: MediaItem) => types.includes(item.type) && writableFields.some((field) => isBlank(item[field]))).slice(0, 50);
+      const targets = effectiveRows.filter((item: MediaItem) => types.includes(item.type) && writableFields.some((field) => isBlank(item[field]))).slice(0, 50);
       if (targets.length) {
         const limited = await enforceRateLimit(client, 'details-batch');
         if (limited) return limited;
@@ -227,7 +302,7 @@ Deno.serve(async (request) => {
           if (!candidate) continue;
           const changes = blankOnly(item, candidate);
           if (!Object.keys(changes).length) continue;
-          const { error: updateError } = await client.from('media_items').update(changes).eq('id', item.id);
+          const { error: updateError } = await saveEnrichedDetails(client, item.id, changes, cataloguePreview);
           if (!updateError) enriched += 1;
         }
       }
@@ -237,16 +312,21 @@ Deno.serve(async (request) => {
     const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,creator,director,description,format,platforms,genres,runtime,contributor_id,contributed_to_shelf_id').eq('id', body.media_item_id).single();
     if (error || !item) return json({ error: 'Media item was not found.' }, 404);
     if (!await canEnrichMediaItem(client, item, user.id, isAdmin)) return json({ error: 'Only the collection owner, an administrator, or the active collaborator who added this item can enrich its details.' }, 403);
+    const [effectiveItem] = await overlayEffectiveDetails(client, [item as MediaItem], cataloguePreview);
     if (body.candidate) {
-      const applied = blankOnly(item, body.candidate);
+      const applied = blankOnly(effectiveItem, body.candidate);
+      let affected_item_ids = [effectiveItem.id];
+      let affected_library_ids: string[] = [];
       if (Object.keys(applied).length) {
-        const { error: updateError } = await client.from('media_items').update(applied).eq('id', item.id);
-        if (updateError) return json({ error: updateError.message }, 400);
+        const saved = await saveEnrichedDetails(client, effectiveItem.id, applied, cataloguePreview);
+        if (saved.error) return json({ error: saved.error.message }, 400);
+        affected_item_ids = saved.affected_item_ids;
+        affected_library_ids = saved.affected_library_ids;
       }
-      return json({ applied });
+      return json({ applied, affected_item_ids, affected_library_ids });
     }
     const limited = await enforceRateLimit(client, 'details-search');
     if (limited) return limited;
-    return json({ candidates: (await providerCandidates(item, true)).map((candidate) => ({ ...candidate, details: blankOnly(item, candidate) })).filter((candidate) => Object.keys(candidate.details).length).slice(0, 8) });
+    return json({ candidates: (await providerCandidates(effectiveItem, true)).map((candidate) => ({ ...candidate, details: blankOnly(effectiveItem, candidate) })).filter((candidate) => Object.keys(candidate.details).length).slice(0, 8) });
   } catch (error) { return json({ error: error instanceof Error ? error.message : 'Detail enrichment failed.' }, 500); }
 });

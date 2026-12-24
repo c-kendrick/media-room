@@ -363,25 +363,150 @@ async function requestEnrichment(accessToken, kind, body, signal) {
   }
 }
 
-export function enrichSectionPosters(accessToken, collectionId, section, libraryId = null) {
-  return requestEnrichment(accessToken, 'poster', { collection_id: collectionId, library_id: libraryId, enrich_section: section });
+export function searchCanonicalTitles(accessToken, query, targetTypes = null, { cataloguePreview = false } = {}) {
+  const cleaned = String(query || '').trim().replace(/\s+/g, ' ');
+  return supabaseRequest('/rest/v1/rpc/search_canonical_titles', {
+    method: 'POST', fresh: true,
+    body: {
+      search_query: cleaned,
+      target_types: Array.isArray(targetTypes) && targetTypes.length ? targetTypes : null,
+      max_results: 12,
+      ...(cataloguePreview ? { catalogue_preview: true } : {}),
+    },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+  });
 }
 
-export function searchPosterCandidates(accessToken, mediaItemId) {
-  return cachedEnrichmentRequest(`poster:${mediaItemId}`, () => requestEnrichment(accessToken, 'poster', { media_item_id: mediaItemId }));
+export function getCanonicalTitleForViewer(accessToken, titleId, { cataloguePreview = false } = {}) {
+  return supabaseRequest('/rest/v1/rpc/get_canonical_title_for_viewer', {
+    method: 'POST', fresh: true,
+    body: {
+      target_title_id: titleId,
+      ...(cataloguePreview ? { catalogue_preview: true } : {}),
+    },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+  });
 }
 
-export function choosePosterCandidate(accessToken, mediaItemId, posterUrl) {
+export function getMediaItemVersionContext(accessToken, databaseId, { cataloguePreview = false } = {}) {
+  return supabaseRequest('/rest/v1/rpc/get_media_item_version_context', {
+    method: 'POST', fresh: true,
+    body: {
+      target_media_item_id: databaseId,
+      ...(cataloguePreview ? { catalogue_preview: true } : {}),
+    },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+  });
+}
+
+export async function saveMediaItemDetails(accessToken, databaseId, changes, {
+  resetFields = [],
+  resetAllOverrides = false,
+  cataloguePreview = false,
+} = {}) {
+  if (!accessToken || !databaseId) throw new Error('You must be signed in to edit this item.');
+  try {
+    return await supabaseRequest('/rest/v1/rpc/save_media_item_details', {
+      method: 'POST', fresh: true,
+      body: {
+        target_media_item_id: databaseId,
+        changes: changes || {},
+        reset_fields: resetFields,
+        reset_all_overrides: Boolean(resetAllOverrides),
+        ...(cataloguePreview ? { catalogue_preview: true } : {}),
+      },
+      headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+    });
+  } catch (error) {
+    if (error?.code !== 'PGRST202' || resetAllOverrides || resetFields.length || cataloguePreview) throw error;
+    const item = await updateMediaItem(accessToken, databaseId, changes);
+    return {
+      item,
+      scope: 'legacy',
+      title_id: null,
+      affected_item_ids: [databaseId],
+      affected_library_ids: item?.library_id ? [item.library_id] : [],
+    };
+  }
+}
+
+export function inspectImportSource(accessToken, sourceMediaItemId, { shareToken = null, cataloguePreview = false } = {}) {
+  return supabaseRequest('/rest/v1/rpc/inspect_import_source', {
+    method: 'POST', fresh: true,
+    body: {
+      source_media_item_id: sourceMediaItemId,
+      share_token: shareToken || null,
+      ...(cataloguePreview ? { catalogue_preview: true } : {}),
+    },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+  });
+}
+
+export function importMediaToShelves(accessToken, {
+  sourceMediaItemId,
+  destinationCollectionId,
+  destinationLibraryId,
+  shelfIds,
+  metadataSource,
+  existingVersionAction,
+  overrides = {},
+  shareToken = null,
+  placementPreview = false,
+  cataloguePreview = false,
+  requestItemId = null,
+}) {
+  return supabaseRequest('/rest/v1/rpc/import_media_to_shelves', {
+    method: 'POST', fresh: true,
+    body: {
+      source_media_item_id: sourceMediaItemId,
+      destination_collection_id: destinationCollectionId,
+      destination_library_id: destinationLibraryId,
+      shelf_ids: shelfIds,
+      metadata_source: metadataSource,
+      existing_version_action: existingVersionAction,
+      overrides,
+      share_token: shareToken || null,
+      placement_preview: Boolean(placementPreview),
+      catalogue_preview: Boolean(cataloguePreview),
+      request_item_id: requestItemId || null,
+    },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+  });
+}
+
+export function updateCanonicalTitleDefaults(accessToken, titleId, nextDefaults, reason, { cataloguePreview = false } = {}) {
+  return supabaseRequest('/rest/v1/rpc/update_canonical_title_defaults', {
+    method: 'POST', fresh: true,
+    body: {
+      target_title_id: titleId,
+      next_defaults: nextDefaults,
+      edit_reason: reason,
+      ...(cataloguePreview ? { catalogue_preview: true } : {}),
+    },
+    headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+  });
+}
+
+export function enrichSectionPosters(accessToken, collectionId, section, libraryId = null, { cataloguePreview = false } = {}) {
+  return requestEnrichment(accessToken, 'poster', { collection_id: collectionId, library_id: libraryId, enrich_section: section, ...(cataloguePreview ? { catalogue_preview: true } : {}) });
+}
+
+export function searchPosterCandidates(accessToken, mediaItemId, { cataloguePreview = false } = {}) {
+  return cachedEnrichmentRequest(`poster:${cataloguePreview ? 'preview:' : ''}${mediaItemId}`, () => requestEnrichment(accessToken, 'poster', { media_item_id: mediaItemId, ...(cataloguePreview ? { catalogue_preview: true } : {}) }));
+}
+
+export function choosePosterCandidate(accessToken, mediaItemId, posterUrl, { cataloguePreview = false } = {}) {
   enrichmentCandidateCache.delete(`poster:${mediaItemId}`);
-  return requestEnrichment(accessToken, 'poster', { media_item_id: mediaItemId, choose_url: posterUrl });
+  enrichmentCandidateCache.delete(`poster:preview:${mediaItemId}`);
+  return requestEnrichment(accessToken, 'poster', { media_item_id: mediaItemId, choose_url: posterUrl, ...(cataloguePreview ? { catalogue_preview: true } : {}) });
 }
 
-export function enrichSectionDetails(accessToken, collectionId, section, libraryId = null) {
-  return requestEnrichment(accessToken, 'details', { collection_id: collectionId, library_id: libraryId, enrich_section: section });
+export function enrichSectionDetails(accessToken, collectionId, section, libraryId = null, { cataloguePreview = false } = {}) {
+  return requestEnrichment(accessToken, 'details', { collection_id: collectionId, library_id: libraryId, enrich_section: section, ...(cataloguePreview ? { catalogue_preview: true } : {}) });
 }
 
-export function searchDetailCandidates(accessToken, mediaItemId) {
-  return cachedEnrichmentRequest(`details:${mediaItemId}`, () => requestEnrichment(accessToken, 'details', { media_item_id: mediaItemId }));
+export function searchDetailCandidates(accessToken, mediaItemId, { cataloguePreview = false } = {}) {
+  return cachedEnrichmentRequest(`details:${cataloguePreview ? 'preview:' : ''}${mediaItemId}`, () => requestEnrichment(accessToken, 'details', { media_item_id: mediaItemId, ...(cataloguePreview ? { catalogue_preview: true } : {}) }));
 }
 
 export function searchDraftEnrichment(accessToken, kind, draft) {
@@ -404,9 +529,10 @@ export function loadScreenTitle(accessToken, { type, tmdb_id }) {
   ));
 }
 
-export function chooseDetailCandidate(accessToken, mediaItemId, candidate) {
+export function chooseDetailCandidate(accessToken, mediaItemId, candidate, { cataloguePreview = false } = {}) {
   enrichmentCandidateCache.delete(`details:${mediaItemId}`);
-  return requestEnrichment(accessToken, 'details', { media_item_id: mediaItemId, candidate });
+  enrichmentCandidateCache.delete(`details:preview:${mediaItemId}`);
+  return requestEnrichment(accessToken, 'details', { media_item_id: mediaItemId, candidate, ...(cataloguePreview ? { catalogue_preview: true } : {}) });
 }
 
 export function setInterest(accessToken, userId, mediaItemId, enabled) {

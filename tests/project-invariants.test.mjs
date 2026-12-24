@@ -1313,8 +1313,8 @@ test('private clubs restrict collection visibility and stay admin-only', async (
   assert.match(migration, /if not public\.is_admin\(\) then raise exception 'Admin access required'/);
 
   assert.match(client, /Authorization: 'Bearer ' \+ \(accessToken \|\| SUPABASE_PUBLISHABLE_KEY\)/);
-  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false, signal \}/);
-  assert.match(supabaseData, /loadMainWatchlistFromSupabase\(\{ fresh = false, accessToken, ownerIds, signal \}/);
+  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false, (?:cataloguePreview = false, )?signal \}/);
+  assert.match(supabaseData, /loadMainWatchlistFromSupabase\(\{ fresh = false, accessToken, ownerIds, (?:cataloguePreview = false, )?signal \}/);
   assert.match(supabaseData, /\.filter\(\(interest\) => scopedProfileIds\.has\(interest\.user_id\)\)/);
   assert.match(supabaseData, /collection_id: 'in\.\(' \+ collectionIds\.join\(','\) \+ '\)'/);
   assert.match(admin, /rpc\/admin_list_clubs/);
@@ -1740,7 +1740,7 @@ test('TMDB safely searches Film and Television with review-only year fallbacks',
     assert.match(edge, /candidate\.year_fallback && item\.year && candidate\.year !== item\.year/);
   }
   assert.match(details, /if \(manualReview\) \{[\s\S]*await tmdbSearch\(key, endpoint, item\.title\)/);
-  assert.match(details, /providerCandidates\(item, true\)/);
+  assert.match(details, /providerCandidates\((?:item|effectiveItem), true\)/);
   assert.match(details, /TMDB Film/);
   assert.match(details, /TMDB Television/);
   assert.match(poster, /if \(strict\.length \|\| !item\.year\)/);
@@ -1858,7 +1858,7 @@ test('all single-item additions require a shelf and foreign imports open and sav
   assert.match(app, /sourceCollectionTitle=\{selectedSourceCollectionTitle\}/);
   assert.match(app, />Import to Your Collection<\/Button>/);
   assert.match(app, /setImportDraft\(\{[\s\S]*?libraries: \[\],[\s\S]*?shelvesLoading: true/);
-  assert.match(app, /setSelectedMediaId\(null\);[\s\S]*?void loadImportDestination\(draftKey, ownCollection\.id, destinationSection\)/);
+  assert.match(app, /setSelectedMediaId\(null\);[\s\S]*?void loadImportDestination\(draftKey, ownCollection\.id, destinationSection(?:, selectedMedia\.database_id)?\)/);
   assert.match(app, /initialItem=\{importDraft\.item\}/);
   assert.match(app, /mediaForm\(initialItem \|\| \{\}, section === 'screen' \? 'film' : section\)/);
   assert.match(app, /if \(!shelfIds\.length \|\| shelfIds\.some\([^;\n]+setError\('Choose at least one shelf\.'/);
@@ -1910,7 +1910,7 @@ test('each Club has an isolated Main Watchlist with personal fallback and distin
   const data = await read('src/supabase-data.js');
   const migration = await read('supabase/migrations/20260719030000_friends_and_member_clubs.sql');
   assert.match(app, /selectedMainWatchlistClub\?\.member_ids \|\| \[account\.profile\.id\]/);
-  assert.match(app, /loadMediaSnapshot\(\{\s*fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, signal,\s*\}\)/);
+  assert.match(app, /loadMediaSnapshot\(\{\s*fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, (?:cataloguePreview: canonicalTitlesPreview, )?signal,\s*\}\)/);
   assert.match(app, /const selectedMainWatchlistClub = memberClubs\.find\([^\n]+\) \|\| memberClubs\[0\]/);
   assert.match(app, /clubs\.map\(\(club\) => <button/);
   assert.match(app, /if \(clubs\.length <= 1\) return <h1>\{title\}<\/h1>/);
@@ -3456,7 +3456,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(app, /window\.history\.pushState\(marker, '', window\.location\.href\)/);
   assert.match(app, /window\.addEventListener\('popstate', closeFromHistory\)/);
   assert.match(app, /mediaRoomDialogEntry/);
-  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(tvSocialOpen \? closeSocial : onClose, !blockingDialog && !editing && !posterReviewOpen && !detailReviewOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen\)/);
+  assert.match(app, /function MediaDrawer[\s\S]*useEscape\(tvSocialOpen \? closeSocial : onClose, !blockingDialog && !editing && !posterReviewOpen && !detailReviewOpen(?: && !canonicalDefaultsOpen)? && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen\)/);
   assert.match(app, /<LightweightMarkdown className="drawer-description">\{hasDescription \? item\.description : 'No description has been added yet\.'\}<\/LightweightMarkdown>[\s\S]*hasDescription && hasNotes && <hr className="drawer-notes-divider" \/>[\s\S]*hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">/);
   assert.match(app, /className="drawer-item-actions"[\s\S]*drawer-collection-name[\s\S]*>Shelves<[\s\S]*Enrich poster[\s\S]*Enrich details[\s\S]*Move to Bin/);
   assert.match(app, /aria-label="Shelves"[\s\S]*<ListOrdered size=\{14\} \/>Shelves/);
@@ -4485,4 +4485,203 @@ test('Home seasonal ratings preserve ordinary Watchlists, reactions, interest an
   assert.match(app, /\$\{item\.seasonalStarRating \?\? ''\}/);
   assert.match(app, /if \(mediaSection\(item\) === 'screen'\) setHomeRefresh\(\(current\) => current \+ 1\);/);
   assert.match(tvRoom, /seasonal:\s*entry\.seasonal/);
+});
+
+test('canonical titles pure helpers split fields, propagate safely across libraries and preserve entry isolation', async () => {
+  const {
+    applyPropagatedMediaUpdate,
+    buildCanonicalDefaultsPayload,
+    buildImportForm,
+    collectInvalidatedLibraryIds,
+    detailChangesFromFormPayload,
+    normalizeCanonicalSearchMatch,
+    splitMediaChanges,
+  } = await import('../src/canonical-titles.js');
+
+  assert.deepEqual(
+    splitMediaChanges({ title: 'Updated', year: 2012, notes: 'My note', owned: true, format: '4K', logged_on: '2026-05-01' }),
+    {
+      descriptive: { title: 'Updated', year: 2012 },
+      entry: { notes: 'My note', owned: true, format: '4K', logged_on: '2026-05-01' },
+    },
+  );
+
+  const snapshot = {
+    collectionId: 'col-1',
+    media: [
+      {
+        database_id: 'item-a', item_id: 'item-a', collection_id: 'col-1', library_id: 'lib-1',
+        canonical_title_id: 'title-1', title: 'Old', year: 2010, notes: 'Note A', owned: true,
+        format: '4K', platforms: [], lists: ['shelf-1'], list_positions: { 'shelf-1': 1000 }, star_rating: 4.5,
+      },
+      {
+        database_id: 'item-b', item_id: 'item-b', collection_id: 'col-1', library_id: 'lib-2',
+        canonical_title_id: 'title-1', title: 'Old', year: 2010, notes: 'Note B', owned: false,
+        format: 'DVD', platforms: [], lists: ['shelf-2'], list_positions: { 'shelf-2': 2000 }, star_rating: 3.0,
+      },
+      {
+        database_id: 'item-other-user', item_id: 'item-other-user', collection_id: 'col-2', library_id: 'lib-3',
+        canonical_title_id: 'title-1', title: 'Peer Title', year: 2010, notes: 'Peer Note', owned: true,
+      },
+    ],
+  };
+
+  const propagated = applyPropagatedMediaUpdate(snapshot, {
+    targetItemId: 'item-a',
+    descriptiveChanges: { title: 'New Shared Title' },
+    entryChanges: { notes: 'Updated Note A', owned: false },
+  });
+  assert.equal(propagated.media[0].title, 'New Shared Title');
+  assert.equal(propagated.media[0].notes, 'Updated Note A');
+  assert.equal(propagated.media[0].owned, false);
+  assert.equal(propagated.media[1].title, 'New Shared Title');
+  assert.equal(propagated.media[1].notes, 'Note B');
+  assert.equal(propagated.media[1].owned, false);
+  assert.equal(propagated.media[1].format, 'DVD');
+  assert.equal(propagated.media[1].star_rating, 3.0);
+  assert.deepEqual(propagated.media[1].lists, ['shelf-2']);
+  assert.equal(propagated.media[2].title, 'Peer Title');
+  assert.equal(propagated.media[2].notes, 'Peer Note');
+
+  assert.deepEqual(
+    collectInvalidatedLibraryIds(snapshot, ['lib-2'], ['item-a', 'item-b'], 'lib-1').sort(),
+    ['lib-1', 'lib-2'],
+  );
+
+  const match = normalizeCanonicalSearchMatch({
+    title_id: 'title-9',
+    media_type: 'film',
+    defaults: { title: 'Harbour', year: 2012, genres: ['Drama'], alternate_titles: ['Original Harbour'] },
+    identities: [{ provider: 'tmdb', work_id: '770010' }],
+    viewer_has_version: true,
+    viewer_entry_count: 2,
+    viewer_details: { title: 'My Harbour' },
+  });
+  assert.equal(match.source, 'catalogue');
+  assert.equal(match.canonical_title_id, 'title-9');
+  assert.equal(match.tmdb_id, 770010);
+  assert.equal(match.viewer_has_version, true);
+  assert.equal(match.viewer_entry_count, 2);
+
+  const inspection = {
+    media_type: 'film',
+    has_canonical_defaults: true,
+    canonical_defaults: { title: 'Canonical', year: 2012, description: 'Global desc', genres: ['Drama'] },
+    source_snapshot: { title: 'Source Copy', year: 2012, description: 'Source desc', genres: ['Mystery'] },
+    recipient_has_version: true,
+    recipient_details: { title: 'Recipient Existing', year: 2012, description: 'Mine', genres: ['Sci-Fi'] },
+  };
+  const sourceItem = { type: 'film', title: 'Source Copy', notes: 'Secret', owned: true, star_rating: 5, format: '4K', platforms: ['PC'] };
+  const keepForm = buildImportForm(sourceItem, inspection, { metadataSource: 'canonical_default', existingVersionAction: 'keep_existing' });
+  assert.equal(keepForm.title, 'Recipient Existing');
+  assert.equal(keepForm.notes, '');
+  assert.equal(keepForm.owned, false);
+  assert.equal(keepForm.star_rating, null);
+  assert.equal(keepForm.format, '');
+
+  const replaceDefaultForm = buildImportForm(sourceItem, inspection, { metadataSource: 'canonical_default', existingVersionAction: 'replace_existing' });
+  assert.equal(replaceDefaultForm.title, 'Canonical');
+  assert.equal(replaceDefaultForm.notes, '');
+
+  const replaceSourceForm = buildImportForm(sourceItem, inspection, { metadataSource: 'source_snapshot', existingVersionAction: 'replace_existing' });
+  assert.equal(replaceSourceForm.title, 'Source Copy');
+  assert.equal(replaceSourceForm.genres, 'Mystery');
+
+  assert.deepEqual(
+    detailChangesFromFormPayload({ title: 'A', genres: ['Drama', 'Noir'] }, { title: 'A', genres: ['Drama'] }),
+    { genres: ['Drama', 'Noir'] },
+  );
+  assert.equal(buildCanonicalDefaultsPayload({ title: 'Valid', year: '2012', runtime: '118', genres: 'Drama, Noir', alternate_titles: 'Alt 1\nAlt 2' }).year, 2012);
+  assert.equal(buildCanonicalDefaultsPayload({ title: 'Bad year', year: '999' }), null);
+});
+
+test('canonical titles services fall back cleanly on PGRST202 and mergeSectionSnapshot preserves loaded effective details', async () => {
+  const { saveMediaItemDetails, searchCanonicalTitles, inspectImportSource, importMediaToShelves } = await import('../src/media-write.js');
+  const { loadMediaDetails, loadSectionDetails, mergeSectionSnapshot } = await import('../src/supabase-data.js');
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, method: init?.method || 'GET', body: init?.body ? JSON.parse(init.body) : null });
+    if (parsed.pathname.endsWith('/rpc/save_media_item_details')) {
+      return new Response(JSON.stringify({ code: 'PGRST202', message: 'Not found' }), { status: 404 });
+    }
+    if (parsed.pathname.endsWith('/media_items') && init?.method === 'PATCH') {
+      return new Response(JSON.stringify([{ id: 'item-1', library_id: 'lib-1', title: 'Fallback Saved' }]));
+    }
+    if (parsed.pathname.endsWith('/rpc/load_effective_media_details') || parsed.pathname.endsWith('/rpc/load_effective_section_details')) {
+      return new Response(JSON.stringify({ code: 'PGRST202', message: 'Not found' }), { status: 404 });
+    }
+    if (parsed.pathname.endsWith('/media_items')) {
+      return new Response(JSON.stringify([{ id: 'item-1', description: 'Legacy detail' }]));
+    }
+    return new Response(JSON.stringify([]));
+  };
+  try {
+    const saved = await saveMediaItemDetails('tok', 'item-1', { title: 'Fallback Saved' });
+    assert.equal(saved.scope, 'legacy');
+    assert.equal(saved.item.title, 'Fallback Saved');
+
+    const detail = await loadMediaDetails({ mediaItemId: 'item-1', accessToken: 'tok' });
+    assert.equal(detail.details_loaded, true);
+    assert.equal(detail.description, 'Legacy detail');
+
+    const sectionDetails = await loadSectionDetails({ collectionId: 'col-1', section: 'screen', accessToken: 'tok' });
+    assert.equal(sectionDetails[0].id, 'item-1');
+
+    await searchCanonicalTitles('tok', ' Harbour ', ['film'], { cataloguePreview: true });
+    await inspectImportSource('tok', 'src-1', { shareToken: 'abc', cataloguePreview: true });
+    await importMediaToShelves('tok', {
+      sourceMediaItemId: 'src-1', destinationCollectionId: 'col-1', destinationLibraryId: 'lib-1',
+      shelfIds: ['s-1'], metadataSource: 'canonical_default', existingVersionAction: 'keep_existing', cataloguePreview: true,
+    });
+    assert.ok(calls.some((c) => c.path.endsWith('/rpc/search_canonical_titles') && c.body.catalogue_preview === true));
+    assert.ok(calls.some((c) => c.path.endsWith('/rpc/inspect_import_source') && c.body.share_token === 'abc'));
+    assert.ok(calls.some((c) => c.path.endsWith('/rpc/import_media_to_shelves') && c.body.existing_version_action === 'keep_existing'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const merged = mergeSectionSnapshot(
+    { collectionId: 'col-1', loadedLibraries: ['lib-1'], media: [{ database_id: 'item-1', library_id: 'lib-1', description: 'Stale local', details_loaded: true }], mediaShelves: [] },
+    { collectionId: 'col-1', loadedLibraries: ['lib-1'], media: [{ database_id: 'item-1', library_id: 'lib-1', description: 'Fresh server', details_loaded: true }], mediaShelves: [] },
+  );
+  assert.equal(merged.media[0].description, 'Fresh server');
+});
+
+test('Phase 2 canonical titles migration, Edge Functions and UI preserve privacy and legacy compatibility', async () => {
+  const [migration, enrichDetails, enrichPoster, features, app, css] = await Promise.all([
+    read('supabase/migrations/20261220010000_canonical_title_app_integration.sql'),
+    read('supabase/functions/enrich-details/index.ts'),
+    read('supabase/functions/enrich-poster/index.ts'),
+    read('src/feature-releases.js'),
+    read('src/App.jsx'),
+    read('src/public.css'),
+  ]);
+
+  assert.match(migration, /insert into public\.home_feature_flags\(id\)\s+values \('canonical_titles'\)/);
+  assert.doesNotMatch(migration, /alter table public\.media_items/i);
+  assert.match(migration, /revoke all on all tables in schema media_catalogue from public, anon, authenticated, service_role;/);
+  assert.match(migration, /revoke all on all functions in schema media_catalogue from public, anon, authenticated, service_role;/);
+  assert.match(migration, /grant execute on function public\.ensure_provider_canonical_title\(public\.media_type, text, text, jsonb, text\) to service_role;/);
+  assert.match(migration, /revoke all on function public\.sanitized_collection_library_snapshot\(uuid\) from public, anon, authenticated;/);
+  assert.match(migration, /Phase 1 reconciliation derivation is disabled while canonical title application writes are active/);
+  assert.match(migration, /internal_sync_context/);
+  assert.match(migration, /drop function if exists public\.load_collection_library\(uuid, uuid\);/);
+  assert.match(migration, /drop function if exists public\.load_collection_section\(uuid, public\.media_section\);/);
+
+  assert.match(enrichDetails, /ensure_provider_canonical_title/);
+  assert.match(enrichDetails, /save_media_item_details/);
+  assert.match(enrichDetails, /claim_enrichment_request/);
+  assert.match(enrichPoster, /save_media_item_details/);
+  assert.match(enrichPoster, /claim_enrichment_request/);
+
+  assert.match(features, /id: 'canonical_titles'/);
+  assert.match(app, /canonicalTitlesAvailable = homeFeatures\.enabled\('canonical_titles'\)/);
+  assert.match(app, /function CanonicalDefaultsDialog/);
+  assert.match(app, /Edit canonical defaults/);
+  assert.match(app, /Keep my existing details/);
+  assert.match(app, /Replace details across all my entries/);
+  assert.match(app, /canonical-dotted-bar/);
+  assert.match(css, /\.canonical-dotted-bar\{/);
 });
