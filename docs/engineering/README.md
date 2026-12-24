@@ -9,7 +9,7 @@ Use the page that matches the task.
 | Change schema, visibility, RPCs, jobs or Edge Functions | [Database and backend](backend.md) |
 | Set up a workspace or choose checks for web, database or TV work | [Development and verification](development.md) |
 | Check invariants before changing shared behavior | [Engineering constraints](constraints.md) |
-| Work on canonical titles, personal versions or legacy identity migration | [Design and rehearsal](canonical-title-foundation.md) and [dependency inventory](canonical-title-dependencies.md) |
+| Work on canonical titles, personal versions or legacy identity migration | [Design, implementation issues and release gate](canonical-title-foundation.md) and [dependency inventory](canonical-title-dependencies.md) |
 
 Follow the actual entry point to its caller, service and database contract. Check migrations in timestamp order for later function definitions, overloads, policies and grants. Read relevant tests alongside the implementation. The checked-in code establishes expected behavior. Hosted migration, schedule, feature release and APK state require separate verification when they matter.
 

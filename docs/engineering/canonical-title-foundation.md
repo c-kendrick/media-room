@@ -1,6 +1,17 @@
 # ADR: Canonical titles and personal versions
 
-**Status:** Phase 1 foundation proposed for review in [issue #244](https://github.com/c-kendrick/media-room/issues/244). The [dependency inventory](canonical-title-dependencies.md) traces the existing contracts and consumers. The [migration](../../supabase/migrations/20261219010000_canonical_title_foundation.sql) installs the foundation without running a backfill.
+**Status** — The Phase 1 foundation is in the default branch through [PR #245](https://github.com/c-kendrick/media-room/pull/245). The [migration](../../supabase/migrations/20261219010000_canonical_title_foundation.sql) installs the private foundation without running a backfill. The [dependency inventory](canonical-title-dependencies.md) traces the existing contracts and consumers.
+
+## Implementation issues and handoff
+
+| Phase | GitHub tracking |
+| --- | --- |
+| 1. Foundation and rehearsal | [Master specification and Phase 1 scope](https://github.com/c-kendrick/media-room/issues/244) |
+| 2. Application integration | [Issue #246](https://github.com/c-kendrick/media-room/issues/246) |
+| 3. Identity consumer migration | [Issue #247](https://github.com/c-kendrick/media-room/issues/247) |
+| 4. Verified production rollout | [Issue #248](https://github.com/c-kendrick/media-room/issues/248) |
+
+At each meaningful implementation handoff, update the affected engineering docs in the draft PR and the corresponding GitHub issue with the PR link, what was verified, unresolved decisions and remaining work. Update the master issue when phase status or release prerequisites change. Keep technical details in the repository and use the issues to track scope, progress and decisions.
 
 ## Model and authority
 
@@ -35,7 +46,15 @@ A future merge, split or relink is an authorized transaction using typed identit
 2. Run [the rollback rehearsal](../../supabase/operations/canonical-title-rehearsal.sql) with `psql -X -v ON_ERROR_STOP=1 -v isolated_rehearsal=true -f supabase/operations/canonical-title-rehearsal.sql`. For a reviewed scenario, stage the verified registry and per-entry evidence first. The rehearsal reports aggregate counts, including unresolved links and conflict categories. Keep item evidence, server logs and error details restricted. Share aggregate results and synthetic fixtures only.
 3. The script locks source relations, checks references and compares rows in both directions with `EXCEPT ALL`. It compares complete legacy item, shelf and library rows and every `(shelf_id, media_item_id, position, created_at)`, including deleted items and distinct duplicate placements. It also compares the live activity, permissions, social and seasonal source tables and Wrapped cutover, journal, state and editions. It checks complete mapping coverage, aborts on drift, and checks an exact no-change rerun under a different timezone. All writes roll back. If locks time out, references are missing, coverage changes, the rerun differs, or any protected row differs, stop and investigate on a clean clone. Unresolved identities may remain provisional. A future shared read cutover has to account for each unresolved cohort and verify its fallback or an explicit decision.
 4. Run [the database fixtures](../../tests/canonical-title-database.sql) and [the concurrent registration test](../../tests/canonical-title-concurrency.sql) against disposable migrated databases. The latter requires local `dblink` connections and `-v isolated_rehearsal=true`. Any staging review or test fixture that was committed separately remains confined to its disposable database.
-5. Phase 1 has no public reader to roll back. A rehearsal rollback or discarding the disposable clone restores the pre-rehearsal state. For a future production run, first verify Wrapped 2026 was generated and archived across the Sydney boundary and review job and payload evidence unless Kit approves an independently reviewed alternative. Require an authorized, recoverable backup, a staged exact comparison and reviewed retention/redaction rules for private evidence and account deletion. Do not carry the rehearsal script forward as a production cutover. Document the final transaction, rollback or forward recovery, and seek explicit approval.
+5. Phase 1 has no public reader to roll back. A rehearsal rollback or discarding the disposable clone restores the pre-rehearsal state. Use the release gate below for any production run.
+
+## Wrapped release gate
+
+Implementation and isolated testing can continue before and after the Australia/Sydney cutoff. Keep changes for phases 2–4 in separate draft PRs. A merge to `main` deploys the web and TV editions. Leave production migrations, merges, deploys and feature flags pending until Wrapped 2026 archival is verified and Kit explicitly approves the rollout. A date or flag alone cannot verify the archive.
+
+Record the successful scheduled run, sealed payloads and archive replay in [the rollout issue](https://github.com/c-kendrick/media-room/issues/248) using the [Wrapped verification procedure](../../WRAPPED-2026.md#monitoring-and-recovery). Require an authorized, recoverable backup, an exact staged comparison, reviewed retention rules and a rollback or forward recovery plan. Prepare the production sequence separately from the rollback rehearsal.
+
+Normal use can continue on the existing app. A fresh isolated copy for the final rehearsal should include recent catalogue changes and already-recorded activity. Keep sealed 2026 inputs and historical replay intact. Events the legacy app never recorded cannot be recovered by this migration.
 
 ## Phase 1 rehearsal report
 
