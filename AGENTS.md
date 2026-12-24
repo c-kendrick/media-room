@@ -3,6 +3,12 @@
 1. Implement the requested changes, then create a new draft pull request for me to review and merge manually. After providing a draft PR, assume it has been merged before any later request. For every later feature or fix, update the default branch, create a new branch, and open a new draft PR. Do not check the previous PR’s merge status, reuse its branch, push additional commits to it, or continue working from it unless I explicitly state that it has not been merged or ask you to add more work to that PR.
 2. GitHub authentication is expected to already work. Do not ask me to authenticate because gh auth status, a credential-helper lookup, keyring access, or another preliminary authentication check fails. Those failures are not evidence that publishing is unavailable. When the task requires publishing, attempt the actual configured Git push and PR-creation workflow first. Only ask me to authenticate if the required push or PR operation itself fails with a genuine authentication or permission error after using the repository’s existing configured access.
 
+## Engineering knowledge base
+
+Use the [engineering index](docs/engineering/README.md) to choose the page for your task. Start with the feature index for implementation paths, the backend guide for database or permissions work, and the development guide for setup and checks. Read architecture and constraints when changing shared behavior.
+
+Verify claims against current callers, source, tests and the latest applicable migrations. After substantial changes, follow the [short maintenance policy](docs/engineering/README.md#maintenance) and update only affected guidance.
+
 ## Implementation
 
 * Add database changes only when required.
