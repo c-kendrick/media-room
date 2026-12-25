@@ -1,0 +1,97 @@
+.christmas-in-july-room {
+  --july-evergreen: #31594c;
+  --july-cranberry: #762d39;
+  --july-paper: #f4efe4;
+  --july-garland: url('./art/christmas-garland.webp');
+}
+
+.christmas-in-july-room .topbar {
+  background: #f8f1e4 !important;
+  border-bottom-color: #b48e58 !important;
+}
+
+.christmas-in-july-room .christmas-top-ornament {
+  position: absolute;
+  inset: auto auto -25px 50%;
+  width: 126px;
+  height: 32px;
+  transform: translateX(-50%);
+}
+
+.christmas-in-july-room .christmas-lights > span::after {
+  animation: none;
+}
+
+.christmas-in-july-room :is(.sidebar, .tv-brand) .brand-mark {
+  position: relative;
+}
+
+.christmas-in-july-room .sidebar {
+  border-right-color: #d5c6b1;
+  background: url('./art/christmas-sidebar-display.webp') center bottom / min(100%, 24dvh) auto no-repeat var(--july-paper);
+}
+
+.christmas-in-july-room .sidebar :is(.collection-nav-group, .collection-nav-label, .sidebar-bottom) {
+  background-color: var(--july-paper);
+}
+
+.christmas-in-july-room .sidebar nav button.active {
+  color: #234537;
+  background: #e0e8db !important;
+  box-shadow: inset 3px 0 var(--july-cranberry) !important;
+}
+
+.christmas-in-july-room .workspace {
+  background-image: radial-gradient(circle, #55786c3b 1px, transparent 1.8px),
+    radial-gradient(circle, #b1854a40 1px, transparent 1.6px);
+  background-position: 9px 11px, 45px 29px;
+  background-size: 79px 63px, 107px 89px;
+}
+
+.christmas-in-july-room .public-media-command.dotted {
+  border-color: #b9bd9f !important;
+}
+
+.christmas-in-july-room .public-media-command.dotted::after {
+  background: var(--july-garland) right 13px top 3px / 164px 39px no-repeat;
+}
+
+.christmas-in-july-room .media-command-heading {
+  border-bottom-color: #bec4ab;
+}
+
+.christmas-in-july-room :is(.account-dialog, .media-drawer, .search-modal, .item-social-drawer) {
+  --popup-accent-background: var(--july-evergreen);
+  --popup-accent-dot: #edca8c;
+}
+
+.app-shell.tv-shell.christmas-in-july-room {
+  --tv-rail: #f3eee1;
+  --tv-active: #e0e8db;
+}
+
+.christmas-in-july-room .tv-room::before {
+  background: var(--july-garland) center / 124px 32px no-repeat var(--july-evergreen);
+  border-bottom: 2px dotted #e2c185;
+}
+
+@media (max-width: 760px) {
+  .christmas-in-july-room .christmas-top-ornament {
+    bottom: -21px;
+    width: 96px;
+    height: 26px;
+  }
+
+  .christmas-in-july-room .public-media-command.dotted::after {
+    background-position: right 6px bottom 1px;
+    background-size: 96px 26px;
+  }
+}
+
+@media (forced-colors: active) {
+  .christmas-in-july-room :is(.sidebar, .workspace),
+  .christmas-in-july-room .public-media-command.dotted::after,
+  .christmas-in-july-room .tv-room::before {
+    background-image: none;
+  }
+}

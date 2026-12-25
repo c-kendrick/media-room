@@ -1,5 +1,5 @@
 import { HKO_LUNAR_DATES } from './home-lunar-dates.js';
-import { CINEMA_SPOTLIGHTS, SEASONAL_SHELVES } from './home-shelf-definitions.js';
+import { CHRISTMAS_IN_JULY, CINEMA_SPOTLIGHTS, SEASONAL_SHELVES } from './home-shelf-definitions.js';
 import { CHRISTMAS, eventInSeason } from './home-update.js';
 
 const DAY = 86_400_000;
@@ -101,6 +101,10 @@ export function aprilFoolsThemeForDay(day) {
   return Boolean(activeWindow(aprilFools.schedule, day));
 }
 
+export function christmasInJulyThemeForDay(day) {
+  return Boolean(activeWindow(CHRISTMAS_IN_JULY.schedule, day));
+}
+
 // Same Monday epoch as the existing member rotation.
 export function spotlightForDay(day) {
   const week = Math.floor((at(day) - Date.UTC(2026, 11, 14)) / (7 * DAY));
@@ -108,9 +112,11 @@ export function spotlightForDay(day) {
   return CINEMA_SPOTLIGHTS[((week % count) + count) % count];
 }
 
-export function scheduledHomeShelves(day) {
+export function scheduledHomeShelves(day, { includeChristmasInJuly = false } = {}) {
   const active = SEASONAL_SHELVES.flatMap((event) => {
-    const window = activeWindow(event.schedule, day);
+    const window = event === CHRISTMAS_IN_JULY
+      ? includeChristmasInJuly && seasonalWindow(event.schedule, Number(day.slice(0, 4)))
+      : activeWindow(event.schedule, day);
     if (!window) return [];
     return [{ ...event, subtitle: event.occasion + ' · ' + window.map((date) => displayDate.format(at(date))).join(' – ') }];
   });

@@ -7,6 +7,7 @@ import './public.css';
 import './media-social.css';
 import './home-update.css';
 import './christmas.css';
+import './christmas-in-july.css';
 import './new-year.css';
 import './valentine.css';
 import './easter.css';

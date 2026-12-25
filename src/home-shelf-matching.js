@@ -1,5 +1,6 @@
 import { mediaReactionIdentity } from './media-reactions.js';
 import { normalizeStarRating } from './star-rating.js';
+import { CHRISTMAS_IN_JULY } from './home-shelf-definitions.js';
 
 // Editorial inclusions are intersections with the permitted catalogue. Use
 // typed provider IDs where available, or exact official title and release year.
@@ -141,6 +142,14 @@ function matchingRow(shelf, row, rules) {
   return rules.some((alternative) => alternative.every((predicate) => predicate(row)));
 }
 
+function christmasInJulyPriority(rows) {
+  const screen = rows.filter(({ card }) => card.type === 'film' || card.type === 'television');
+  const australian = screen.some(({ countries }) => countries.includes('au'));
+  const christmas = screen.some(({ christmasMatch }) => christmasMatch);
+  if (christmas) return australian ? 0 : 1;
+  return australian ? 2 : null;
+}
+
 export function attachViewerRatingsToSeasonalRows(rows, viewerItems = [], viewerCollectionId = null) {
   if (!Array.isArray(rows)) return rows;
   if (!viewerCollectionId) return rows.map((row) => ({ ...row, viewerStarRating: null }));
@@ -214,23 +223,26 @@ export function matchHomeShelves(definitions, catalogue, { viewerCollectionId = 
   return definitions.flatMap((shelf) => {
     const rules = compile(shelf.rules);
     const ratingBased = hasRatingRule(shelf.rules);
+    const christmasInJuly = shelf.id === CHRISTMAS_IN_JULY.id;
     const items = groups.flatMap(({ rows, representative, animationAudience, viewerStarRating, watchlisted }) => {
       const overrides = rows.map((row) => row.overrides?.[shelf.id]);
       if (overrides.includes(false)) return [];
+      const priority = christmasInJuly ? christmasInJulyPriority(rows) : 0;
+      if (priority === null) return [];
       let chosen;
       if (ratingBased) {
         const matchingRows = rows.filter((row) => matchingRow(shelf, row, rules));
         if (!overrides.includes(true) && !matchingRows.length) return [];
         chosen = matchingRows.length ? pickRepresentative(matchingRows) : representative;
       } else {
-        if (!overrides.includes(true) && !rows.some((row) => matchingRow(shelf, row, rules))) return [];
+        if (!christmasInJuly && !overrides.includes(true) && !rows.some((row) => matchingRow(shelf, row, rules))) return [];
         chosen = representative;
       }
-      return [{ id: chosen.id, card: chosen.card, watchlisted, viewerStarRating,
+      return [{ id: chosen.id, card: chosen.card, watchlisted, viewerStarRating, priority,
         audience: shelf.id === 'seasonal-animation' ? animationAudience : null }];
     });
-    items.sort((a, b) => Number(b.watchlisted) - Number(a.watchlisted)
+    items.sort((a, b) => a.priority - b.priority || Number(b.watchlisted) - Number(a.watchlisted)
       || a.card.title.localeCompare(b.card.title, 'en-AU') || byId(a, b));
-    return items.length ? [{ ...shelf, items }] : [];
+    return items.length ? [{ ...shelf, items: items.map(({ priority, ...item }) => item) }] : [];
   });
 }

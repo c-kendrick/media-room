@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay } from './home-update.js';
-import { aprilFoolsThemeForDay, easterThemeForDay, newYearThemeForDay, valentineThemeForDay } from './home-shelf-calendar.js';
+import { aprilFoolsThemeForDay, christmasInJulyThemeForDay, easterThemeForDay, newYearThemeForDay, valentineThemeForDay } from './home-shelf-calendar.js';
 import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
 import { homeAccessDenied, readHomeSection } from './use-home-section.js';
@@ -11,6 +11,7 @@ const SEASONAL_THEMES = [
   ['easter_theme', easterThemeForDay],
   ['valentine_theme', valentineThemeForDay],
   ['new_year_theme', newYearThemeForDay],
+  ['christmas_in_july', christmasInJulyThemeForDay],
 ];
 
 function previewStorageKey(account) {
@@ -92,8 +93,10 @@ export function useHomeFeatures(account, available) {
   };
   const season = eventInSeason(CHRISTMAS, day);
   // Resolve previews first so disabling one restores the next preview or calendar theme.
-  const seasonalTheme = SEASONAL_THEMES.find(([id]) => preview[id] === true)?.[0]
-    ?? SEASONAL_THEMES.find(([id, inSeason]) => live[id] === true && inSeason(day))?.[0];
+  const seasonalTheme = SEASONAL_THEMES.find(([id]) => preview[id] === true && enabled(id))?.[0]
+    ?? SEASONAL_THEMES.find(([id, inSeason]) => live[id] === true && enabled(id) && inSeason(day))?.[0];
+  const christmasInJulyShelf = enabled('christmas_in_july')
+    && (preview.christmas_in_july === true || christmasInJulyThemeForDay(day));
 
   const setPreview = (patch) => {
     if (!admin) return;
@@ -124,6 +127,7 @@ export function useHomeFeatures(account, available) {
     valentineTheme: seasonalTheme === 'valentine_theme',
     easterTheme: seasonalTheme === 'easter_theme',
     aprilFoolsTheme: seasonalTheme === 'april_fools_theme',
+    christmasInJulyTheme: seasonalTheme === 'christmas_in_july', christmasInJulyShelf,
   };
 }
 
