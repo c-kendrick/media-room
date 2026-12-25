@@ -3762,8 +3762,8 @@ test('Sydney season and rotation boundaries use calendar dates across year chang
   assert.equal(validCalendarDay('2026-12-00'), false);
 });
 
-test('New Year, Valentine and Easter themes follow their shelf windows at Sydney midnight', async () => {
-  const { easterThemeForDay, newYearThemeForDay, valentineThemeForDay, scheduledHomeShelves } = await import('../src/home-shelf-calendar.js');
+test('New Year, Valentine, Easter and April Fools themes follow their shelf windows at Sydney midnight', async () => {
+  const { aprilFoolsThemeForDay, easterThemeForDay, newYearThemeForDay, valentineThemeForDay, scheduledHomeShelves } = await import('../src/home-shelf-calendar.js');
   const { sydneyCalendarDay } = await import('../src/home-update.js');
   for (const [shelfId, themeForDay, boundaries] of [
     ['seasonal-new-year', newYearThemeForDay, [
@@ -3793,6 +3793,16 @@ test('New Year, Valentine and Easter themes follow their shelf windows at Sydney
       ['2028-04-08T14:00:00Z', true],
       ['2028-04-22T13:59:59Z', true],
       ['2028-04-22T14:00:00Z', false],
+    ]],
+    ['seasonal-april-fools', aprilFoolsThemeForDay, [
+      ['2027-03-31T12:59:59Z', false],
+      ['2027-03-31T13:00:00Z', true],
+      ['2027-04-07T13:59:59Z', true],
+      ['2027-04-07T14:00:00Z', false],
+      ['2028-03-31T12:59:59Z', false],
+      ['2028-03-31T13:00:00Z', true],
+      ['2028-04-07T13:59:59Z', true],
+      ['2028-04-07T14:00:00Z', false],
     ]],
   ]) {
     for (const [instant, expected] of boundaries) {
@@ -4046,6 +4056,7 @@ test('Update 3A calendar preserves approved overlap, Sydney weeks and year bound
   assert.equal(new Set(SEASONAL_SHELVES.map(({ id }) => id)).size, 35);
   assert.equal(new Set(CINEMA_SPOTLIGHTS.map(({ id }) => id)).size, 52);
   assert.deepEqual(ids('2027-04-01').slice(0, 2), ['seasonal-easter', 'seasonal-april-fools']);
+  assert.equal(scheduledHomeShelves('2027-04-01')[1].tier, 'major');
   assert.ok(!ids('2027-03-31').includes('seasonal-april-fools'));
   assert.ok(ids('2027-04-07').includes('seasonal-april-fools'));
   assert.ok(!ids('2027-04-08').includes('seasonal-april-fools'));
