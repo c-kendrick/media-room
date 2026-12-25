@@ -1,28 +1,194 @@
-/* A quiet gilt trim complements the room's walnut and paper surfaces. */
-.new-year-room :is(.topbar, .tv-brand) {
-  border-bottom: 2px solid #b89557;
-  box-shadow: 0 2px 0 rgba(255, 235, 183, .28);
+.new-year-room {
+  --new-year-walnut: #291c19;
+  --new-year-bronze: #a7753f;
+  --new-year-gold: #dfaf66;
+  --new-year-champagne: #ffe3a6;
+  --new-year-rays: repeating-conic-gradient(
+    from 4deg, transparent 0deg 12deg, #967244 13deg, #ffe3a6 14deg 15deg, transparent 16deg 22.5deg
+  );
 }
 
-.new-year-room :is(.sidebar .brand, .tv-brand) .brand-mark {
-  box-shadow: 0 0 0 1px #d8b875, 0 0 0 3px rgba(184, 149, 87, .25);
+.new-year-room .topbar {
+  box-shadow: inset 0 -2px #b58a50;
+}
+
+.new-year-marquee {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 136px;
+  padding-inline: clamp(6px, 3vw, 46px);
+  overflow: hidden;
+  border-block: 3px double var(--new-year-gold);
+  background:
+    radial-gradient(ellipse at 50% 138%, #775039, transparent 66%),
+    linear-gradient(105deg, #36231f, var(--new-year-walnut) 48%, #36231f);
+  color: var(--new-year-champagne);
+}
+
+.new-year-marquee::after {
+  position: absolute;
+  inset: 5px 9px;
+  border: 1px solid #b4875166;
+  pointer-events: none;
+  content: '';
+}
+
+.new-year-marquee p {
+  z-index: 1;
+  align-self: center;
+  margin: 0;
+  padding: .2em .3em .28em;
+  font-family: var(--serif);
+  font-size: clamp(24px, 4.6vw, 68px);
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.05;
+  text-align: center;
+  text-shadow: 0 2px 12px #230f08;
+}
+
+.new-year-marquee p::after {
+  display: block;
+  height: 8px;
+  width: 72%;
+  margin: .15em auto 0;
+  background:
+    linear-gradient(45deg, var(--new-year-champagne), var(--new-year-bronze)) center / 5px 5px no-repeat,
+    linear-gradient(90deg, transparent, var(--new-year-gold) 48%, var(--new-year-gold) 52%, transparent) center / 100% 1px no-repeat;
+  content: '';
+}
+
+.new-year-fireworks {
+  position: relative;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 10% 20%, #e9b871 0 1px, transparent 1.8px),
+    radial-gradient(circle at 31% 77%, #e9b871 0 1.5px, transparent 2.2px),
+    radial-gradient(circle at 49% 15%, #fff0c5 0 1px, transparent 1.8px),
+    radial-gradient(circle at 64% 89%, #fff0c5 0 1px, transparent 1.8px),
+    radial-gradient(circle at 75% 23%, #e9b871 0 1.5px, transparent 2.2px),
+    radial-gradient(circle at 89% 66%, #fff0c5 0 1px, transparent 1.8px);
+}
+
+.new-year-fireworks:last-child {
+  transform: scaleX(-1);
+}
+
+.new-year-fireworks i,
+.new-year-room .sidebar::after {
+  position: absolute;
+  aspect-ratio: 1;
+  background: var(--new-year-rays);
+  mask-image: radial-gradient(
+    circle closest-side, transparent 12%, #0008 24%, #000 45%, #000 68%, #0006 84%, transparent 98%
+  );
+  border-radius: 50%;
+}
+
+.new-year-fireworks i:first-child {
+  width: clamp(63px, 10.5vw, 154px);
+  left: 37%;
+  top: 51%;
+  transform: translate(-50%, -50%);
+}
+
+.new-year-fireworks i:nth-child(2) {
+  width: clamp(24px, 4.4vw, 65px);
+  left: 76%;
+  top: 35%;
+  transform: translate(-50%, -50%) rotate(8deg);
+  opacity: .8;
+}
+
+.new-year-fireworks i:nth-child(3) {
+  width: clamp(20px, 3vw, 43px);
+  left: 2%;
+  bottom: 7%;
+  transform: rotate(14deg);
+  opacity: .63;
+}
+
+.new-year-fireworks::before,
+.new-year-fireworks::after {
+  position: absolute;
+  z-index: 1;
+  width: clamp(9px, 1.5vw, 22px);
+  aspect-ratio: 1;
+  background: var(--new-year-champagne);
+  clip-path: polygon(50% 0, 60% 39%, 100% 50%, 60% 61%, 50% 100%, 40% 61%, 0 50%, 40% 39%);
+  content: '';
+}
+
+.new-year-fireworks::before { top: 25%; left: 10%; }
+.new-year-fireworks::after { bottom: 16%; left: 68%; }
+
+.new-year-room .sidebar {
+  background:
+    linear-gradient(90deg, var(--new-year-bronze), var(--new-year-champagne) 55%, var(--new-year-bronze)) bottom / 100% 4px no-repeat,
+    linear-gradient(#fbf5ec 62%, #efddc0);
 }
 
 .new-year-room .sidebar .brand {
-  border-bottom: 1px solid rgba(216, 184, 117, .5);
+  border-bottom: 3px double var(--new-year-gold);
+  background: linear-gradient(105deg, var(--new-year-walnut), #513524);
+  color: var(--new-year-champagne);
 }
 
-.new-year-room .topbar::after {
-  content: '✦  ·  ✧  ·  ✦';
-  position: absolute;
-  left: 50%;
-  bottom: -7px;
-  transform: translateX(-50%);
-  padding: 0 8px;
-  background: #faf6ef;
-  color: #a77b3f;
-  font-size: 10px;
-  line-height: 12px;
-  letter-spacing: .12em;
+.new-year-room :is(.sidebar .brand, .tv-brand) strong {
+  color: var(--new-year-champagne);
+}
+
+.new-year-room :is(.sidebar .brand, .tv-brand) .brand-mark {
+  box-shadow: 0 0 0 1px var(--new-year-gold), 0 0 0 4px #cb935c44;
+}
+
+.new-year-room .sidebar::after {
+  bottom: 16px;
+  left: -30px;
+  width: 174px;
+  opacity: .7;
   pointer-events: none;
+  content: '';
+}
+
+.new-year-room .sidebar nav {
+  z-index: 1;
+  min-height: 0;
+}
+
+.new-year-room .workspace > footer,
+.new-year-room .tv-brand {
+  border-top: 3px double var(--new-year-gold);
+}
+
+.new-year-room .tv-brand {
+  background:
+    radial-gradient(circle at 94% 26%, #efcb8b 0 2px, transparent 3px),
+    radial-gradient(circle at 87% 21%, #f3d7a7 0 1px, transparent 2px),
+    radial-gradient(circle at 94% 68%, #d7ae72 0 1.5px, transparent 2.5px),
+    radial-gradient(circle at 83% 75%, #f3d7a7 0 1px, transparent 2px),
+    linear-gradient(105deg, var(--new-year-walnut), #513524);
+  color: var(--new-year-champagne);
+  padding-block: .55em;
+}
+
+@media (max-width: 760px) {
+  .new-year-marquee {
+    min-height: 96px;
+    padding-inline: 10px;
+  }
+
+  .new-year-marquee p { font-size: clamp(24px, 7.7vw, 46px); }
+  .new-year-fireworks i:nth-child(3) { display: none; }
+  .new-year-fireworks::before { top: 16%; }
+  .new-year-fireworks::after { bottom: 13%; }
+}
+
+@media (forced-colors: active) {
+  .new-year-marquee {
+    color: CanvasText;
+    text-shadow: none;
+  }
 }

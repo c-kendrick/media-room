@@ -85,6 +85,8 @@ export function useHomeFeatures(account, available) {
     return Boolean((live[id] || preview[id]) && (!feature?.requires || enabled(feature.requires)));
   };
   const season = eventInSeason(CHRISTMAS, day);
+  const newYearTheme = preview.new_year_theme === true
+    || (live.new_year_theme === true && newYearThemeForDay(day));
 
   const setPreview = (patch) => {
     if (!admin) return;
@@ -110,7 +112,7 @@ export function useHomeFeatures(account, available) {
   return {
     admin, day, live, permanent, preview, enabled, setPreview, clearPreview, saveRelease,
     pending: available && (!config || config.token !== token),
-    theme: season, shelf: season, newYearTheme: newYearThemeForDay(day),
+    theme: season && !newYearTheme, shelf: season, newYearTheme,
   };
 }
 
