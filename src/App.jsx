@@ -3723,7 +3723,7 @@ function MediaView({ data, clubHome, homeHeaderSlot, pendingAdditions, reviewing
       <div className={cls('dynamic-shelves', queryLower && 'has-search-results', sectionLoading && 'is-loading')}>
         {homeSections.map((shelf, index) => {
           if (shelf === CLUB_ACTIVITY) return <ClubActivity key={[CLUB_ACTIVITY.id, clubHome.id, accessToken, clubHome.activityPreview].join(':')}
-            activity={clubHome.activity}
+            activity={clubHome.activity} viewerId={currentUserId} accessToken={accessToken}
             onOpen={(media) => openClubMedia(media, 'activity')} Poster={ProgressivePoster} posterUrl={cardPosterUrl} />;
           if (shelf === CLUB_FAVOURITES) return <ClubFavourites key={[CLUB_FAVOURITES.id, clubHome.id, accessToken, clubHome.favouritesPreview, clubHome.identityPreview].join(':')}
             scope={{ clubId: clubHome.id, token: accessToken, preview: clubHome.favouritesPreview, identityPreview: clubHome.identityPreview }}
