@@ -1,11 +1,39 @@
 # Media Room — Product roadmap
 As of 25 December 2026. Living product plan, not authorization to implement or deploy everything. Read [AGENTS.md](../AGENTS.md) and the [engineering index](engineering/README.md) first. Confirm current source and hosted state before implementation; do not redo merged work.
 
+## Numbered release plan
+
+Numbers follow the intended first release of each update; seasonal installments span the year and may interleave with later updates. Dates are planning targets, not commitments. Completed updates 1–4 retain their scope; old Update 6 is now Update 4. Standalone completed improvements remain recorded below.
+
+| Update | Scope | Target | Status |
+| --- | --- | --- | --- |
+| 1 | Home Redesign | 2026 | Complete |
+| 2 | Wrapped 2026 | 2026 | Complete |
+| 3 | Seasonal Shelves & Cinema Spotlights (formerly 3A) | 2026 | Complete |
+| 4 | Club Activity & Favourites (formerly 6) | 2026 | Complete |
+| 5 | Global Seasonal Themes | 2027, installments below | Planned |
+| 6 | Media Utilities: International Streaming, Unified Enrichment | January–February | Planned |
+| 7 | Personal Collections & 2027 Tracking | After Kit returns home | Planned |
+| 8 | Doomscroll | April 1 | Planned |
+| 9 | Birthday Update & Member's Choice | Before April 25 | Planned |
+| 10 | Tier Lists | Unscheduled; provisional before year-end | Planned |
+| 11 | Wrapped 2027 | December 2027 | Planned |
+
+Update 5 installments (each independently releasable):
+- 5A — New Year's theme (January).
+- 5B — Valentine's Day theme (February).
+- 5C — Easter theme (Easter; calendar-dependent).
+- 5D — April Fools theme (April 1; existing shelf window April 1–7).
+- 5E — Christmas in July (mid-July; shelf and decorations).
+- 5F — Halloween theme (October).
+
+Easter precedes April Fools in 2027; recurring holiday dates can vary. Engineering work is a parallel backlog, not a numbered product release. Wrapped-only exclusions remain an unapproved scope decision, to be considered alongside Update 7 or 11 rather than silently implemented.
+
 ## Completed or implemented
 - Update 1: Home redesign, Christmas shelf and decorations (Dec 1–27 Sydney), administrator Features controls.
 - Update 2: Wrapped 2026, four chapters (Your Year, The Club's Year, Behind the Numbers, The Yearbook), read-only real-shelf presentation, no autoplay, Home entry, archive and cutoff preservation. Verify annual automation and actual cutoff separately.
-- Update 3A: 36 seasonal shelves, 52 weekly Cinema Spotlights, metadata classification and refresh, collection attribution, viewer-specific ratings (#239). Seasonal shelves are distinct from global themes.
-- Update 6: Club Activity, Club Favourites, sticky Home navigation, Return to Top. Existing Club Favourites is distinct from the proposed personal Favourite Four.
+- Update 3 (formerly 3A): 36 seasonal shelves, 52 weekly Cinema Spotlights, metadata classification and refresh, collection attribution, viewer-specific ratings (#239). Seasonal shelves are distinct from global themes.
+- Update 4 (formerly 6): Club Activity, Club Favourites, sticky Home navigation, Return to Top. Existing Club Favourites is distinct from the proposed personal Favourite Four.
 - Media Activity, per-user/per-category logging destinations, explicit Log Item, optional dates, chronological sorting with same-date manual ordering. Verify any outstanding same-date regression before changing.
 - Add Item: Film & TV title search, provider identity, manual entry and enrichment, optimistic saving/recovery and Enter search (#238, #240). Direct additions to designated logging shelves record watched/reading_finished/played, suppress redundant addition events while retaining unrelated shelf/rating/ownership events (#241). Hosted permission fix #242 replaces custom settings with private transaction-scoped context. Corrected migration applied successfully via Supabase integration; authenticated RPC access, anonymous denial, private schema protection, RLS and unchanged recording start verified. #241/#242 merged. Live consumption test not independently performed.
 - Canonical catalogue: #245/#250/#251 foundation, app integration and identity consumers; #255/#257/#260/#265/#269/#270 follow-up fixes; #271 latest rollout documentation. Shared verified title identity, provisional fallback, personal overrides shared across user's copies, import canonical defaults or source user's metadata, ratings/social identity, reconciliation and performance. Do not merge ambiguous titles or overwrite personal metadata. Read [canonical title foundation](engineering/canonical-title-foundation.md) and [dependency inventory](engineering/canonical-title-dependencies.md) for exact hosted state. Remaining device/soak checks, metadata conflict review as appropriate, irreversible feature publication only after explicit approval. No assumption that merged equals fully published.
@@ -15,7 +43,7 @@ As of 25 December 2026. Living product plan, not authorization to implement or d
 - Club Watchlist reaction performance fix merged ([#285](https://github.com/c-kendrick/media-room/pull/285)); production timing and signed-in Club load require verification.
 - Engineering knowledge base and concise AGENTS.md (#243/#264).
 
-## Personal Collections — after Kit returns home
+## Update 7 — Personal Collections — after Kit returns home
 Personal Collections & 2027 Tracking. Six shelf types coexist and can be reordered in personal libraries. [Redesign Create Shelf](roadmap/create-shelf.md) to make selecting/configuring these types intuitive; use existing walnut/ivory visual language, responsive layouts and existing components.
 1. [Normal Shelf](roadmap/normal-shelf.md): existing curated behavior; optional unchecked annual logging designation for the relevant year and media category. Preserve existing shelves and logging preferences; define migration/expiry semantics without deleting historical shelves or dates. Multiple libraries of same type must be handled correctly.
 2. [Favourite Four](roadmap/favourite-four.md): four manually chosen prominent posters; personal shelf, not Club Favourites; no automatic highest-rated substitution.
@@ -32,16 +60,16 @@ Wrapped 2026 was sealed early on Dec 24 (see [canonical title foundation](engine
 ### Wrapped-only exclusions (separate decision)
 - Owner-only Club Activity editing/deletion is implemented independently of Personal Collections. Remaining [Wrapped-only exclusion policy](roadmap/wrapped-exclusions.md) requires product approval: define effects on challenges/statistics, preserve sealed archives, and distinguish exclusion from activity or media deletion.
 
-### Collection management (suggested January; Create Shelf redesign belongs with Personal Collections)
+### Update 6 — Media Utilities: Unified Enrichment (suggested January; Create Shelf redesign belongs with Update 7)
 - [Redesign Create Shelf](roadmap/create-shelf.md) to support the new shelf types.
 - [Unify Enrich Details and Enrich Poster](roadmap/unified-enrichment.md) into one Enrich button. Preserve manual edits, existing provider identity, canonical defaults vs personal overrides, and ability to accept/reject proposed changes; do not overwrite unrelated fields. Reuse provider request/caching where possible; avoid redundant requests. Investigate existing behavior first.
 
 
-### International streaming (suggested January–February)
+### Update 6 — Media Utilities: International streaming (suggested January–February)
 - [Add other-country support](roadmap/international-streaming.md) for Where to Watch streaming availability.
 - Proposed per-account saved country preference (Australia default for existing users) plus temporary country viewing without changing default. Confirm UX and defaults with Kit. Ensure provider region codes, cache keys, request deduplication, accurate availability labels, and graceful unsupported regions. Do not confuse streaming country with timezone, locale, or account location.
 
-### Christmas in July (part of Update 3B)
+### Update 5E — Christmas in July
 - The [Christmas in July brief](roadmap/christmas-in-july.md) covers the requested weeklong seasonal shelf centred around mid-July, prioritising Australian and/or Christmas movies, with Christmas decorations for the same week.
 - Proposed annual dates July 12–18 inclusive, Australia/Sydney; not yet confirmed. Prioritize Australian Christmas films within Christmas content; whether to include non-Christmas Australian films is open. Optional Australian winter Christmas visual variation, not mandatory.
 - Reuse seasonal metadata and matching infrastructure, distinct from December Christmas schedule. Ensure no overlap/priority regressions, correct Sydney boundaries, theme and shelf activation/deactivation together, and desktop/mobile/TV compatibility where applicable.
