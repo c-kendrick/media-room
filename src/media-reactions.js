@@ -38,19 +38,15 @@ export function applyMainWatchlistInterest(snapshot, mainWatchlist) {
   );
   if (!includedShelfIds.size) return snapshot;
 
-  const mainItemByCanonical = new Map();
-  const mainItemByIdentity = new Map();
+  const mainItemsByWork = new Map();
   for (const item of mainWatchlist.media) {
-    if (item.canonical_title_id && !mainItemByCanonical.has(item.canonical_title_id)) {
-      mainItemByCanonical.set(item.canonical_title_id, item);
-    }
-    mainItemByIdentity.set(mediaReactionIdentity(item), item);
+    const key = canonicalReactionWorkKey(item);
+    if (!mainItemsByWork.has(key)) mainItemsByWork.set(key, item);
   }
   let changed = false;
   const media = snapshot.media.map((item) => {
     if (!(item.lists || []).some((shelfId) => includedShelfIds.has(shelfId))) return item;
-    const mainItem = (item.canonical_title_id && mainItemByCanonical.get(item.canonical_title_id))
-      || mainItemByIdentity.get(mediaReactionIdentity(item));
+    const mainItem = mainItemsByWork.get(canonicalReactionWorkKey(item));
     if (!mainItem?.watchDemand) return item;
     changed = true;
     return {

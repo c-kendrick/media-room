@@ -46,7 +46,7 @@ import { loadMediaSnapshot } from './data.js';
 import { appSiteUrl, consumeRecoverySessionFromUrl, loadAuthenticatedAccount, registerWithPassword, requestPasswordRecovery, signInWithPassword, signOut, signupRateLimitDetails, updateDisplayName, updatePassword } from './auth.js';
 import { loadCollectionLibraries, loadCollectionsLibraries, loadCompatibleShelves, loadLibraryDeletionImpact, loadMediaDetails, loadPublicCollections, loadSectionDetails, loadViewerScreenRatings, mergeSectionSnapshot } from './supabase-data.js';
 import { addMediaOnShelves, bulkImportMedia, chooseDetailCandidate, choosePosterCandidate, copyShelfToLibrary, createCollaborativeShelfItem, createLibrary, createMediaOnShelves, createShelf, deleteShelf, enrichSectionDetails, enrichSectionPosters, getMediaItemVersionContext, importCollectionBackup, importMediaToShelves, inspectImportSource, moveMediaToShelf, moveShelfToLibrary, permanentlyDeleteLibrary, permanentlyDeleteMedia, replaceMediaShelfMemberships, reorderCollectionLibraries, reorderCollections, reorderLibraryShelves, reorderMainWatchlist, reorderShelfMedia, saveMediaItemDetails, searchDetailCandidates, searchDraftEnrichment, searchPosterCandidates, setMediaDeleted, setMediaStarRating, updateCanonicalTitleDefaults, updateLibrary, updateMediaItem, updateShelf } from './media-write.js';
-import { applyPropagatedMediaUpdate, buildCanonicalDefaultsPayload, buildImportForm, collectInvalidatedLibraryIds, DESCRIPTIVE_FIELD_LABELS, detailChangesFromFormPayload, formatFieldValueForInput, splitMediaChanges } from './canonical-titles.js';
+import { applyPropagatedMediaUpdate, buildCanonicalDefaultsPayload, buildImportForm, buildImportOverrides, collectInvalidatedLibraryIds, DESCRIPTIVE_FIELD_LABELS, detailChangesFromFormPayload, formatFieldValueForInput, mediaFormPayload, splitMediaChanges } from './canonical-titles.js';
 import { enrichmentCooldownRemaining, formatEnrichmentCooldown } from './enrichment-cooldown.js';
 import { approveProfile, createClub, deactivateProfile, deleteClub, listClubs, listProfiles, rejectProfile, renameClub, restoreProfile, setUserClubs } from './admin.js';
 import { applyMatchingStarRating, normalizeStarRating, STAR_RATING_STEPS } from './star-rating.js';
@@ -56,7 +56,7 @@ import { OWNERSHIP_FILTER_OPTIONS } from './ownership-filter.js';
 import { BACKUP_IMPORT_LIMITS, parseCollectionBackup } from './backup-import.js';
 import { buildCollectionShareUrl, buildPublicCollectionUrl, createCollectionShare, deleteCollectionShare, getCollectionShare, getPublicCollectionStatus, loadPublicCollection, loadSharedCollection, readPublicCollectionUsername, readShareToken, restorePublicCollectionRoute, setCollectionShareEnabled, setPublicCollectionOpen } from './collection-share.js';
 import { acknowledgeShelfCollaboration, cancelFriendRequest, createMemberClub, inviteToClub, leaveClub, loadMediaSocial, loadUserHub, removeClubMember, requestFriend, respondClubInvitation, respondFriendRequest, setShelfCollaborator, transferClubOwnership, unfriend } from './social.js';
-import { applyMainWatchlistInterest, applyReactionToSnapshot, mediaReactionIdentity, priorityInterestPresentation, setMediaLoveBatch, setMediaReaction } from './media-reactions.js';
+import { applyMainWatchlistInterest, applyReactionToSnapshot, canonicalReactionWorkKey, mediaReactionIdentity, priorityInterestPresentation, setMediaLoveBatch, setMediaReaction } from './media-reactions.js';
 import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayName, personInitial } from './identity.js';
 import { clearCachedAccount, deleteCachedSection, invalidateLibrarySnapshot, readCachedSection, writeCachedSnapshot } from './section-cache.js';
 import { canMoveShelfItem, canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, setShelfDraftDateOrder, SHELF_SET_SIZE, sortShelfDraftByStars, validateShelfDraft } from './shelf-order.js';
@@ -825,7 +825,8 @@ export default function App({ tv = false } = {}) {
   const mainWatchlistOwnerIds = account?.profile?.id
     ? (selectedMainWatchlistClub?.member_ids || [account.profile.id])
     : undefined;
-  const mainWatchlistScopeKey = mainWatchlistOwnerIds ? [...mainWatchlistOwnerIds].sort().join(',') : 'all';
+  const mainWatchlistScopeKey = mainWatchlistOwnerIds
+    ? [selectedMainWatchlistClub?.id || '', ...[...mainWatchlistOwnerIds].sort()].join(',') : 'all';
   const homeDataScope = JSON.stringify([accountScope, mainWatchlistScopeKey]);
   const watchlistRequestKey = JSON.stringify([homeDataScope, accessToken]);
   const currentWatchlistRequestKey = useRef(watchlistRequestKey);
@@ -843,8 +844,7 @@ export default function App({ tv = false } = {}) {
   const seasonalsEnabled = homeFeatures.enabled('seasonal_spotlights');
   const catalogue = useHomeSection('get_home_shelf_catalogue', {
     ...homeScope, enabled: seasonalsEnabled, preview: homeFeatures.preview.seasonal_spotlights === true,
-    scopeKey: canonicalIdentityPreview ? { target_club_id: clubId, device_preview: homeFeatures.preview.seasonal_spotlights === true, identity_preview: true } : undefined,
-    load: canonicalIdentityPreview ? (signal) => supabaseRpc('get_home_shelf_catalogue', { target_club_id: clubId, device_preview: homeFeatures.preview.seasonal_spotlights === true, identity_preview: true }, { accessToken, fresh: true, signal }) : undefined,
+    identityPreview: canonicalIdentityPreview,
     revision: shelfRevision + ':' + (canonicalIdentityPreview ? '1' : '0'),
   });
   // The catalogue already includes Christmas. The standalone RPC is only a
@@ -860,8 +860,7 @@ export default function App({ tv = false } = {}) {
     : null;
   const christmas = useHomeSection('get_christmas_shelf', {
     ...homeScope, enabled: christmasFallback,
-    scopeKey: canonicalIdentityPreview ? { target_club_id: clubId, identity_preview: true } : undefined,
-    load: canonicalIdentityPreview ? (signal) => supabaseRpc('get_christmas_shelf', { target_club_id: clubId, identity_preview: true }, { accessToken, fresh: true, signal }) : undefined,
+    identityPreview: canonicalIdentityPreview,
     revision: shelfRevision + ':' + (canonicalIdentityPreview ? '1' : '0'),
   });
   const viewerChristmasRatings = useHomeSection('viewer_screen_ratings', {
@@ -896,13 +895,11 @@ export default function App({ tv = false } = {}) {
   const favouritesPreview = homeFeatures.preview.club_favourites === true;
   const activity = useHomeSection('get_club_activity', {
     ...homeScope, enabled: activityEnabled, preview: clubActivityPreview,
-    scopeKey: canonicalIdentityPreview ? { target_club_id: clubId, device_preview: clubActivityPreview, identity_preview: true } : undefined,
-    load: canonicalIdentityPreview ? (signal) => supabaseRpc('get_club_activity', { target_club_id: clubId, device_preview: clubActivityPreview, identity_preview: true }, { accessToken, fresh: true, signal }) : undefined,
+    identityPreview: canonicalIdentityPreview,
   });
   const favourites = useHomeSection('get_club_favourites', {
     ...homeScope, enabled: favouritesEnabled, preview: favouritesPreview,
-    scopeKey: canonicalIdentityPreview ? { target_club_id: clubId, device_preview: favouritesPreview, identity_preview: true } : undefined,
-    load: canonicalIdentityPreview ? (signal) => supabaseRpc('get_club_favourites', { target_club_id: clubId, device_preview: favouritesPreview, identity_preview: true }, { accessToken, fresh: true, signal }) : undefined,
+    identityPreview: canonicalIdentityPreview,
   });
   const homeSnapshotReady = showClubHome && data.homeDataScope === homeDataScope
     && data.loadedSections?.includes('screen');
@@ -1080,7 +1077,7 @@ export default function App({ tv = false } = {}) {
 
   const queueLove = (item, enabled) => {
     const person = { id: account.profile.id, username: account.profile.username, display_name: account.profile.display_name };
-    const identity = mediaReactionIdentity(item);
+    const identity = canonicalReactionWorkKey(item);
     const existing = pendingLoves.current.get(identity);
     const version = (loveVersions.current.get(identity) || 0) + 1;
     loveVersions.current.set(identity, version);
@@ -1252,7 +1249,7 @@ export default function App({ tv = false } = {}) {
   const fetchMainWatchlist = ({ fresh = false } = {}) => {
     return mainWatchlistRequests.current.run(watchlistRequestKey, async ({ signal }) => {
       const snapshot = await loadMediaSnapshot({
-        fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, cataloguePreview: canonicalTitlesPreview, identityEnabled: canonicalIdentityAvailable, identityPreview: canonicalIdentityPreview, signal,
+        fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, mainWatchlistClubId: clubId, cataloguePreview: canonicalTitlesPreview, identityEnabled: canonicalIdentityAvailable, identityPreview: canonicalIdentityPreview, signal,
       });
       return { ...snapshot, homeDataScope };
     }, {
@@ -2222,8 +2219,9 @@ export default function App({ tv = false } = {}) {
         const metadataSource = draftMeta?.importMetadataSource || (draft.importInspection.has_canonical_defaults ? 'canonical_default' : 'source_snapshot');
         const existingVersionAction = draftMeta?.importVersionAction || 'keep_existing';
         const requestItemId = crypto.randomUUID();
-        const { descriptive, entry } = splitMediaChanges(item);
-        const overrides = { ...descriptive, ...entry };
+        const overrides = buildImportOverrides(item, draft.item, draft.importInspection, {
+          metadataSource, existingVersionAction,
+        });
         created = await importMediaToShelves(accessToken, {
           sourceMediaItemId: draft.item.database_id,
           destinationCollectionId,
@@ -5806,24 +5804,6 @@ function mediaForm(item = {}, fallbackType = 'film') {
   };
 }
 
-function mediaFormPayload(form) {
-  const optionalNumber = (value, { min, max } = {}) => {
-    if (value === '') return null;
-    const number = Number(value);
-    if (!Number.isInteger(number) || (min !== undefined && number < min) || (max !== undefined && number > max)) return undefined;
-    return number;
-  };
-  const year = optionalNumber(form.year, { min: 1000, max: 3000 });
-  const runtime = optionalNumber(form.runtime, { min: 1 });
-  if (!form.title.trim() || year === undefined || runtime === undefined) return null;
-  const list = (value) => [...new Set(value.split(',').map((part) => part.trim()).filter(Boolean))];
-  return {
-    title: form.title.trim(), type: form.type, year, creator: form.creator.trim() || null, director: form.director.trim() || null,
-    description: form.description.trim() || null, notes: form.notes.trim() || null, poster_url: form.poster_url.trim() || null,
-    format: form.format.trim() || null, platforms: list(form.platforms), genres: list(form.genres), runtime, owned: form.owned,
-  };
-}
-
 function MediaDetailFields({ form, setForm, section, terminology, compact = false, onScreenTypeChange }) {
   const set = (name) => (event) => setForm((current) => ({ ...current, [name]: event.target.value }));
   return <div className="media-edit-grid optional-detail-grid">
@@ -5902,7 +5882,6 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
   const [versionMode, setVersionMode] = useState(initialDraft?.versionMode || 'keep_existing');
   const [importMetadataSource, setImportMetadataSource] = useState('source_snapshot');
   const [importVersionAction, setImportVersionAction] = useState('keep_existing');
-  const [importFormTouched, setImportFormTouched] = useState(false);
   const [shelfIds, setShelfIds] = useState(() => initialDraft
     ? initialShelfIds.filter((id) => shelves.some((shelf) => shelf.shelf_id === id)) : initialShelfIds);
   const submitted = useRef(false);
@@ -5945,12 +5924,15 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     const defaultSource = importInspection.has_canonical_defaults ? 'canonical_default' : 'source_snapshot';
     setImportMetadataSource(defaultSource);
     setImportVersionAction('keep_existing');
-    if (!importFormTouched) {
-      setForm(buildImportForm(initialItem || {}, importInspection, {
-        metadataSource: defaultSource,
-        existingVersionAction: 'keep_existing',
-      }));
-    }
+    const original = mediaForm(initialItem || {}, section === 'screen' ? 'film' : section);
+    const next = buildImportForm(initialItem || {}, importInspection, {
+      metadataSource: defaultSource,
+      existingVersionAction: 'keep_existing',
+    });
+    setForm((current) => {
+      const changes = detailChangesFromFormPayload(splitMediaChanges(current).descriptive, original);
+      return { ...current, ...splitMediaChanges(next).descriptive, ...changes };
+    });
   }, [importMode, importInspection?.source_media_item_id]);
   const applyImportSelection = (nextSource, nextAction) => {
     setImportMetadataSource(nextSource);
@@ -6025,7 +6007,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
   ));
   const submit = async (event) => {
     event.preventDefault();
-    if (submitted.current || loadingTitleDetails || shelvesLoading || shelvesError || enrichment) return;
+    if (submitted.current || loadingTitleDetails || shelvesLoading || shelvesError || importInspectionLoading || enrichment) return;
     const item = mediaFormPayload(form);
     if (!item) { setError('Enter a name. If supplied, year must be 1000–3000 and runtime must be a positive whole number.'); return; }
     if (!shelfIds.length || shelfIds.some((id) => !shelves.some((shelf) => shelf.shelf_id === id))) { setError('Choose at least one shelf.'); return; }
@@ -6108,7 +6090,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
         <span className="optional-media-hint">{importMode ? 'The copied details are editable.' : 'Everything can be left blank.'}</span>
         <ChevronDown size={15} aria-hidden="true" />
       </summary>
-      <MediaDetailFields form={form} setForm={importMode ? (updater) => { setImportFormTouched(true); setForm(updater); } : setForm} section={section} terminology={terminology} compact onScreenTypeChange={titleSearchEnabled ? changeScreenType : undefined} />
+      <MediaDetailFields form={form} setForm={setForm} section={section} terminology={terminology} compact onScreenTypeChange={titleSearchEnabled ? changeScreenType : undefined} />
     </details>
     <div className="add-status-options">
       <MediaRatingAndOwnership form={form} setForm={setForm} canRate={canRate} saving={saving} />
@@ -6135,7 +6117,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
         <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('details')}>Enrich details</Button>
         <Button className="quiet-button" icon={Search} disabled={!form.title.trim() || saving} onClick={() => startEnrichment('poster')}>Enrich poster</Button>
       </div>}
-      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><Button type="submit" icon={importMode ? Download : Plus} disabled={saving || loadingTitleDetails || shelvesLoading || Boolean(shelvesError) || !shelfIds.length}>{saving ? (importMode ? 'Importing…' : 'Adding…') : (importMode ? 'Import to Your Collection' : 'Add Item')}</Button></div>
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><Button type="submit" icon={importMode ? Download : Plus} disabled={saving || loadingTitleDetails || shelvesLoading || importInspectionLoading || Boolean(shelvesError) || !shelfIds.length}>{saving ? (importMode ? 'Importing…' : 'Adding…') : (importMode ? 'Import to Your Collection' : 'Add Item')}</Button></div>
     </div>
   </form></div>
     {enrichment?.kind === 'poster' && <DraftPosterReview item={enrichment.item} onClose={closeEnrichment} onLoad={() => searchDraftEnrichment(accessToken, 'poster', enrichment.item)} onChoose={(candidate) => { setForm((current) => ({ ...current, poster_url: candidate.poster_url })); closeEnrichment(); }} />}

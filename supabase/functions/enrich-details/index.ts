@@ -233,11 +233,13 @@ Deno.serve(async (request) => {
     const client = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: authorization } } });
     const { data: { user } } = await client.auth.getUser();
     if (!user) return json({ error: 'Session expired.' }, 401);
+    const { data: profile } = await client.from('profiles').select('role,approved_at,rejected_at,deactivated_at').eq('id', user.id).single();
+    if (!profile?.approved_at || profile.rejected_at || profile.deactivated_at) {
+      return json({ error: 'An approved active account is required for enrichment.' }, 403);
+    }
     const body = await request.json();
     const cataloguePreview = body.catalogue_preview === true;
-    const { data: profile } = await client.from('profiles').select('role,approved_at,deactivated_at').eq('id', user.id).single();
     if (body.screen_title_query !== undefined || body.screen_title_match !== undefined) {
-      if (!profile?.approved_at || profile.deactivated_at) return json({ error: 'An approved account is required to search for titles.' }, 403);
       const key = Deno.env.get('TMDB_API_KEY');
       if (!key) return json({ error: 'Title search is currently unavailable.' }, 503);
       if (body.screen_title_query !== undefined) {
@@ -268,7 +270,6 @@ Deno.serve(async (request) => {
       } catch { return json({ error: 'Details for the selected title could not be loaded. Try again.' }, 503); }
     }
     if (body.draft !== undefined) {
-      if (!profile?.approved_at || profile.deactivated_at) return json({ error: 'An approved account is required to enrich drafts.' }, 403);
       const draft = enrichmentDraft(body.draft);
       if (!draft) return json({ error: 'Enter a valid title, media type, and optional year.' }, 400);
       const limited = await enforceRateLimit(client, 'details-search');
@@ -281,7 +282,7 @@ Deno.serve(async (request) => {
       if (!body.collection_id || !['screen', 'book', 'game'].includes(body.enrich_section)) return json({ error: 'Choose a valid collection section.' }, 400);
       const { data: collection } = await client.from('collections').select('id,owner_id').eq('id', body.collection_id).single();
       if (!collection || (collection.owner_id !== user.id && !isAdmin)) return json({ error: 'Only the collection owner or an administrator can enrich details.' }, 403);
-      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,creator,director,description,format,platforms,genres,runtime').eq('collection_id', collection.id).is('deleted_at', null);
+      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,creator,director,description,format,platforms,genres,runtime,libraries!inner(deleted_at)').eq('collection_id', collection.id).is('deleted_at', null).is('libraries.deleted_at', null);
       if (body.library_id) itemQuery = itemQuery.eq('library_id', body.library_id);
       const { data: rows, error } = await itemQuery;
       if (error) return json({ error: error.message }, 400);
@@ -309,7 +310,7 @@ Deno.serve(async (request) => {
       return json({ enriched, reviewed: targets.length, unmatched: targets.length - enriched, warnings: [...warnings] });
     }
 
-    const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,creator,director,description,format,platforms,genres,runtime,contributor_id,contributed_to_shelf_id').eq('id', body.media_item_id).single();
+    const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,creator,director,description,format,platforms,genres,runtime,contributor_id,contributed_to_shelf_id,libraries!inner(deleted_at)').is('libraries.deleted_at', null).is('deleted_at', null).eq('id', body.media_item_id).single();
     if (error || !item) return json({ error: 'Media item was not found.' }, 404);
     if (!await canEnrichMediaItem(client, item, user.id, isAdmin)) return json({ error: 'Only the collection owner, an administrator, or the active collaborator who added this item can enrich its details.' }, 403);
     const [effectiveItem] = await overlayEffectiveDetails(client, [item as MediaItem], cataloguePreview);

@@ -458,13 +458,8 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', pg_temp.cid(1)::text, true);
 do $$
 declare
-  xmas jsonb;
   home_cat jsonb;
 begin
-  xmas := public.get_christmas_shelf(pg_temp.cid(10), false, null, false);
-  if jsonb_array_length(xmas) < 1 then
-    raise exception 'Expected get_christmas_shelf to return at least 1 item during Dec 1-27 Sydney window, got: %', xmas;
-  end if;
   home_cat := public.get_home_shelf_catalogue(pg_temp.cid(10), true, false);
   if not exists (
     select 1 from jsonb_array_elements(home_cat) r
@@ -482,6 +477,20 @@ begin
 end;
 $$;
 select set_config('request.jwt.claim.sub', pg_temp.cid(4)::text, true);
+do $$
+declare
+  xmas jsonb;
+begin
+  xmas := public.get_christmas_shelf(pg_temp.cid(10), true, date '2026-12-25', false);
+  if jsonb_array_length(xmas) < 1 then
+    raise exception 'Expected Christmas matches on December 25 in Sydney, got: %', xmas;
+  end if;
+  if public.get_christmas_shelf(pg_temp.cid(10), true, date '2026-12-28', false) <> '[]'::jsonb
+    or public.get_christmas_shelf(pg_temp.cid(10), true, date '2026-11-30', false) <> '[]'::jsonb then
+    raise exception 'Christmas returned matches outside the December 1–27 Sydney season';
+  end if;
+end;
+$$;
 select public.set_home_shelf_title_override((select film_id from p3_titles), 'spotlight-oscars', true, 'Synthetic admin override', false);
 reset role;
 
@@ -818,5 +827,199 @@ begin
   end if;
 end;
 $$;
+
+-- Primary access and reaction regression. Exercise the compatibility read before any repair.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(4)::text, true);
+select public.set_feature_release('canonical_titles', 'published');
+select public.set_feature_release('canonical_identity', 'published');
+reset role;
+
+create temporary table p3_homonym as
+select media_catalogue.register_verified_title(
+  'film', 'tmdb', '660011', '{"title":"Die Nordlaterne","year":2019}'::jsonb,
+  'Synthetic homonym'
+) as title_id;
+grant select on p3_homonym to authenticated;
+
+insert into public.media_items (id, collection_id, library_id, type, title, year, external_ids)
+select pg_temp.cid(107), collection_id, library_id, type, title, year, '{"tmdb":"660011"}'
+from public.media_items where id = pg_temp.cid(102);
+insert into public.shelf_media_items (shelf_id, media_item_id, position)
+values (pg_temp.cid(22), pg_temp.cid(107), 2000);
+
+insert into public.media_reactions (user_id, kind, work_key, media_type, media_title, media_year, state)
+values
+  (pg_temp.cid(2), 'priority', 'film|die nordlaterne|2019', 'film', 'Die Nordlaterne', 2019, 'active'),
+  (pg_temp.cid(1), 'like', 'film|northern lantern|2019', 'film', 'Northern Lantern', 2019, 'active'),
+  (pg_temp.cid(1), 'priority', 'film|die nordlaterne|2019', 'film', 'Die Nordlaterne', 2019, 'active'),
+  (pg_temp.cid(4), 'priority', 'film|northern lantern|2019', 'film', 'Northern Lantern', 2019, 'removal_requested');
+insert into public.media_social_reaction_sources (user_id, kind, work_key, media_item_id)
+values
+  (pg_temp.cid(2), 'priority', 'film|die nordlaterne|2019', pg_temp.cid(102)),
+  (pg_temp.cid(4), 'priority', 'film|northern lantern|2019', pg_temp.cid(101));
+
+insert into public.clubs (id, name, owner_id) values (pg_temp.cid(11), 'Separate Club', pg_temp.cid(3));
+insert into public.club_memberships (club_id, user_id) values (pg_temp.cid(11), pg_temp.cid(3));
+insert into public.watchlist_requests (id, request_type, requester_id, target_user_id, media_item_id, club_id, stamp_user_id, stamp_work_key)
+values (pg_temp.cid(301), 'priority_stamp_removal', pg_temp.cid(3), pg_temp.cid(4), pg_temp.cid(104),
+  pg_temp.cid(11), pg_temp.cid(4), 'film|northern lantern|2019');
+insert into media_catalogue.watchlist_request_titles (request_id, title_id)
+select pg_temp.cid(301), film_id from p3_titles;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(1)::text, true);
+do $$
+declare
+  social jsonb := public.load_media_social(pg_temp.cid(102));
+  homonym jsonb := public.load_media_social(pg_temp.cid(107));
+  library_data jsonb := public.load_collection_library(
+    (select id from public.collections where owner_id = pg_temp.cid(1)), pg_temp.cid(20)
+  );
+  watch_data jsonb := public.load_club_main_watchlist_context(
+    array[pg_temp.cid(1), pg_temp.cid(2), pg_temp.cid(3), pg_temp.cid(4)], false, false, pg_temp.cid(10)
+  );
+  actions jsonb := public.watchlist_request_actions(pg_temp.cid(102));
+begin
+  if (social->>'priority_count')::int <> 1
+    or not exists (select 1 from jsonb_array_elements(social->'activity') a
+      where a @> jsonb_build_object('id', pg_temp.cid(1), 'loved', true))
+    or (homonym->>'priority_count')::int <> 0 or (homonym->>'love_count')::int <> 0 then
+    raise exception 'Social did not resolve verified source-backed and source-less reactions independently of a homonym';
+  end if;
+  if not (library_data->'reactions') @> jsonb_build_array(
+      jsonb_build_object('user_id', pg_temp.cid(2), 'kind', 'priority', 'title_id', (select film_id from p3_titles)))
+    or not (watch_data->'reactions') @> jsonb_build_array(
+      jsonb_build_object('user_id', pg_temp.cid(2), 'kind', 'priority', 'title_id', (select film_id from p3_titles)))
+    or exists (select 1 from jsonb_array_elements(watch_data->'collections') c where c->>'owner_id' = pg_temp.cid(3)::text)
+    or exists (select 1 from jsonb_array_elements(watch_data->'reactions') r
+      where r->>'kind' = 'priority' and r->>'user_id' <> pg_temp.cid(2)::text) then
+    raise exception 'Collection and Main Watchlist did not project the same scoped, active stamp';
+  end if;
+  if (actions->>'active_stamps')::int <> 1 or (actions->>'awaiting')::int <> 0 then
+    raise exception 'Personal request did not count only its eligible participants';
+  end if;
+  if (public.watchlist_request_actions(pg_temp.cid(101), pg_temp.cid(11))->>'active_stamps')::int <> 0
+    or (public.watchlist_request_actions(pg_temp.cid(101), pg_temp.cid(11))->>'awaiting')::int <> 0 then
+    raise exception 'Unavailable club returned request counts';
+  end if;
+  begin
+    perform public.load_club_main_watchlist_context(array[pg_temp.cid(1)], false, false, pg_temp.cid(11));
+    raise exception 'Nonmember gained access to a separate club context';
+  exception when insufficient_privilege then null; end;
+end;
+$$;
+reset role;
+
+create temporary table p3_legacy_before as table public.media_reactions;
+do $$
+declare
+  first_pass jsonb := media_catalogue.reconcile_verified_reactions();
+  second_pass jsonb := media_catalogue.reconcile_verified_reactions();
+begin
+  if (first_pass->>'seeded_reactions')::int <> 3 or (second_pass->>'seeded_reactions')::int <> 0
+    or exists ((table p3_legacy_before except all table public.media_reactions)
+      union all (table public.media_reactions except all table p3_legacy_before))
+    or not exists (select 1 from media_catalogue.title_reactions
+      where user_id = pg_temp.cid(4) and kind = 'priority' and state = 'removal_requested')
+    or exists (select 1 from media_catalogue.title_reactions where user_id = pg_temp.cid(1) and kind = 'priority') then
+    raise exception 'Verified reaction repair did not preserve state, mirrors, or ambiguous claims: % / %', first_pass, second_pass;
+  end if;
+end;
+$$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(1)::text, true);
+do $$
+declare
+  result jsonb := public.request_priority_stamp_removal(pg_temp.cid(102));
+begin
+  if (result->>'created')::int <> 1 or (result->>'awaiting')::int <> 1
+    or (public.watchlist_request_actions(pg_temp.cid(102))->>'awaiting')::int <> 1 then
+    raise exception 'Own pending request did not appear in the permitted scope: %', result;
+  end if;
+end;
+$$;
+reset role;
+
+-- An explicit source is never reassigned when binned, even with active verified siblings.
+delete from media_catalogue.title_reactions where user_id = pg_temp.cid(2) and kind = 'priority';
+update public.media_reactions set state = 'active' where user_id = pg_temp.cid(2) and kind = 'priority';
+update public.media_items set deleted_at = statement_timestamp() where id = pg_temp.cid(102);
+update public.collections set slug = 'kits-collection' where owner_id = pg_temp.cid(1);
+update public.profiles set role = 'admin' where id = pg_temp.cid(5);
+do $$
+begin
+  if exists (select 1 from media_catalogue.verified_legacy_reaction_links(array[pg_temp.cid(2)]) where kind = 'priority') then
+    raise exception 'Binned reaction source was reassigned';
+  end if;
+end;
+$$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(2)::text, true);
+do $$
+declare
+  library_data jsonb := public.load_collection_library(
+    (select id from public.collections where owner_id = pg_temp.cid(1)), pg_temp.cid(20)
+  );
+begin
+  if jsonb_array_length(library_data->'media') <> 1
+    or not library_data->'media' @> jsonb_build_array(jsonb_build_object('id', pg_temp.cid(107)))
+    or (public.load_media_social(pg_temp.cid(101))->>'priority_count')::int <> 0 then
+    raise exception 'Authorized visitor lost active access or received Bin data or reactions';
+  end if;
+end;
+$$;
+
+select set_config('request.jwt.claim.sub', pg_temp.cid(1)::text, true);
+do $$
+begin
+  if not (public.load_collection_library((select id from public.collections where owner_id = pg_temp.cid(1)),
+    pg_temp.cid(20))->'media') @> jsonb_build_array(jsonb_build_object('id', pg_temp.cid(102))) then
+    raise exception 'Owner lost Bin access';
+  end if;
+end;
+$$;
+
+select set_config('request.jwt.claim.sub', pg_temp.cid(3)::text, true);
+do $$
+begin
+  if (public.watchlist_request_actions(pg_temp.cid(101), pg_temp.cid(10))->>'awaiting')::int <> 0
+    or (public.load_media_social(pg_temp.cid(101))->>'love_count')::int <> 0 then
+    raise exception 'Outsider received social data on the public catalogue';
+  end if;
+end;
+$$;
+
+select set_config('request.jwt.claim.sub', pg_temp.cid(5)::text, true);
+do $$
+begin
+  if public.load_collection_library((select id from public.collections where owner_id = pg_temp.cid(1)), pg_temp.cid(20)) is not null
+    or public.watchlist_request_actions(pg_temp.cid(101), pg_temp.cid(10)) <> '{}'::jsonb then
+    raise exception 'Inactive administrator obtained privileged collection or request data';
+  end if;
+end;
+$$;
+
+set local role anon;
+select set_config('request.jwt.claim.sub', '', true);
+do $$
+declare
+  library_data jsonb := public.load_collection_library(
+    (select id from public.collections where slug = 'kits-collection'), pg_temp.cid(20)
+  );
+begin
+  if jsonb_array_length(library_data->'media') is distinct from 1
+    or (library_data->'reactions') <> '[]'::jsonb then
+    raise exception 'Anonymous public catalogue access did not minimize Bin and reaction data';
+  end if;
+  begin
+    perform public.load_club_main_watchlist_context(array[pg_temp.cid(1)], false, false, pg_temp.cid(10));
+    raise exception 'Anonymous account opened a club watchlist';
+  exception when insufficient_privilege then null; end;
+end;
+$$;
+reset role;
 
 rollback;

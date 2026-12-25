@@ -1326,8 +1326,8 @@ test('private clubs restrict collection visibility and stay admin-only', async (
   assert.match(migration, /if not public\.is_admin\(\) then raise exception 'Admin access required'/);
 
   assert.match(client, /Authorization: 'Bearer ' \+ \(accessToken \|\| SUPABASE_PUBLISHABLE_KEY\)/);
-  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, preferLibraryRpc = false, (?:cataloguePreview = false, )?(?:identityEnabled = false, )?(?:identityPreview = false, )?signal \}/);
-  assert.match(supabaseData, /loadMainWatchlistFromSupabase\(\{ fresh = false, accessToken, ownerIds, (?:cataloguePreview = false, )?(?:identityEnabled = false, )?(?:identityPreview = false, )?signal \}/);
+  assert.match(data, /loadMediaSnapshot\(\{ fresh = false, collectionId, libraryId = null, section = 'screen', accessToken, mainWatchlistOwnerIds, mainWatchlistClubId, preferLibraryRpc = false, (?:cataloguePreview = false, )?(?:identityEnabled = false, )?(?:identityPreview = false, )?signal \}/);
+  assert.match(supabaseData, /loadMainWatchlistFromSupabase\(\{ fresh = false, accessToken, ownerIds, clubId, (?:cataloguePreview = false, )?(?:identityEnabled = false, )?(?:identityPreview = false, )?signal \}/);
   assert.match(supabaseData, /\.filter\(\(interest\) => scopedProfileIds\.has\(interest\.user_id\)\)/);
   assert.match(supabaseData, /collection_id: 'in\.\(' \+ collectionIds\.join\(','\) \+ '\)'/);
   assert.match(admin, /rpc\/admin_list_clubs/);
@@ -1524,7 +1524,7 @@ test('Add Item keeps failed drafts across collection navigation and replays save
   assert.match(app, /status: 'failed', message/);
   assert.match(app, /selectCollection\(entry\.collectionId, \{ libraryId: entry\.libraryId \}\)/);
   assert.match(app, /const snapshot = isCurrent \? dataRef\.current : snapshotCache\.current\.get\(collectionId\)/);
-  assert.match(app, /loadingTitleDetails \|\| shelvesLoading \|\| shelvesError \|\| enrichment/);
+  assert.match(app, /loadingTitleDetails \|\| shelvesLoading \|\| shelvesError \|\| importInspectionLoading \|\| enrichment/);
   assert.match(app, /closeAddItem\(\);\s+return onAddMedia/);
   assert.match(sql, /coalesce\(draft\.id, gen_random_uuid\(\)\)/);
   assert.match(sql, /coalesce\(item_id, gen_random_uuid\(\)\)/);
@@ -1875,7 +1875,7 @@ test('all single-item additions require a shelf and foreign imports open and sav
   assert.match(app, /initialItem=\{importDraft\.item\}/);
   assert.match(app, /mediaForm\(initialItem \|\| \{\}, section === 'screen' \? 'film' : section\)/);
   assert.match(app, /if \(!shelfIds\.length \|\| shelfIds\.some\([^;\n]+setError\('Choose at least one shelf\.'/);
-  assert.match(app, /disabled=\{saving \|\| loadingTitleDetails \|\| shelvesLoading \|\| Boolean\(shelvesError\) \|\| !shelfIds\.length\}/);
+  assert.match(app, /disabled=\{saving \|\| loadingTitleDetails \|\| shelvesLoading \|\| importInspectionLoading \|\| Boolean\(shelvesError\) \|\| !shelfIds\.length\}/);
   assert.match(app, /fixedShelf \? 'Collaborative shelf' : 'Choose at least one shelf'/);
   assert.match(importFlow, /shelfLibraries=\{importDraft\.libraries\}/);
   assert.match(importSave, /draft\.shelves\.find\(\(shelf\) => shelf\.shelf_id === shelfIds\[0\]\)\?\.library_id/);
@@ -1923,7 +1923,7 @@ test('each Club has an isolated Main Watchlist with personal fallback and distin
   const data = await read('src/supabase-data.js');
   const migration = await read('supabase/migrations/20260719030000_friends_and_member_clubs.sql');
   assert.match(app, /selectedMainWatchlistClub\?\.member_ids \|\| \[account\.profile\.id\]/);
-  assert.match(app, /loadMediaSnapshot\(\{\s*fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, (?:cataloguePreview: canonicalTitlesPreview, )?(?:identityEnabled: canonicalIdentityAvailable, )?(?:identityPreview: canonicalIdentityPreview, )?signal,\s*\}\)/);
+  assert.match(app, /loadMediaSnapshot\(\{\s*fresh, collectionId: MAIN_WATCHLIST_ID, section: 'screen', accessToken, mainWatchlistOwnerIds, mainWatchlistClubId: clubId, (?:cataloguePreview: canonicalTitlesPreview, )?(?:identityEnabled: canonicalIdentityAvailable, )?(?:identityPreview: canonicalIdentityPreview, )?signal,\s*\}\)/);
   assert.match(app, /const selectedMainWatchlistClub = memberClubs\.find\([^\n]+\) \|\| memberClubs\[0\]/);
   assert.match(app, /clubs\.map\(\(club\) => <button/);
   assert.match(app, /if \(clubs\.length <= 1\) return <h1>\{title\}<\/h1>/);
@@ -3241,7 +3241,7 @@ test('active collaborators can enrich only media they contributed to their colla
     assert.match(edge, /rpc\('shelf_collaboration_is_active'/);
     assert.match(edge, /rpc\('collaborative_media_membership_is_valid'/);
     assert.match(edge, /collaborationActive === true && membershipValid === true/);
-    assert.match(edge, /select\('[^']*contributor_id,contributed_to_shelf_id'\)/);
+    assert.match(edge, /select\('[^']*contributor_id,contributed_to_shelf_id,libraries!inner\(deleted_at\)'\)/);
     assert.match(edge, /if \(!await canEnrichMediaItem\(client, item, user\.id, isAdmin\)\)/);
   }
 });
@@ -4606,6 +4606,33 @@ test('canonical titles pure helpers split fields, propagate safely across librar
   );
   assert.equal(buildCanonicalDefaultsPayload({ title: 'Valid', year: '2012', runtime: '118', genres: 'Drama, Noir', alternate_titles: 'Alt 1\nAlt 2' }).year, 2012);
   assert.equal(buildCanonicalDefaultsPayload({ title: 'Bad year', year: '999' }), null);
+});
+
+test('import overrides include only descriptive edits to the chosen metadata source', async () => {
+  const { buildImportForm, buildImportOverrides, mediaFormPayload, splitMediaChanges } = await import('../src/canonical-titles.js');
+  const source = { title: 'Source Name', type: 'film', year: 2020, genres: ['Drama'], notes: 'Private' };
+  const inspection = {
+    media_type: 'film',
+    has_canonical_defaults: true,
+    canonical_defaults: { title: 'Canonical Name', year: 2020, genres: ['Mystery'], runtime: 105 },
+    source_snapshot: { title: source.title, year: source.year, genres: source.genres },
+  };
+  const scenarios = [
+    ['canonical_default', 'keep_existing', undefined, {}],
+    ['canonical_default', 'keep_existing', { genres: 'Mystery, Comedy', runtime: '' }, { genres: ['Mystery', 'Comedy'], runtime: null }],
+    ['source_snapshot', 'replace_existing', { description: 'Edited snapshot' }, { description: 'Edited snapshot' }],
+    ['canonical_default', 'keep_existing', { notes: 'My notes' }, {}],
+  ];
+  for (const [metadataSource, existingVersionAction, edits, expected] of scenarios) {
+    const options = { metadataSource, existingVersionAction };
+    const recipient = existingVersionAction === 'keep_existing' && edits?.notes
+      ? { ...inspection, recipient_has_version: true, recipient_details: { title: 'Personal Name', year: 2020 } }
+      : inspection;
+    const payload = mediaFormPayload({ ...buildImportForm(source, recipient, options), ...edits });
+    const overrides = splitMediaChanges(buildImportOverrides(payload, source, recipient, options));
+    assert.deepEqual(overrides.descriptive, expected);
+    assert.equal(overrides.entry.notes, edits?.notes ?? null);
+  }
 });
 
 test('canonical titles services fall back cleanly on PGRST202 and mergeSectionSnapshot preserves loaded effective details', async () => {
