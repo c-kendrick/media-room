@@ -182,6 +182,8 @@ begin
   assert not (public.get_home_features()->'permanent' ? 'new_year_theme');
   assert public.get_home_features()->'live'->'valentine_theme' = 'false'::jsonb;
   assert not (public.get_home_features()->'permanent' ? 'valentine_theme');
+  assert public.get_home_features()->'live'->'easter_theme' = 'false'::jsonb;
+  assert not (public.get_home_features()->'permanent' ? 'easter_theme');
 end;
 $$;
 reset role;
@@ -190,7 +192,7 @@ set local role authenticated;
 do $$
 declare theme_id text;
 begin
-  foreach theme_id in array array['new_year_theme', 'valentine_theme'] loop
+  foreach theme_id in array array['new_year_theme', 'valentine_theme', 'easter_theme'] loop
     perform set_config('request.jwt.claim.sub', pg_temp.home_id('eddie')::text, true);
     assert public.get_home_features()->'admin' = 'false'::jsonb;
     begin

@@ -3762,8 +3762,8 @@ test('Sydney season and rotation boundaries use calendar dates across year chang
   assert.equal(validCalendarDay('2026-12-00'), false);
 });
 
-test('New Year and Valentine themes follow their shelf windows at Sydney midnight', async () => {
-  const { newYearThemeForDay, valentineThemeForDay, scheduledHomeShelves } = await import('../src/home-shelf-calendar.js');
+test('New Year, Valentine and Easter themes follow their shelf windows at Sydney midnight', async () => {
+  const { easterThemeForDay, newYearThemeForDay, valentineThemeForDay, scheduledHomeShelves } = await import('../src/home-shelf-calendar.js');
   const { sydneyCalendarDay } = await import('../src/home-update.js');
   for (const [shelfId, themeForDay, boundaries] of [
     ['seasonal-new-year', newYearThemeForDay, [
@@ -3782,6 +3782,17 @@ test('New Year and Valentine themes follow their shelf windows at Sydney midnigh
       ['2027-02-17T12:59:59Z', true],
       ['2027-02-17T13:00:00Z', false],
       ['2028-02-13T13:00:00Z', true],
+    ]],
+    ['seasonal-easter', easterThemeForDay, [
+      ['2027-03-20T12:59:59Z', false],
+      ['2027-03-20T13:00:00Z', true],
+      ['2027-04-01T01:00:00Z', true],
+      ['2027-04-03T12:59:59Z', true],
+      ['2027-04-03T13:00:00Z', false],
+      ['2028-04-08T13:59:59Z', false],
+      ['2028-04-08T14:00:00Z', true],
+      ['2028-04-22T13:59:59Z', true],
+      ['2028-04-22T14:00:00Z', false],
     ]],
   ]) {
     for (const [instant, expected] of boundaries) {
