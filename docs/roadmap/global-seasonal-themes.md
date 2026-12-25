@@ -1,4 +1,4 @@
-# Update 3B global seasonal themes
+# Update 5 — Global seasonal themes
 
 [Roadmap](../ROADMAP.md) · [AGENTS.md](../../AGENTS.md) · [Engineering index](../engineering/README.md) · [Relevant engineering reference](../engineering/constraints.md)
 
@@ -6,7 +6,7 @@ Part of the **Other scheduled updates** roadmap section.
 
 ## Objective
 
-Plan global New Year’s, Valentine’s Day, Easter, Halloween and April Fools visual themes.
+Implement independently releasable 5A New Year's, 5B Valentine's, 5C Easter, 5D April Fools, 5E Christmas in July and 5F Halloween visual themes. 5A merged in [#289](https://github.com/c-kendrick/media-room/pull/289); hosted rollout not verified.
 
 ## Before implementation
 
@@ -16,7 +16,16 @@ Start from the latest main. Inventory existing theme hooks, seasonal shelves and
 
 Sequence themes by actual dates and agree theme windows and priority. Account for variable Easter dates and use Sydney boundaries. Coordinate decorative assets with existing seasonal shelves and navigation.
 
+## Mandatory visual standard for every installment
+
+**Decorate existing architecture; never introduce new architecture solely for decoration.** December Christmas is the benchmark for decoration density, integration and visual richness; the approved New Year's revision in #289 is a second implementation reference. Inspect both actual themes before designing. Use distinct holiday-specific motifs, with existing logo, toolbar edge/central ornament, header, sidebar foot and background as appropriate. No new banners, sections, cards or reserved layout space solely for decoration; preserve existing content positions, navigation, controls, walnut/ivory aesthetic and legibility. Avoid overly pale ornaments; noninteractive layers must not intercept input. Respect reduced motion, performance, mobile and applicable TV. Christmas in July may reuse Christmas artwork. These constraints do not prohibit separately approved functional seasonal shelves.
+
+Each installment must register in administrator Features, default unpublished/admin-preview-only, support preview outside its calendar window, and preserve manual Publish/Fully Publish controls, Sydney boundaries and overlap/restoration behavior. Never publish automatically.
+
 ## Verification and handoff
+
+For each installment capture actual browser screenshots in three matching states: no seasonal theme, proposed theme enabled, and December Christmas enabled. Each state requires desktop 1440×900, mobile 390×844 and full-page desktop, with identical fictional fixture content, viewport and initial scroll position. Include close-ups where useful. Compare layout dimensions and positions against the undecorated baseline; compare decoration density and integration against Christmas. Inspect screenshots before submission and fix inadequate designs. Commit PNGs under docs/previews/update-5<letter>/ (explicitly authorized for these reviews) and link directly in the draft PR and final handoff. No mockups, secrets or production flag changes. Keep draft unmerged pending Kit's visual approval.
+
 
 Verify on/off boundaries, overlaps, contrast, reduced motion, and desktop, mobile and applicable TV layouts.
 
