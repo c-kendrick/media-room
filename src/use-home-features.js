@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay } from './home-update.js';
+import { newYearThemeForDay } from './home-shelf-calendar.js';
 import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
 import { homeAccessDenied, readHomeSection } from './use-home-section.js';
@@ -84,6 +85,8 @@ export function useHomeFeatures(account, available) {
     return Boolean((live[id] || preview[id]) && (!feature?.requires || enabled(feature.requires)));
   };
   const season = eventInSeason(CHRISTMAS, day);
+  const newYearTheme = preview.new_year_theme === true
+    || (live.new_year_theme === true && newYearThemeForDay(day));
 
   const setPreview = (patch) => {
     if (!admin) return;
@@ -109,7 +112,7 @@ export function useHomeFeatures(account, available) {
   return {
     admin, day, live, permanent, preview, enabled, setPreview, clearPreview, saveRelease,
     pending: available && (!config || config.token !== token),
-    theme: season, shelf: season,
+    theme: season && !newYearTheme, shelf: season, newYearTheme,
   };
 }
 

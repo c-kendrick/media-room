@@ -1,0 +1,124 @@
+.new-year-room {
+  --new-year-paper: #f8f0e2;
+  --new-year-gold: #b68849;
+  --new-year-foil: #e8bd72;
+  --new-year-fireworks: url('./art/new-year-fireworks.webp');
+  --new-year-strand: url('./art/new-year-foil-strand.webp');
+  --new-year-star: url('./art/new-year-star.webp');
+}
+
+.new-year-room .topbar {
+  background: #faf2e5 !important;
+  border-bottom-color: var(--new-year-gold) !important;
+}
+
+/* The foil strand and fireworks hang from the toolbar's existing edge. */
+.new-year-room .topbar::before,
+.new-year-room .topbar::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.new-year-room .topbar::before {
+  inset: auto 0 -8px;
+  height: 10px;
+  background: var(--new-year-strand) center top / 48px 10px repeat-x;
+}
+
+.new-year-room .topbar::after {
+  inset: auto 0 -28px;
+  height: 36px;
+  background: var(--new-year-fireworks) center / 150px 36px no-repeat;
+}
+
+.new-year-room :is(.sidebar, .tv-brand) .brand-mark {
+  position: relative;
+  border-color: var(--new-year-gold);
+}
+
+.new-year-room :is(.sidebar, .tv-brand) .brand-mark::after {
+  content: "";
+  position: absolute;
+  inset: -15px auto auto -10px;
+  width: 27px;
+  height: 28px;
+  background: var(--new-year-star) center / contain no-repeat;
+  pointer-events: none;
+}
+
+.new-year-room .sidebar {
+  border-right-color: #d9c5a8;
+  background: url('./art/new-year-sidebar.webp') center bottom / 100% auto no-repeat var(--new-year-paper);
+}
+
+.new-year-room .sidebar :is(.collection-nav-group, .collection-nav-label, .sidebar-bottom) {
+  background-color: var(--new-year-paper);
+}
+
+.new-year-room .sidebar nav button.active {
+  box-shadow: inset 3px 0 #a97237 !important;
+  background: #eddfc7 !important;
+}
+
+.new-year-room .workspace {
+  background: url('./art/new-year-confetti.webp') center top / 258px 226px repeat;
+}
+
+.new-year-room .public-media-command.dotted {
+  border-color: #cba875 !important;
+}
+
+.new-year-room .public-media-command.dotted::after {
+  background: var(--new-year-fireworks) right 13px top 5px / 145px auto no-repeat;
+  opacity: .65;
+}
+
+.new-year-room .media-command-heading {
+  border-bottom-color: #d7bd8b;
+}
+
+.new-year-room .shelf-heading-copy h2 > span {
+  box-shadow: 0 0 0 1px var(--new-year-gold);
+}
+
+.new-year-room :is(.account-dialog, .media-drawer, .search-modal, .item-social-drawer) {
+  --popup-accent-background: #754b33;
+  --popup-accent-dot: var(--new-year-foil);
+}
+
+.new-year-room.tv-shell {
+  --tv-rail: #f6edda;
+  --tv-active: #ede1c9;
+}
+
+.new-year-room .tv-room::before {
+  background: var(--new-year-strand) center top / 48px 10px repeat-x #593b29;
+}
+
+@media (max-width: 760px) {
+  .new-year-room .topbar::before {
+    bottom: -7px;
+    height: 9px;
+    background-size: 32px 9px;
+  }
+
+  .new-year-room .topbar::after {
+    bottom: -21px;
+    height: 27px;
+    background-size: 112px 27px;
+  }
+
+  .new-year-room .public-media-command.dotted::after {
+    background-position: right 9px bottom 7px;
+    background-size: 85px auto;
+  }
+}
+
+@media (forced-colors: active) {
+  .new-year-room .workspace,
+  .new-year-room .sidebar,
+  .new-year-room .public-media-command.dotted::after {
+    background-image: none;
+  }
+}

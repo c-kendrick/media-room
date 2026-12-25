@@ -3762,6 +3762,27 @@ test('Sydney season and rotation boundaries use calendar dates across year chang
   assert.equal(validCalendarDay('2026-12-00'), false);
 });
 
+test('New Year theme follows the Sydney shelf window with Christmas priority', async () => {
+  const { newYearThemeForDay, scheduledHomeShelves } = await import('../src/home-shelf-calendar.js');
+  const { sydneyCalendarDay } = await import('../src/home-update.js');
+  for (const [instant, expected] of [
+    ['2026-12-26T12:59:59Z', false],
+    ['2026-12-26T13:00:00Z', false], // Christmas and New Year shelf overlap
+    ['2026-12-27T12:59:59Z', false],
+    ['2026-12-27T13:00:00Z', true],
+    ['2026-12-31T13:00:00Z', true],
+    ['2027-01-01T12:59:59Z', true],
+    ['2027-01-01T13:00:00Z', false],
+    ['2027-12-27T13:00:00Z', true],
+    ['2028-01-01T13:00:00Z', false],
+  ]) {
+    const day = sydneyCalendarDay(new Date(instant));
+    assert.equal(newYearThemeForDay(day), expected, instant);
+    if (expected) assert.ok(scheduledHomeShelves(day).some(({ id }) => id === 'seasonal-new-year'));
+  }
+  assert.ok(scheduledHomeShelves('2026-12-27').some(({ id }) => id === 'seasonal-new-year'));
+});
+
 test('Home preserves source memberships and rotates members as groups after the topmost and Christmas shelves', async () => {
   const { CHRISTMAS, presentClubHome, rotatedMemberShelfOrder } = await import('../src/home-update.js');
   const shelf = (shelf_id, name, sourceOwnerId, sourceOwnerName) => ({ shelf_id, name, sourceOwnerId, sourceOwnerName, ownerName: 'Previous name' });

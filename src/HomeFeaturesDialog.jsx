@@ -87,7 +87,7 @@ export default function HomeFeaturesDialog({ settings, club, accountId, accessTo
               <span className="home-feature-copy"><b>{feature.name}</b><small>{feature.description}</small></span>
               <b className={live ? 'home-feature-state is-live' : 'home-feature-state'}>{live ? 'Published' : preview && canPreview ? 'Admin Preview' : 'Disabled'}</b>
               <div className="home-feature-actions">
-                {(!live || (feature.id === 'media_activity' && allowPublishedActivityPreview)) && <label><input type="checkbox" checked={preview && canPreview} disabled={!canPreview}
+                {(!live || feature.previewWhenPublished || (feature.id === 'media_activity' && allowPublishedActivityPreview)) && <label><input type="checkbox" checked={preview && canPreview} disabled={!canPreview}
                   onChange={(event) => settings.setPreview({ [feature.id]: event.target.checked })}
                   aria-label={'Preview ' + feature.name} />Preview on this device</label>}
                 <Button className="quiet-button" disabled={live ? !canDisable : !canPublish} onClick={() => requestRelease(feature, live ? 'disabled' : 'published')}
