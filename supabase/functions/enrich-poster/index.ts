@@ -2,6 +2,7 @@
 // Protected secrets: TMDB_API_KEY, GOOGLE_BOOKS_API_KEY, STEAMGRIDDB_API_KEY
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { getOpenLibraryWork, openLibraryWorkId } from '../_shared/open-library-work.ts';
+import { getRawgGame, rawgGameId } from '../_shared/rawg-game.ts';
 import { enrichmentDraft } from '../_shared/enrichment-draft.ts';
 import { loadEnrichmentItems, saveBlankEnrichment } from '../_shared/enrichment-store.ts';
 
@@ -115,9 +116,20 @@ async function steamGridCandidates(item: ProviderItem, query?: string): Promise<
   }));
 }
 
+async function gameCandidates(item: ProviderItem, query?: string): Promise<Candidate[]> {
+  const id = rawgGameId(item.external_ids);
+  if (!id) return steamGridCandidates(item, query);
+  const key = Deno.env.get('RAWG_API_KEY');
+  if (!key) throw new Error('RAWG is currently unavailable.');
+  const game = await getRawgGame(id, key);
+  return game?.poster_url ? [{
+    id, title: game.title, year: game.year, poster_url: game.poster_url, provider: 'rawg',
+  }] : [];
+}
+
 function providerCandidates(item: ProviderItem, query?: string) {
   if (item.type === 'book') return bookCandidates(item, query);
-  if (item.type === 'game') return steamGridCandidates(item, query);
+  if (item.type === 'game') return gameCandidates(item, query);
   return tmdbCandidates(item, query);
 }
 
@@ -173,7 +185,7 @@ Deno.serve(async (request) => {
       if (!draft) return json({ error: 'Enter a valid title, media type, and optional year.' }, 400);
       const limited = await enforceRateLimit(client, 'poster-search');
       if (limited) return limited;
-      return json({ candidates: (await providerCandidates({ ...draft, external_ids: { open_library_work: body.draft.book_work_id } })).slice(0, 8) });
+      return json({ candidates: (await providerCandidates({ ...draft, external_ids: { open_library_work: body.draft.book_work_id, rawg_game: body.draft.rawg_game_id } })).slice(0, 8) });
     }
     const isAdmin = profile?.role === 'admin';
 
@@ -194,7 +206,7 @@ Deno.serve(async (request) => {
       }
       const warnings = new Set<string>();
       if (targets.some((item: MediaItem) => ['film', 'television'].includes(item.type)) && !Deno.env.get('TMDB_API_KEY')) warnings.add('TMDB key missing');
-      if (targets.some((item: MediaItem) => item.type === 'game') && !Deno.env.get('STEAMGRIDDB_API_KEY')) warnings.add('SteamGridDB key missing');
+      if (targets.some((item: MediaItem) => item.type === 'game' && !rawgGameId(item.external_ids)) && !Deno.env.get('STEAMGRIDDB_API_KEY')) warnings.add('SteamGridDB key missing');
       let enriched = 0;
       for (let index = 0; index < targets.length; index += 5) {
         const matches = await Promise.all(targets.slice(index, index + 5).map(async (item: MediaItem) => {

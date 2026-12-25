@@ -5,6 +5,7 @@ import { enrichmentDraft } from '../_shared/enrichment-draft.ts';
 import { loadEnrichmentItems, saveBlankEnrichment } from '../_shared/enrichment-store.ts';
 import { getTmdbTitle, isTmdbItemId, searchTmdbTitles, tmdbItemFields } from '../_shared/tmdb-title-search.ts';
 import { getOpenLibraryWork, isOpenLibraryWorkId, openLibraryWorkId, searchOpenLibraryWorks } from '../_shared/open-library-work.ts';
+import { getRawgGame, isRawgGameId, rawgGameId, searchRawgGames } from '../_shared/rawg-game.ts';
 import { tmdbShelfClassification } from '../_shared/tmdb-shelf-metadata.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type' };
@@ -107,21 +108,13 @@ async function googleBookCandidates(item: ProviderItem): Promise<Candidate[]> {
 async function rawgCandidates(item: ProviderItem): Promise<Candidate[]> {
   const key = Deno.env.get('RAWG_API_KEY');
   if (!key) throw new Error('RAWG_API_KEY is not configured');
-  const search = await fetch(`https://api.rawg.io/api/games?key=${encodeURIComponent(key)}&search=${encodeURIComponent(item.title)}&page_size=8`, { signal: AbortSignal.timeout(6_000) });
-  if (!search.ok) throw new Error('RAWG search failed');
-  const matches = (await search.json()).results || [];
-  return Promise.all(matches.map(async (match: { id: number; name?: string; released?: string; genres?: { name?: string }[]; platforms?: { platform?: { name?: string } }[] }) => {
-    const response = await fetch(`https://api.rawg.io/api/games/${match.id}?key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(6_000) });
-    if (!response.ok) throw new Error('RAWG details failed');
-    const detail = await response.json();
-    const developers = (detail.developers || []).map((entry: { name?: string }) => entry.name).filter(Boolean);
-    const publishers = (detail.publishers || []).map((entry: { name?: string }) => entry.name).filter(Boolean);
-    return { id: match.id, title: match.name || '', year: yearFrom(match.released), provider: 'RAWG', details: {
-      year: yearFrom(match.released), creator: [...developers, ...publishers].join(', ') || null,
-      description: detail.description_raw || null, genres: (match.genres || []).map((entry) => entry.name).filter(Boolean),
-      platforms: (match.platforms || []).map((entry) => entry.platform?.name).filter(Boolean),
-    } };
-  }));
+  const exactId = rawgGameId(item.external_ids);
+  const ids = exactId ? [exactId] : (await searchRawgGames(item.title, key)).map(({ rawg_game_id }) => rawg_game_id);
+  const games = await Promise.all(ids.map((id) => getRawgGame(id, key)));
+  return games.flatMap((game) => game ? [{
+    id: game.rawg_game_id, title: game.title, year: game.year, provider: 'RAWG',
+    details: exactId ? game.details : { ...game.details, platforms: game.platforms },
+  }] : []);
 }
 
 async function bookCandidates(item: ProviderItem): Promise<Candidate[]> {
@@ -147,7 +140,7 @@ function blankOnly(item: MediaItem, candidate: Candidate) {
 }
 
 function confidentCandidate(item: MediaItem, candidates: Candidate[]) {
-  if (item.type === 'book' && openLibraryWorkId(item.external_ids)) {
+  if ((item.type === 'book' && openLibraryWorkId(item.external_ids)) || (item.type === 'game' && rawgGameId(item.external_ids))) {
     return candidates[0] || null;
   }
   const exact = candidates.filter((candidate) => normalized(candidate.title) === normalized(item.title)
@@ -220,42 +213,52 @@ Deno.serve(async (request) => {
     }
     const body = await request.json();
     const cataloguePreview = body.catalogue_preview === true;
-    if (body.book_title_query !== undefined || body.book_title_match !== undefined) {
+    const gameLookup = body.game_title_query !== undefined || body.game_title_match !== undefined;
+    if (gameLookup || body.book_title_query !== undefined || body.book_title_match !== undefined) {
+      const type = gameLookup ? 'game' : 'book';
+      const provider = gameLookup ? 'RAWG' : 'Open Library';
       const { error: gateError } = await client.rpc('search_canonical_titles', {
-        search_query: '', target_types: ['book'], catalogue_preview: cataloguePreview,
+        search_query: '', target_types: [type], catalogue_preview: cataloguePreview,
       }).abortSignal(AbortSignal.timeout(2_500));
       if (gateError) return gateError.code === '42501'
         ? json({ error: 'Canonical titles are not enabled.' }, 403)
-        : json({ error: 'Book catalogue search is temporarily unavailable. Try again.' }, 503);
+        : json({ error: 'Catalogue search is temporarily unavailable. Try again.' }, 503);
 
-      if (body.book_title_query !== undefined) {
-        const query = typeof body.book_title_query === 'string' ? body.book_title_query.trim() : '';
+      const key = Deno.env.get('RAWG_API_KEY');
+      if (gameLookup && !key) return json({ error: 'RAWG search is currently unavailable.' }, 503);
+      const providerQuery = gameLookup ? body.game_title_query : body.book_title_query;
+      if (providerQuery !== undefined) {
+        const query = typeof providerQuery === 'string' ? providerQuery.trim() : '';
         if (!query || query.length > 300) return json({ error: 'Enter a title of up to 300 characters.' }, 400);
         const limited = await enforceRateLimit(client, 'poster-search');
         if (limited) return limited;
-        try { return json({ matches: await searchOpenLibraryWorks(query) }); }
-        catch { return json({ error: 'Open Library search is temporarily unavailable. Try again.' }, 503); }
+        try {
+          return json({ matches: gameLookup ? await searchRawgGames(query, key!) : await searchOpenLibraryWorks(query) });
+        } catch {
+          return json({ error: provider + ' search is temporarily unavailable. Try again.' }, 503);
+        }
       }
 
-      const workId = body.book_title_match;
-      if (!isOpenLibraryWorkId(workId)) return json({ error: 'Choose a valid Open Library work.' }, 400);
+      const providerId = gameLookup ? body.game_title_match : body.book_title_match;
+      const isValidId = gameLookup ? isRawgGameId(providerId) : isOpenLibraryWorkId(providerId);
+      if (!isValidId) return json({ error: 'Choose a valid ' + provider + ' result.' }, 400);
       const limited = await enforceRateLimit(client, 'details-search');
       if (limited) return limited;
       try {
-        const work = await getOpenLibraryWork(workId);
-        if (!work) return json({ error: 'The selected Open Library work is no longer available.' }, 404);
+        const match = gameLookup ? await getRawgGame(providerId, key!) : await getOpenLibraryWork(providerId);
+        if (!match) return json({ error: 'The selected title is no longer available from ' + provider + '.' }, 404);
         const service = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
         const { data, error } = await service.rpc('ensure_provider_canonical_title', {
-          kind: 'book',
-          provider_name: 'open_library_work',
-          provider_work_id: workId,
-          canonical_defaults: { title: work.title, poster_url: work.poster_url, ...work.details },
-          source_reference: 'open-library:/works/OL' + workId,
+          kind: type,
+          provider_name: gameLookup ? 'rawg' : 'open_library_work',
+          provider_work_id: providerId,
+          canonical_defaults: { title: match.title, poster_url: match.poster_url, ...match.details },
+          source_reference: gameLookup ? 'rawg:/games/' + providerId : 'open-library:/works/OL' + providerId,
         }).abortSignal(AbortSignal.timeout(2_500));
-        if (error || typeof data?.title_id !== 'string') throw new Error('Book registration failed.');
-        return json({ match: { ...work, canonical_title_id: data.title_id } });
+        if (error || typeof data?.title_id !== 'string') throw new Error('Canonical registration failed.');
+        return json({ match: { ...match, canonical_title_id: data.title_id } });
       } catch {
-        return json({ error: 'The selected book could not be loaded. Try again.' }, 503);
+        return json({ error: 'The selected title could not be loaded. Try again.' }, 503);
       }
     }
     if (body.screen_title_query !== undefined || body.screen_title_match !== undefined) {
@@ -293,7 +296,7 @@ Deno.serve(async (request) => {
       if (!draft) return json({ error: 'Enter a valid title, media type, and optional year.' }, 400);
       const limited = await enforceRateLimit(client, 'details-search');
       if (limited) return limited;
-      return json({ candidates: (await providerCandidates({ ...draft, external_ids: { open_library_work: body.draft.book_work_id } }, true)).filter((candidate) => writableFields.some((field) => !isBlank(candidate.details[field]))).slice(0, 8) });
+      return json({ candidates: (await providerCandidates({ ...draft, external_ids: { open_library_work: body.draft.book_work_id, rawg_game: body.draft.rawg_game_id } }, true)).filter((candidate) => writableFields.some((field) => !isBlank(candidate.details[field]))).slice(0, 8) });
     }
     const isAdmin = profile?.role === 'admin';
 

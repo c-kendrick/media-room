@@ -15,6 +15,7 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
     SUPABASE_URL: 'https://database.example.invalid',
     SUPABASE_ANON_KEY: 'synthetic-key',
     TMDB_API_KEY: 'synthetic-tmdb-key',
+    RAWG_API_KEY: 'synthetic-rawg-key',
     SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-key',
   };
   const priorSettings = Object.keys(settings).map((key) => [key, Deno.env.get(key)] as const);
@@ -29,6 +30,7 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
   const requests: string[] = [];
   let bookStatus = 200;
   let bookGateDenied = false;
+  let rawgDifferentRecord = false;
 
   try {
     Deno.serve = ((handler: (request: Request) => Response | Promise<Response>) => {
@@ -65,11 +67,31 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
         ? body({ code: '42501', message: 'Disabled' }, 403) : body([]);
       if (path === '/rest/v1/rpc/ensure_provider_canonical_title') {
         return request.json().then((payload) => {
+          if (payload.kind === 'game') {
+            assert.equal(payload.provider_name, 'rawg');
+            assert.equal(payload.provider_work_id, '72002');
+            assert.equal(payload.canonical_defaults.title, 'Fixture Game Remastered');
+            assert.equal(payload.canonical_defaults.platforms, undefined);
+            return body({ title_id: 'game-canonical-id' });
+          }
           assert.equal(payload.provider_name, 'open_library_work');
           assert.equal(payload.provider_work_id, '81001W');
           assert.equal(payload.canonical_defaults.title, 'Paper Observatory');
           assert.equal(payload.canonical_defaults.creator, 'A. Reader');
           return body({ title_id: 'book-canonical-id' });
+        });
+      }
+      if (url.hostname === 'api.rawg.io') {
+        if (path === '/api/games') return body({ results: [
+          { id: 72001, name: 'Fixture Game', released: '2002-12-23' },
+          { id: 72002, name: 'Fixture Game Remastered', released: '2022-12-23' },
+          { id: 0, name: 'Invalid record' },
+        ] });
+        if (path === '/api/games/72002') return body({
+          id: rawgDifferentRecord ? 72001 : 72002,
+          name: 'Fixture Game Remastered', released: '2022-12-23',
+          description_raw: 'A game synopsis', background_image: 'https://media.rawg.io/media/fixture.jpg',
+          platforms: [{ platform: { name: 'PC' } }, { platform: { name: 'Switch' } }],
         });
       }
       if (url.hostname === 'openlibrary.org') {
@@ -102,7 +124,7 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
         { enrich_section: 'screen', collection_id: 'collection' },
         { media_item_id: 'item' },
         { media_item_id: 'item', candidate: { details: { description: 'New synopsis' } }, choose_url: 'https://example.invalid/poster.jpg' },
-        ...(index === 0 ? [{ screen_title_query: 'Synthetic Work' }, { screen_title_match: { type: 'film', tmdb_id: 55 } }, { book_title_query: 'Paper Observatory' }, { book_title_match: '81001W' }] : []),
+        ...(index === 0 ? [{ screen_title_query: 'Synthetic Work' }, { screen_title_match: { type: 'film', tmdb_id: 55 } }, { book_title_query: 'Paper Observatory' }, { book_title_match: '81001W' }, { game_title_query: 'Fixture Game' }, { game_title_match: '72002' }] : []),
       ];
       signedIn = false;
       requests.length = 0;
@@ -161,6 +183,26 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
         assert.equal(selected.match.canonical_title_id, 'book-canonical-id');
         assert.equal(selected.match.book_work_id, '81001W');
       }
+      if (index === 0) {
+        const games = await (await send({ game_title_query: 'Fixture Game' })).json();
+        assert.deepEqual(games.matches.map((row: { rawg_game_id: string }) => row.rawg_game_id), ['72001', '72002']);
+        assert.equal((await send({ game_title_match: '072002' })).status, 400);
+        requests.length = 0;
+        rawgDifferentRecord = true;
+        assert.equal((await send({ game_title_match: '72002' })).status, 503);
+        assert(!requests.includes('/rest/v1/rpc/ensure_provider_canonical_title'));
+        rawgDifferentRecord = false;
+        const game = await (await send({ game_title_match: '72002' })).json();
+        assert.equal(game.match.canonical_title_id, 'game-canonical-id');
+        assert.equal(game.match.rawg_game_id, '72002');
+      }
+      requests.length = 0;
+      const exactGame = await send({ draft: { type: 'game', title: 'Custom title', year: 2022, rawg_game_id: '72002' } });
+      assert.equal(exactGame.status, 200);
+      const gameCandidate = (await exactGame.json()).candidates[0];
+      assert.equal(gameCandidate.id, '72002');
+      assert.equal(gameCandidate.details?.platforms, undefined);
+      assert(requests.includes('/api/games/72002') && !requests.includes('/api/games'));
       requests.length = 0;
       const exactDraft = await send({ draft: { type: 'book', title: 'Personal title', year: 2000, book_work_id: '81001W' } });
       assert.equal(exactDraft.status, 200);

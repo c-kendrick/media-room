@@ -42,7 +42,6 @@ begin
     end if;
   end loop;
   if media_catalogue.resolve_verified_title_from_external_ids('game', '{"rawg":"81001","steam":"81002"}') is not null
-    or media_catalogue.valid_provider_key('game', 'rawg', '81001')
     or media_catalogue.clean_external_ids('television', '{"tmdb":"81001"}') <> '{"tmdb":"81001"}'
   then
     raise exception 'Game hints must remain provisional and screen IDs must stay compatible.';
