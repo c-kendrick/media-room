@@ -6,6 +6,7 @@ export const FEATURES = [
   { id: 'new_year_theme', name: 'New Year’s Theme', description: 'Gold fireworks and festive trim across Media Room, 28 December–1 January in Sydney. Admin preview works year-round.', previewWhenPublished: true },
   { id: 'valentine_theme', name: 'Valentine’s Day Theme', description: 'Roses, wax seals and cranberry trim across Media Room, 11–17 February in Sydney. Admin preview works year-round.', previewWhenPublished: true },
   { id: 'easter_theme', name: 'Easter Theme', description: 'Painted eggs, brass ribbon and botanical trim across Media Room during the Easter shelf dates in Sydney. Admin preview works year-round.', previewWhenPublished: true },
+  { id: 'april_fools_theme', name: 'April Fools’ Theme', description: 'Jester velvet, theatre bunting and confetti across Media Room, 1–7 April in Sydney. Admin preview works year-round.', previewWhenPublished: true },
   { id: 'wrapped_2026', name: 'Wrapped 2026', description: 'The founding-year presentations, statistics and yearbooks.', webOnly: true },
   { id: 'wrapped_archive', name: 'Wrapped Archive', description: 'Replay completed annual editions from Account.', webOnly: true },
   { id: 'media_activity', name: 'Media Activity', description: 'Record viewing, reading and gaming in the media drawer.', webOnly: true },

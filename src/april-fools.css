@@ -1,0 +1,129 @@
+.april-fools-room {
+  --fools-paper: #f8f0e3;
+  --fools-teal: #24514a;
+  --fools-oxblood: #732f36;
+  --fools-brass: #d9ac68;
+  --fools-bunting: url('./art/april-fools-bunting.webp');
+  --fools-ornament: url('./art/april-fools-ornament.webp');
+  --fools-confetti: url('./art/april-fools-confetti.webp');
+}
+
+.april-fools-room .topbar {
+  background: #faf2e6 !important;
+  border-bottom-color: #997650 !important;
+}
+
+/* Static trim hangs below the existing toolbar without shifting its controls. */
+.april-fools-room .topbar::before,
+.april-fools-room .topbar::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.april-fools-room .topbar::before {
+  inset: auto 0 -12px;
+  height: 13px;
+  background: var(--fools-bunting) center top / 90px 13px repeat-x;
+}
+
+.april-fools-room .topbar::after {
+  inset: auto 0 -29px;
+  height: 38px;
+  background: var(--fools-ornament) center / auto 100% no-repeat;
+  filter: drop-shadow(0 1px 2px #40291940);
+}
+
+.april-fools-room :is(.sidebar, .tv-brand) .brand-mark {
+  position: relative;
+  border-color: #9b774e;
+}
+
+.april-fools-room :is(.sidebar, .tv-brand) .brand-mark::after {
+  content: "";
+  position: absolute;
+  inset: -11px auto auto -10px;
+  width: 29px;
+  height: 18px;
+  rotate: -13deg;
+  background: url('./art/april-fools-hat.webp') center / contain no-repeat;
+  pointer-events: none;
+}
+
+.april-fools-room .sidebar {
+  border-right-color: #d7c5aa;
+  background: url('./art/april-fools-sidebar.webp') center bottom / min(97%, 22dvh) auto no-repeat var(--fools-paper);
+}
+
+.april-fools-room .sidebar :is(.collection-nav-group, .collection-nav-label, .sidebar-bottom) {
+  background-color: var(--fools-paper);
+}
+
+.april-fools-room .sidebar nav button.active {
+  color: #20413b;
+  background: #e1e8de !important;
+  box-shadow: inset 3px 0 var(--fools-teal) !important;
+}
+
+.april-fools-room :is(.workspace, .tv-centre) {
+  background: var(--fools-confetti) center top / 290px 240px repeat;
+}
+
+.april-fools-room .public-media-command.dotted {
+  border-color: #b29772 !important;
+}
+
+.april-fools-room .public-media-command.dotted::after {
+  background: var(--fools-ornament) right 12px top 8px / auto 25px no-repeat;
+}
+
+.april-fools-room .media-command-heading {
+  border-bottom-color: #c7aa7c;
+}
+
+.april-fools-room :is(.account-dialog, .media-drawer, .search-modal, .item-social-drawer) {
+  --popup-accent-background: var(--fools-oxblood);
+  --popup-accent-dot: var(--fools-brass);
+}
+
+.app-shell.tv-shell.april-fools-room {
+  --tv-rail: var(--fools-paper);
+  --tv-active: #e1e8de;
+}
+
+.april-fools-room .tv-room::before {
+  background: var(--fools-bunting) center top / 90px 13px repeat-x var(--fools-paper);
+  pointer-events: none;
+}
+
+@media (max-width: 760px) {
+  .april-fools-room .topbar::before {
+    bottom: -8px;
+    height: 9px;
+    background-size: 65px 9px;
+  }
+
+  .april-fools-room .topbar::after {
+    bottom: -22px;
+    height: 27px;
+  }
+
+  .april-fools-room .public-media-command.dotted::after {
+    background-position: right 10px bottom 8px;
+    background-size: auto 17px;
+  }
+}
+
+@media (forced-colors: active) {
+  .april-fools-room :is(.workspace, .sidebar, .tv-centre),
+  .april-fools-room .tv-room::before,
+  .april-fools-room .public-media-command.dotted::after {
+    background-image: none;
+  }
+
+  .april-fools-room .topbar::before,
+  .april-fools-room .topbar::after,
+  .april-fools-room :is(.sidebar, .tv-brand) .brand-mark::after {
+    display: none;
+  }
+}

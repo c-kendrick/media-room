@@ -83,6 +83,7 @@ function activeWindow(schedule, day) {
 const newYear = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-new-year');
 const valentine = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-valentines');
 const easter = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-easter');
+const aprilFools = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-april-fools');
 
 export function newYearThemeForDay(day) {
   return !eventInSeason(CHRISTMAS, day) && Boolean(activeWindow(newYear.schedule, day));
@@ -94,6 +95,10 @@ export function valentineThemeForDay(day) {
 
 export function easterThemeForDay(day) {
   return Boolean(activeWindow(easter.schedule, day));
+}
+
+export function aprilFoolsThemeForDay(day) {
+  return Boolean(activeWindow(aprilFools.schedule, day));
 }
 
 // Same Monday epoch as the existing member rotation.

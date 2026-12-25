@@ -9,8 +9,8 @@ const seasonal = [
   ['women', 'International Women’s Day', 'Women Behind the Camera', '03-05/03-11', '✿', '#a88aba', ''],
   ['st-patricks', 'St Patrick’s Day', 'The Emerald Screen', '03-14/03-20', '☘', '#79b083', 'c:IE;k:ireland|irish folklore|irish mythology'],
   ['harmony', 'Harmony Week', 'Many Stories, One World', '03-18/03-24', '❖', '#da8958', 'k:immigration|immigrant|migration|culture clash|cross-cultural'],
-  ['april-fools', 'April Fools’ Day', 'Absolutely Ridiculous', '04-01/04-07', '☻', '#e5b45e', 'g:comedy;k:parody|spoof|practical joke|prank'],
   ['easter', 'Easter', 'An Easter Tale', 'easter', '◒', '#b99bca', 'k:easter|easter bunny|resurrection of jesus|resurrection of christ'],
+  ['april-fools', 'April Fools’ Day', 'Absolutely Ridiculous', '04-01/04-07', '☻', '#e5b45e', 'g:comedy;k:parody|spoof|practical joke|prank'],
   ['art', 'World Art Day', 'Cinema Is Art', '04-12/04-18', '▧', '#c9a47c', 'k:art|artist|painting|painter|sculpture|sculptor|art gallery'],
   ['earth', 'Earth Day', 'Our Only Home', '04-19/04-25', '◍', '#78a69b', 'k:conservation|climate change|environment|environmentalism|global warming'],
   ['anzac', 'ANZAC Day', 'Stories of Service', '04-22/04-28', '✺', '#bd6d65', 'k:anzac|gallipoli|australian army|new zealand army'],
@@ -93,7 +93,7 @@ const spotlights = [
   ['survival', 'Against All Odds', 'Stranded characters and survival against extreme odds', '▲', 't:film&k:survival|wilderness survival|stranded|survival in nature'],
 ];
 
-const major = new Set(['new-year', 'valentines', 'easter', 'halloween']);
+const major = new Set(['new-year', 'valentines', 'easter', 'april-fools', 'halloween']);
 const spotlightColours = ['#cfa66d', '#a890bc', '#83aaa4', '#c88777', '#91a6c4'];
 export const SEASONAL_SHELVES = seasonal.map(([key, occasion, title, schedule, motif, colour, rules]) => ({
   id: 'seasonal-' + key, occasion, title, schedule, motif, colour, rules,
