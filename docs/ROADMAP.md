@@ -1,4 +1,7 @@
 # Media Room — Product roadmap
+
+**Mandatory feature screening:** Every new major user-facing feature or substantial visual update (including each seasonal theme) must be registered in the existing administrator Features tab and default to unpublished/admin-preview-only. Ordinary users must not receive the feature until Kit explicitly publishes it through the website's Features controls. Merging or deploying implementation code is not publication. Reuse the existing release registry, preview and dependency mechanisms; enforce relevant access boundaries server-side, preserve existing published features, and keep calendar eligibility separate from publication. Never auto-publish, Fully Publish, retire a gate, or change production release state on Kit's behalf without explicit authorization. Routine bug fixes, maintenance and minor refinements to existing features do not require a new gate unless requested; ask if classification is genuinely unclear.
+
 As of 25 December 2026. Living product plan, not authorization to implement or deploy everything. Read [AGENTS.md](../AGENTS.md) and the [engineering index](engineering/README.md) first. Confirm current source and hosted state before implementation; do not redo merged work.
 
 ## Numbered release plan
