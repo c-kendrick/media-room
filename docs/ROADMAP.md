@@ -14,10 +14,10 @@ Numbers follow the intended first release of each update; seasonal installments 
 | 2 | Wrapped 2026 | 2026 | Complete |
 | 3 | Seasonal Shelves & Cinema Spotlights (formerly 3A) | 2026 | Complete |
 | 4 | Club Activity & Favourites (formerly 6) | 2026 | Complete |
-| 5 | Global Seasonal Themes | 2027, installments below | 5A–5B merged; 5C–5F planned |
+| 5 | Global Seasonal Themes | 2027, installments below | 5A–5C merged; 5D–5F planned |
 | 6 | Media Utilities: International Streaming, Unified Enrichment | January–February | Planned |
 | 7 | Personal Collections & 2027 Tracking | After Kit returns home | Planned |
-| 8 | Doomscroll | April 1 | Planned |
+| 8 | April Fools Update: Doomscroll & Pranks | April 1 | Planned |
 | 9 | Birthday Update & Member's Choice | Before April 25 | Planned |
 | 10 | Tier Lists | Unscheduled; provisional before year-end | Planned |
 | 11 | Wrapped 2027 | December 2027 | Planned |
@@ -25,8 +25,8 @@ Numbers follow the intended first release of each update; seasonal installments 
 Update 5 installments (each independently releasable; all follow the mandatory [seasonal visual and screenshot standard](roadmap/global-seasonal-themes.md)):
 - 5A — New Year's theme (Dec 28–Jan 1 Sydney): merged [#289](https://github.com/c-kendrick/media-room/pull/289); hosted flag migration verified, preview/publication not independently verified.
 - 5B — Valentine's Day theme (Feb 11–17 Sydney): merged [#296](https://github.com/c-kendrick/media-room/pull/296); hosted flag migration verified unpublished.
-- 5C — Easter theme (Easter; calendar-dependent).
-- 5D — April Fools theme (April 1; existing shelf window April 1–7).
+- 5C — Easter theme (Easter Sunday −7/+6 days inclusive Sydney): merged [#298](https://github.com/c-kendrick/media-room/pull/298); hosted flag migration verified unpublished.
+- 5D — April Fools theme (April 1–7 inclusive Sydney; decorations and existing shelf; pranks belong to Update 8).
 - 5E — Christmas in July (mid-July; shelf and decorations).
 - 5F — Halloween theme (October).
 
@@ -78,8 +78,8 @@ Wrapped 2026 was sealed early on Dec 24 (see [canonical title foundation](engine
 - Reuse seasonal metadata and matching infrastructure, distinct from December Christmas schedule. Ensure no overlap/priority regressions, correct Sydney boundaries, theme and shelf activation/deactivation together, and desktop/mobile/TV compatibility where applicable.
 
 ## Other scheduled updates
-- [Update 5 global seasonal themes](roadmap/global-seasonal-themes.md): New Year's, Valentine's Day, Easter, Halloween, April Fools; prioritize by actual calendar dates (Halloween later in year), Christmas in July as above. Existing seasonal shelves are already implemented; global visual themes remain separate. 5A is implemented; remaining installments must follow the shared visual standard. April Fools shelf window Apr 1–7; verify current calendar definitions.
-- Apr 1: [Doomscroll](roadmap/doomscroll.md), single-item media discovery experience; details TBD.
+- [Update 5 global seasonal themes](roadmap/global-seasonal-themes.md): New Year's, Valentine's Day, Easter, Halloween, April Fools; prioritize by actual calendar dates (Halloween later in year), Christmas in July as above. Existing seasonal shelves are already implemented; global visual themes remain separate. 5A–5C are implemented; remaining installments must follow the shared visual standard. April Fools shelf window Apr 1–7; verify current calendar definitions.
+- Apr 1: [Update 8 — April Fools Update](roadmap/doomscroll.md), permanent Doomscroll single-item discovery and annually recurring harmless pranks (Apr 1–7 inclusive Sydney); exact pranks pending approval.
 - Before Apr 25: [Birthday Update](roadmap/birthday-update.md), club birthday celebrations and Member's Choice.
 - TBD: [Tier Lists](roadmap/tier-lists.md), separate library type, not shelf type; custom tier boards, editable tier names/colors, drag-and-drop posters. Further design TBD.
 - Dec 2027: [Wrapped 2027](roadmap/wrapped-2027.md), full-year statistics, challenges, milestones, annual comparisons and club awards, subject to actual data and approved design.
@@ -97,4 +97,4 @@ Wrapped 2026 was sealed early on Dec 24 (see [canonical title foundation](engine
 Kit is travelling and using a phone; keep handoff prompts short, link SQL rather than asking to paste huge scripts. Supabase integration can apply approved exact migrations directly; no production changes without explicit approval. Use fresh main and new draft code PRs per AGENTS.md; do not merge code PRs, deploy, change flags or run state-changing production SQL without explicit permission. Docs-only exception as stated in AGENTS.md. Use established UI, safe optimistic updates, privacy/ownership, canonical identity and Sydney annual boundaries. Mandatory checks and targeted desktop/mobile browser checks per AGENTS.md; disclose unavailable device checks. Avoid unnecessary subagents or broad unrelated refactors. Do not implement entire roadmap in one PR; agree next scope with Kit. Dates/groupings and proposed design details above are planning suggestions unless explicitly confirmed. No code or production changes authorized by this handover.
 
 ## Seasonal follow-ups
-Completed in #296: aligned New Year's shelf and theme to Dec 28–Jan 1 inclusive Sydney. Existing incidental shelves remain shelf-only, no sitewide theming. Update 5D includes playful reversible April Fools pranks, exact ideas pending approval; 5E includes catalogue-based Christmas in July shelf, confirmed single-shelf selection priorities and dates in its brief. See [shared seasonal guide](roadmap/global-seasonal-themes.md) and [July brief](roadmap/christmas-in-july.md).
+Completed in #296: aligned New Year's shelf and theme to Dec 28–Jan 1 inclusive Sydney. Existing incidental shelves remain shelf-only, no sitewide theming. Update 5D covers decorations and shelf; Update 8 covers playful reversible April Fools pranks, exact ideas pending approval. All April Fools seasonal elements recur Apr 1–7 inclusive Sydney; Doomscroll remains permanent after launch; 5E includes catalogue-based Christmas in July shelf, confirmed single-shelf selection priorities and dates in its brief. See [shared seasonal guide](roadmap/global-seasonal-themes.md) and [July brief](roadmap/christmas-in-july.md).
