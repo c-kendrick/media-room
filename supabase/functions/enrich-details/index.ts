@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 import { enrichmentDraft } from '../_shared/enrichment-draft.ts';
 import { loadEnrichmentItems, saveBlankEnrichment } from '../_shared/enrichment-store.ts';
 import { getTmdbTitle, isTmdbItemId, searchTmdbTitles, tmdbItemFields } from '../_shared/tmdb-title-search.ts';
+import { getOpenLibraryWork, isOpenLibraryWorkId, openLibraryWorkId, searchOpenLibraryWorks } from '../_shared/open-library-work.ts';
 import { tmdbShelfClassification } from '../_shared/tmdb-shelf-metadata.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type' };
@@ -16,8 +17,8 @@ const yearFrom = (value: unknown) => {
 
 type MediaType = 'film' | 'television' | 'book' | 'game';
 type Details = { year?: number | null; creator?: string | null; director?: string | null; description?: string | null; format?: string | null; platforms?: string[]; genres?: string[]; runtime?: number | null };
-type MediaItem = Details & { id: string; collection_id: string; type: MediaType; title: string; contributor_id?: string | null; contributed_to_shelf_id?: string | null };
-type ProviderItem = Pick<MediaItem, 'type' | 'title' | 'year'>;
+type MediaItem = Details & { id: string; collection_id: string; type: MediaType; title: string; contributor_id?: string | null; contributed_to_shelf_id?: string | null; external_ids?: Record<string, unknown> };
+type ProviderItem = Pick<MediaItem, 'type' | 'title' | 'year' | 'external_ids'>;
 type Candidate = { id: string | number; title: string; year: number | null; provider: string; details: Details; year_fallback?: boolean };
 type TmdbEndpoint = 'movie' | 'tv';
 type TmdbMatch = { id: number; title?: string; name?: string; release_date?: string; first_air_date?: string };
@@ -123,8 +124,15 @@ async function rawgCandidates(item: ProviderItem): Promise<Candidate[]> {
   }));
 }
 
+async function bookCandidates(item: ProviderItem): Promise<Candidate[]> {
+  const workId = openLibraryWorkId(item.external_ids);
+  if (!workId) return googleBookCandidates(item);
+  const work = await getOpenLibraryWork(workId);
+  return work ? [{ ...work, id: workId, provider: 'Open Library' }] : [];
+}
+
 function providerCandidates(item: ProviderItem, manualReview = false) {
-  if (item.type === 'book') return googleBookCandidates(item);
+  if (item.type === 'book') return bookCandidates(item);
   if (item.type === 'game') return rawgCandidates(item);
   return tmdbCandidates(item, manualReview);
 }
@@ -139,6 +147,9 @@ function blankOnly(item: MediaItem, candidate: Candidate) {
 }
 
 function confidentCandidate(item: MediaItem, candidates: Candidate[]) {
+  if (item.type === 'book' && openLibraryWorkId(item.external_ids)) {
+    return candidates[0] || null;
+  }
   const exact = candidates.filter((candidate) => normalized(candidate.title) === normalized(item.title)
     && (!item.year || !candidate.year || candidate.year === item.year)
     && !(candidate.year_fallback && item.year && candidate.year !== item.year));
@@ -209,6 +220,44 @@ Deno.serve(async (request) => {
     }
     const body = await request.json();
     const cataloguePreview = body.catalogue_preview === true;
+    if (body.book_title_query !== undefined || body.book_title_match !== undefined) {
+      const { error: gateError } = await client.rpc('search_canonical_titles', {
+        search_query: '', target_types: ['book'], catalogue_preview: cataloguePreview,
+      }).abortSignal(AbortSignal.timeout(2_500));
+      if (gateError) return gateError.code === '42501'
+        ? json({ error: 'Canonical titles are not enabled.' }, 403)
+        : json({ error: 'Book catalogue search is temporarily unavailable. Try again.' }, 503);
+
+      if (body.book_title_query !== undefined) {
+        const query = typeof body.book_title_query === 'string' ? body.book_title_query.trim() : '';
+        if (!query || query.length > 300) return json({ error: 'Enter a title of up to 300 characters.' }, 400);
+        const limited = await enforceRateLimit(client, 'poster-search');
+        if (limited) return limited;
+        try { return json({ matches: await searchOpenLibraryWorks(query) }); }
+        catch { return json({ error: 'Open Library search is temporarily unavailable. Try again.' }, 503); }
+      }
+
+      const workId = body.book_title_match;
+      if (!isOpenLibraryWorkId(workId)) return json({ error: 'Choose a valid Open Library work.' }, 400);
+      const limited = await enforceRateLimit(client, 'details-search');
+      if (limited) return limited;
+      try {
+        const work = await getOpenLibraryWork(workId);
+        if (!work) return json({ error: 'The selected Open Library work is no longer available.' }, 404);
+        const service = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+        const { data, error } = await service.rpc('ensure_provider_canonical_title', {
+          kind: 'book',
+          provider_name: 'open_library_work',
+          provider_work_id: workId,
+          canonical_defaults: { title: work.title, poster_url: work.poster_url, ...work.details },
+          source_reference: 'open-library:/works/OL' + workId,
+        }).abortSignal(AbortSignal.timeout(2_500));
+        if (error || typeof data?.title_id !== 'string') throw new Error('Book registration failed.');
+        return json({ match: { ...work, canonical_title_id: data.title_id } });
+      } catch {
+        return json({ error: 'The selected book could not be loaded. Try again.' }, 503);
+      }
+    }
     if (body.screen_title_query !== undefined || body.screen_title_match !== undefined) {
       const key = Deno.env.get('TMDB_API_KEY');
       if (!key) return json({ error: 'Title search is currently unavailable.' }, 503);
@@ -244,7 +293,7 @@ Deno.serve(async (request) => {
       if (!draft) return json({ error: 'Enter a valid title, media type, and optional year.' }, 400);
       const limited = await enforceRateLimit(client, 'details-search');
       if (limited) return limited;
-      return json({ candidates: (await providerCandidates(draft, true)).filter((candidate) => writableFields.some((field) => !isBlank(candidate.details[field]))).slice(0, 8) });
+      return json({ candidates: (await providerCandidates({ ...draft, external_ids: { open_library_work: body.draft.book_work_id } }, true)).filter((candidate) => writableFields.some((field) => !isBlank(candidate.details[field]))).slice(0, 8) });
     }
     const isAdmin = profile?.role === 'admin';
 
@@ -253,7 +302,7 @@ Deno.serve(async (request) => {
       const { data: collection } = await client.from('collections').select('id,owner_id').eq('id', body.collection_id).single();
       if (!collection || (collection.owner_id !== user.id && !isAdmin)) return json({ error: 'Only the collection owner or an administrator can enrich details.' }, 403);
       const types = body.enrich_section === 'screen' ? ['film', 'television'] : [body.enrich_section];
-      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,creator,director,description,format,platforms,genres,runtime,libraries!inner(deleted_at)').eq('collection_id', collection.id).in('type', types).is('deleted_at', null).is('libraries.deleted_at', null);
+      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,creator,director,description,format,platforms,genres,runtime,external_ids,libraries!inner(deleted_at)').eq('collection_id', collection.id).in('type', types).is('deleted_at', null).is('libraries.deleted_at', null);
       if (body.library_id) itemQuery = itemQuery.eq('library_id', body.library_id);
       const { data: rows, error } = await itemQuery;
       if (error) return json({ error: error.message }, 400);
@@ -281,7 +330,7 @@ Deno.serve(async (request) => {
       return json({ enriched, reviewed: targets.length, unmatched: targets.length - enriched, warnings: [...warnings] });
     }
 
-    const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,creator,director,description,format,platforms,genres,runtime,contributor_id,contributed_to_shelf_id,libraries!inner(deleted_at)').is('libraries.deleted_at', null).is('deleted_at', null).eq('id', body.media_item_id).single();
+    const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,creator,director,description,format,platforms,genres,runtime,external_ids,contributor_id,contributed_to_shelf_id,libraries!inner(deleted_at)').is('libraries.deleted_at', null).is('deleted_at', null).eq('id', body.media_item_id).single();
     if (error || !item) return json({ error: 'Media item was not found.' }, 404);
     if (!await canEnrichMediaItem(client, item, user.id, isAdmin)) return json({ error: 'Only the collection owner, an administrator, or the active collaborator who added this item can enrich its details.' }, 403);
     const { items: [effectiveItem], legacyOnly } = await loadEnrichmentItems(client, [item as MediaItem], cataloguePreview);

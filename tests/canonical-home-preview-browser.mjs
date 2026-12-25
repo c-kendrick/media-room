@@ -11,7 +11,7 @@ const server = await createServer({
     name: 'canonical-home-preview-fixture',
     enforce: 'pre',
     transform(code, id) {
-      if (id.endsWith('/src/App.jsx')) return code + '\nexport { EditMediaDialog };';
+      if (id.endsWith('/src/App.jsx')) return code + '\nexport { AddMediaDialog, EditMediaDialog };';
     },
     configureServer(vite) {
       vite.middlewares.use(async (request, response, next) => {
@@ -33,19 +33,31 @@ const server = await createServer({
         import { createRoot } from 'react-dom/client';
         import { useHomeSection } from '/src/use-home-section.js';
         import HomeFeaturesDialog from '/src/HomeFeaturesDialog.jsx';
-        import { EditMediaDialog } from '/src/App.jsx';
+        import { AddMediaDialog, EditMediaDialog } from '/src/App.jsx';
         function Fixture() {
           const [clubId, setClubId] = useState('first-club');
           const [renderCount, setRenderCount] = useState(0);
           const [ratingSaved, setRatingSaved] = useState(null);
+          const [addType, setAddType] = useState(null);
+          const [savedItem, setSavedItem] = useState(null);
           const scope = { clubId, token: 'preview-fixture', active: true, enabled: true, identityPreview: true };
           const catalogue = useHomeSection('get_home_shelf_catalogue', { ...scope, preview: true });
           const christmas = useHomeSection('get_christmas_shelf', scope);
           const activity = useHomeSection('get_club_activity', { ...scope, preview: false });
           const favourites = useHomeSection('get_club_favourites', { ...scope, preview: true });
+          if (addType) return createElement(AddMediaDialog, {
+            key: addType,
+            accessToken: 'preview-fixture', section: addType, canonicalTitlesAvailable: true,
+            shelves: [{ shelf_id: 'fixture-shelf', name: 'Fixture shelf' }],
+            initialShelfIds: ['fixture-shelf'], onClose: () => setAddType(null),
+            onSave: async (item) => { setSavedItem(item); setAddType(null); },
+          });
           return createElement('section', null,
             createElement('button', { onClick: () => setRenderCount(renderCount + 1) }, 'Render ' + renderCount),
             createElement('button', { onClick: () => setClubId('second-club') }, 'Switch club'),
+            createElement('button', { onClick: () => setAddType('book') }, 'Add fixture book'),
+            createElement('button', { onClick: () => setAddType('game') }, 'Add fixture game'),
+            savedItem ? createElement('pre', { 'data-testid': 'saved-item' }, JSON.stringify(savedItem)) : null,
             ...[catalogue, christmas, activity, favourites].map(({ rows, status }, index) =>
               createElement('output', { key: index }, rows?.[0]?.title || status)),
             createElement(HomeFeaturesDialog, {
@@ -74,12 +86,41 @@ try {
     for (const width of [1440, 390]) {
       const page = await browser.newPage({ viewport: { width, height: 860 } });
       const calls = [];
+      let bookExactAttempts = 0;
+      const book = {
+        title_id: 'fixture-book', media_type: 'book', defaults: { title: 'Paper Observatory', creator: 'B. Reader' },
+        identities: [{ provider: 'open_library_work', work_id: '81002W' }],
+      };
       await page.route('**/*', async (route) => {
         const url = new URL(route.request().url());
         if (url.hostname === '127.0.0.1') return route.continue();
+        if (url.pathname === '/functions/v1/enrich-details') {
+          const args = route.request().postDataJSON();
+          if (args.book_title_query) return route.fulfill({ json: { matches: [
+            { book_work_id: '81001W', type: 'book', title: 'Paper Observatory', creator: 'A. Reader' },
+            { book_work_id: '81002W', type: 'book', title: 'Paper Observatory', creator: 'B. Reader' },
+          ] } });
+          assert.equal(args.book_title_match, '81002W');
+          bookExactAttempts += 1;
+          return bookExactAttempts === 1
+            ? route.fulfill({ status: 503, json: { error: 'Try again.' } })
+            : route.fulfill({ json: { match: { type: 'book', book_work_id: '81002W', canonical_title_id: book.title_id } } });
+        }
         if (!url.pathname.startsWith('/rest/v1/rpc/')) return route.abort();
         const rpc = url.pathname.split('/').at(-1);
         const args = route.request().postDataJSON();
+        if (rpc === 'search_canonical_titles') {
+          if (args.target_types[0] === 'book') return route.fulfill({ json: [] });
+          assert.deepEqual(args.target_types, ['game']);
+          return route.fulfill({ json: [
+            { title_id: 'original-game', media_type: 'game', defaults: { title: 'Fixture Game', year: 2002 } },
+            { title_id: 'remaster-game', media_type: 'game', defaults: { title: 'Fixture Game Remastered', year: 2022 } },
+          ] });
+        }
+        if (rpc === 'get_canonical_title_for_viewer') {
+          assert.equal(args.target_title_id, book.title_id);
+          return route.fulfill({ json: book });
+        }
         calls.push({ rpc, args });
         return route.fulfill({ json: [{ title: `${args.target_club_id} ${rpc}` }] });
       });
@@ -130,7 +171,36 @@ try {
         assert.equal(cached[0].media[0].description, undefined);
         assert.equal(cached[1], null);
         assert.equal(cached[2]?.snapshot?.collectionId, 'main-watchlist');
-        console.log(`Home preview, feature copy, rating confirmation, and IndexedDB passed at ${width}px`);
+        await page.getByRole('button', { name: 'Add fixture book' }).click();
+        await page.getByLabel('Name').fill('Paper Observatory');
+        await page.getByRole('button', { name: 'Search', exact: true }).click();
+        const work = page.getByRole('button', { name: /Paper Observatory.*B\. Reader/ });
+        await work.click();
+        await page.getByRole('alert').getByText('Try again.').waitFor();
+        await work.click();
+        await page.getByLabel('Selected title').waitFor();
+        await page.getByLabel('Name').fill('My Observatory');
+        await page.getByRole('button', { name: 'Add Item', exact: true }).click();
+        let saved = JSON.parse(await page.getByTestId('saved-item').textContent());
+        assert.equal(saved.title, 'My Observatory');
+        assert.equal(saved.canonical_title_id, 'fixture-book');
+        assert.equal(saved.external_ids.open_library_work, '81002W');
+        assert.equal(bookExactAttempts, 2);
+
+        await page.getByRole('button', { name: 'Add fixture game' }).click();
+        await page.getByLabel('Name').fill('Fixture Game');
+        await page.getByRole('button', { name: 'Search', exact: true }).click();
+        await page.getByRole('button', { name: /Fixture Game Remastered/ }).click();
+        await page.getByRole('button', { name: 'Add Item', exact: true }).click();
+        saved = JSON.parse(await page.getByTestId('saved-item').textContent());
+        assert.equal(saved.canonical_title_id, 'remaster-game');
+        await page.getByRole('button', { name: 'Add fixture game' }).click();
+        await page.getByLabel('Name').fill('Manual Game');
+        await page.getByRole('button', { name: 'Add Item', exact: true }).click();
+        saved = JSON.parse(await page.getByTestId('saved-item').textContent());
+        assert.equal(saved.title, 'Manual Game');
+        assert.equal(saved.canonical_title_id, undefined);
+        console.log(`Home preview, rating, IndexedDB, and book/game Add Item passed at ${width}px`);
       } finally {
         await page.close();
       }
