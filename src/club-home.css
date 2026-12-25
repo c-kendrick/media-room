@@ -418,3 +418,22 @@ button.club-favourite-card { cursor: pointer; }
   .club-picker-footer { flex-wrap: wrap; justify-content: flex-end; }
   .club-picker-selection { flex-basis: 100%; }
 }
+
+.club-activity-toggle, .club-activity-edit-actions button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #734b39;
+  cursor: pointer;
+}
+.club-activity-toggle:hover, .club-activity-edit-actions button:hover { background: #efe2d3; }
+.club-activity-grid li { position: relative; }
+.club-activity-edit-actions { position: absolute; right: 0; top: 0; display: flex; background: #f8efe4; }
+.club-activity-grid li:has(.club-activity-edit-actions) .club-activity-card { padding-right: 5.5rem; }
+.activity-management-fields { display: grid; gap: .8rem; }
+.activity-management-fields label { display: grid; gap: .3rem; }
+.activity-management-fields :is(select, input) { width: 100%; }

@@ -150,4 +150,66 @@ begin
 end;
 $$;
 
+-- Owner-only activity edits keep the snapshot and retire deleted request IDs.
+reset role;
+insert into public.media_activity_events(id,actor_id,collection_id,media_item_id,activity_type,media_type,
+  work_snapshot,occurred_on,recorded_at,request_id)
+select pg_temp.game_id(50), pg_temp.game_id(1), collection_id, id, 'played', 'game',
+  '{"title":"Snapshot"}', null, '2027-01-02 00:00+00', pg_temp.game_id(51)
+from public.media_items where id = pg_temp.game_id(11);
+insert into media_catalogue.activity_event_titles(event_id,title_id)
+select pg_temp.game_id(50), remaster from game_titles;
+
+set local role authenticated;
+reset role;
+update public.profiles set role = 'admin' where id = pg_temp.game_id(2);
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.game_id(2)::text, true);
+do $$
+begin
+  begin
+    perform public.manage_activity_event(pg_temp.game_id(50), 'played', null, 'completed', null, false);
+    raise exception 'Peer edited activity';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.media_activity_events set activity_type = 'completed' where id = pg_temp.game_id(50);
+    raise exception 'Direct update was permitted';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+select set_config('request.jwt.claim.sub', pg_temp.game_id(1)::text, true);
+do $$
+begin
+  begin
+    perform public.manage_activity_event(pg_temp.game_id(50), 'played', null, 'watched', null, false);
+    raise exception 'Wrong category was accepted';
+  exception when invalid_parameter_value then null;
+  end;
+  perform public.manage_activity_event(pg_temp.game_id(50), 'played', null, 'completed', null, false);
+  begin
+    perform public.manage_activity_event(pg_temp.game_id(50), 'played', null, null, null, true);
+    raise exception 'Stale delete was accepted';
+  exception when serialization_failure then null;
+  end;
+  perform public.manage_activity_event(pg_temp.game_id(50), 'completed', null, null, null, true);
+end;
+$$;
+reset role;
+do $$
+begin
+  if exists (select 1 from media_catalogue.activity_event_titles where event_id = pg_temp.game_id(50))
+    or not exists (select 1 from public.media_items where id = pg_temp.game_id(11) and deleted_at is null) then
+    raise exception 'Deletion left an orphan link or changed the media item';
+  end if;
+  begin
+    insert into public.media_activity_events(actor_id,activity_type,recorded_at,request_id)
+    values (pg_temp.game_id(1), 'played', now(), pg_temp.game_id(51));
+    raise exception 'Deleted request was reused';
+  exception when invalid_parameter_value then null;
+  end;
+end;
+$$;
+
 rollback;

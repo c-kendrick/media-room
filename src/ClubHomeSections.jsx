@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, ChevronDown, ChevronUp, Film, Gamepad2, Pencil, Plus, Search, Star, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronUp, Film, Gamepad2, Pencil, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import { supabaseRpc } from './supabase.js';
 import { rotatedClubMemberIds } from './home-update.js';
+import { containLogDialogFocus } from './MediaActivity.jsx';
+import { mediaActivityActions, mediaActivityDate } from './media-activity.js';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES } from './club-home.js';
 
 const PAGE_SIZE = 24;
@@ -37,20 +39,28 @@ function Artwork({ media, Poster, posterUrl }) {
   </span>;
 }
 
-function ClubSection({ section, children }) {
+function ClubSection({ section, children, headingAction }) {
   return <section id={section.id} className="media-shelf fixed-set-shelf main-watchlist-shelf club-home-section" aria-labelledby={section.id + '-title'}>
     <div className="shelf-head"><div className="shelf-title"><span className="shelf-heading-copy">
       <h2 id={section.id + '-title'}>{section.label}</h2>
-    </span></div></div>
+    </span></div>{headingAction}</div>
     {children}
   </section>;
 }
 
-export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
+export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, accessToken }) {
   const { status, reload } = activity;
   const entries = activity.rows?.slice(0, ACTIVITY_LIMIT) || [];
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_ACTIVITY).matches);
   const [start, setStart] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [nextType, setNextType] = useState('');
+  const [nextDate, setNextDate] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [mutationError, setMutationError] = useState('');
+  const dialogRef = useRef(null);
   const pageSize = ACTIVITY_ROWS * (narrow ? 1 : 2);
   const lastPage = Math.max(0, Math.ceil(entries.length / pageSize) - 1);
   const page = Math.min(Math.floor(start / pageSize), lastPage);
@@ -66,7 +76,66 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
     return () => query.removeEventListener('change', update);
   }, []);
 
-  return <ClubSection section={CLUB_ACTIVITY}>
+  useEffect(() => {
+    if (!selected) return undefined;
+    const prior = document.activeElement;
+    dialogRef.current?.querySelector('button')?.focus();
+    const handleKey = (event) => {
+      if (event.key === 'Escape' && !busy) {
+        event.stopPropagation();
+        setSelected(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      if (prior instanceof HTMLElement && prior.isConnected) prior.focus();
+    };
+  }, [selected, busy]);
+
+  const openManagement = (entry, remove) => {
+    setSelected(entry);
+    setDeleting(remove);
+    setNextType(entry.activity_type);
+    setNextDate(entry.occurred_on || '');
+    setMutationError('');
+  };
+
+  const saveManagement = async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    if (!deleting && ((nextDate && !mediaActivityDate(nextDate)) || (!nextDate && !selected.can_clear_date))) {
+      setMutationError('Choose a valid date on or before today.');
+      return;
+    }
+    setBusy(true);
+    setMutationError('');
+    try {
+      await supabaseRpc('manage_activity_event', {
+        target_event_id: selected.id,
+        expected_type: selected.activity_type,
+        expected_date: selected.occurred_on,
+        next_type: deleting ? null : nextType,
+        next_date: deleting ? null : nextDate || null,
+        delete_event: deleting,
+      }, { accessToken, fresh: true });
+      activity.update((rows) => deleting
+        ? rows.filter((row) => row.id !== selected.id)
+        : rows.map((row) => row.id === selected.id ? { ...row, activity_type: nextType, occurred_on: nextDate || null } : row));
+      activity.reload();
+      setSelected(null);
+    } catch {
+      setMutationError('The change could not be saved. The activity may have changed. Close and refresh to try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const headingAction = viewerId && <button type="button" className="club-activity-toggle"
+    aria-label={editing ? 'Done editing activity' : 'Edit activity'} aria-pressed={editing}
+    onClick={() => setEditing((current) => !current)}>{editing ? 'Done' : <Pencil size={16} aria-hidden="true" />}</button>;
+
+  return <ClubSection section={CLUB_ACTIVITY} headingAction={headingAction}>
     <div className={full ? 'club-activity-layout is-full' : 'club-activity-layout'}>
       <div className="club-activity-nav" role="group" aria-label="Club activity navigation">
         <button type="button" aria-label="Newer activity" aria-controls="club-activity-feed"
@@ -90,11 +159,15 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
                 <span className="club-activity-copy">
                   <strong>{entry.media.title}</strong>
                   <span>{entry.member_name} · {actions[entry.activity_type]}</span>
-                  <small>{mediaTypes[entry.media.type]} · {entry.activity_type === 'media_added' || !entry.occurred_on
+                  <small>{mediaTypes[entry.media.type]} · {!entry.occurred_on
                     ? <>{!entry.occurred_on && 'Recorded '}<time dateTime={entry.recorded_at}>{recordedDate.format(logged)}</time></>
                     : <time dateTime={entry.occurred_on}>{dateLabel(entry.occurred_on)}</time>}</small>
                 </span>
               </button>
+              {editing && entry.actor_id === viewerId && <div className="club-activity-edit-actions">
+                <button type="button" aria-label={'Edit activity for ' + entry.media.title} onClick={() => openManagement(entry, false)}><Pencil size={15} aria-hidden="true" /></button>
+                <button type="button" aria-label={'Delete activity for ' + entry.media.title} onClick={() => openManagement(entry, true)}><Trash2 size={15} aria-hidden="true" /></button>
+              </div>}
             </li>;
           })}
         </ol>
@@ -105,6 +178,27 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl }) {
         </div>
       </div>
     </div>
+    {selected && <div className="modal-layer editor-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setSelected(null); }}>
+      <section ref={dialogRef} className="media-edit-dialog confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-management-title" onKeyDown={containLogDialogFocus}>
+        <button type="button" className="close" aria-label="Close activity editor" disabled={busy} onClick={() => setSelected(null)}><X /></button>
+        <h2 id="activity-management-title">{deleting ? 'Delete activity?' : 'Edit activity'}</h2>
+        <p className="dialog-intro">{deleting ? 'This removes the activity record. The media item and shelf memberships stay in your collection.' : selected.media.title}</p>
+        <form onSubmit={saveManagement}>
+          {!deleting && <div className="activity-management-fields">
+            <label>Activity<select value={nextType} onChange={(event) => setNextType(event.target.value)} disabled={busy}>
+              {selected.activity_type === 'media_added'
+                ? <option value="media_added">Added to collection</option>
+                : mediaActivityActions(selected.media.type).map(([value, , label]) => <option value={value} key={value}>{label}</option>)}
+            </select></label>
+            <label>Date<input type="date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} disabled={busy} /></label>
+            {selected.can_clear_date && <small>Leave the date blank if it is unknown.</small>}
+          </div>}
+          {mutationError && <p className="auth-error" role="alert">{mutationError}</p>}
+          <div className="dialog-actions"><button type="button" className="text-button" disabled={busy} onClick={() => setSelected(null)}>Cancel</button>
+            <button type="submit" className="button" disabled={busy}>{busy ? 'Saving…' : deleting ? 'Delete activity' : 'Save changes'}</button></div>
+        </form>
+      </section>
+    </div>}
   </ClubSection>;
 }
 

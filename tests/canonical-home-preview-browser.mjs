@@ -33,8 +33,17 @@ const server = await createServer({
         import { createRoot } from 'react-dom/client';
         import { useHomeSection } from '/src/use-home-section.js';
         import HomeFeaturesDialog from '/src/HomeFeaturesDialog.jsx';
+        import { ClubActivity } from '/src/ClubHomeSections.jsx';
         import { AddMediaDialog, EditMediaDialog, ConfirmDialog } from '/src/App.jsx';
         function Fixture() {
+          const [activityRows, setActivityRows] = useState([
+            { id: 'own-event', actor_id: 'fixture-user', member_name: 'Me', activity_type: 'played',
+              occurred_on: null, can_clear_date: true, recorded_at: '2026-12-20T00:00:00Z',
+              media: { title: 'My Game', type: 'game' } },
+            { id: 'peer-event', actor_id: 'peer', member_name: 'Peer', activity_type: 'watched',
+              occurred_on: '2026-12-19', recorded_at: '2026-12-20T00:00:00Z',
+              media: { title: 'Their Film', type: 'film' } },
+          ]);
           const [clubId, setClubId] = useState('first-club');
           const [renderCount, setRenderCount] = useState(0);
           const [ratingSaved, setRatingSaved] = useState(null);
@@ -69,6 +78,11 @@ const server = await createServer({
             savedItem ? createElement('pre', { 'data-testid': 'saved-item' }, JSON.stringify(savedItem)) : null,
             ...[catalogue, christmas, activity, favourites].map(({ rows, status }, index) =>
               createElement('output', { key: index }, rows?.[0]?.title || status)),
+            createElement(ClubActivity, {
+              activity: { rows: activityRows, status: 'ready', reload: () => {}, update: (fn) => setActivityRows(fn) },
+              viewerId: 'fixture-user', accessToken: 'preview-fixture', onOpen: () => {},
+              Poster: (props) => createElement('img', props), posterUrl: (url) => url,
+            }),
             createElement(HomeFeaturesDialog, {
               settings: { permanent: {}, live: {}, preview: {}, enabled: () => false },
               Button: ({ icon, children, ...props }) => createElement('button', props, children),
@@ -130,6 +144,10 @@ try {
         if (!url.pathname.startsWith('/rest/v1/rpc/')) return route.abort();
         const rpc = url.pathname.split('/').at(-1);
         const args = route.request().postDataJSON();
+        if (rpc === 'manage_activity_event') {
+          assert.equal(args.target_event_id, 'own-event');
+          return route.fulfill({ json: { id: 'own-event' } });
+        }
         if (rpc === 'search_canonical_titles') {
           if (args.target_types[0] === 'book') return route.fulfill({ json: [] });
           assert.deepEqual(args.target_types, ['game']);
@@ -165,6 +183,19 @@ try {
             get_club_activity: false, get_club_favourites: true,
           }[rpc]);
         }
+        await page.getByRole('button', { name: 'Edit activity', exact: true }).click();
+        assert.equal(await page.getByRole('button', { name: 'Edit activity for Their Film' }).count(), 0);
+        await page.getByRole('button', { name: 'Edit activity for My Game' }).click();
+        await page.getByRole('dialog', { name: 'Edit activity' }).getByRole('combobox').selectOption('completed');
+        await page.getByRole('dialog', { name: 'Edit activity' }).getByRole('button', { name: 'Save changes' }).click();
+        await page.getByText('Me · Completed').waitFor();
+        await page.getByRole('button', { name: 'Delete activity for My Game' }).click();
+        await page.getByText('This removes the activity record. The media item and shelf memberships stay in your collection.').waitFor();
+        await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
+        await page.getByRole('button', { name: 'Delete activity for My Game' }).click();
+        await page.getByRole('button', { name: 'Delete activity', exact: true }).click();
+        await page.getByText('My Game').waitFor({ state: 'hidden' });
+        await page.getByText('Their Film').waitFor();
         await page.getByText('Publish Canonical Titles to release this feature.').waitFor();
         await page.getByText(/Unresolved legacy rating differences/).waitFor();
         await page.getByRole('button', { name: 'Save Changes' }).click();
