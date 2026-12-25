@@ -3762,25 +3762,34 @@ test('Sydney season and rotation boundaries use calendar dates across year chang
   assert.equal(validCalendarDay('2026-12-00'), false);
 });
 
-test('New Year theme follows the Sydney shelf window with Christmas priority', async () => {
-  const { newYearThemeForDay, scheduledHomeShelves } = await import('../src/home-shelf-calendar.js');
+test('New Year and Valentine themes follow their shelf windows at Sydney midnight', async () => {
+  const { newYearThemeForDay, valentineThemeForDay, scheduledHomeShelves } = await import('../src/home-shelf-calendar.js');
   const { sydneyCalendarDay } = await import('../src/home-update.js');
-  for (const [instant, expected] of [
-    ['2026-12-26T12:59:59Z', false],
-    ['2026-12-26T13:00:00Z', false], // Christmas and New Year shelf overlap
-    ['2026-12-27T12:59:59Z', false],
-    ['2026-12-27T13:00:00Z', true],
-    ['2026-12-31T13:00:00Z', true],
-    ['2027-01-01T12:59:59Z', true],
-    ['2027-01-01T13:00:00Z', false],
-    ['2027-12-27T13:00:00Z', true],
-    ['2028-01-01T13:00:00Z', false],
+  for (const [shelfId, themeForDay, boundaries] of [
+    ['seasonal-new-year', newYearThemeForDay, [
+      ['2026-12-26T13:00:00Z', false],
+      ['2026-12-27T12:59:59Z', false],
+      ['2026-12-27T13:00:00Z', true],
+      ['2026-12-31T13:00:00Z', true],
+      ['2027-01-01T12:59:59Z', true],
+      ['2027-01-01T13:00:00Z', false],
+      ['2027-12-27T13:00:00Z', true],
+      ['2028-01-01T13:00:00Z', false],
+    ]],
+    ['seasonal-valentines', valentineThemeForDay, [
+      ['2027-02-10T12:59:59Z', false],
+      ['2027-02-10T13:00:00Z', true],
+      ['2027-02-17T12:59:59Z', true],
+      ['2027-02-17T13:00:00Z', false],
+      ['2028-02-13T13:00:00Z', true],
+    ]],
   ]) {
-    const day = sydneyCalendarDay(new Date(instant));
-    assert.equal(newYearThemeForDay(day), expected, instant);
-    if (expected) assert.ok(scheduledHomeShelves(day).some(({ id }) => id === 'seasonal-new-year'));
+    for (const [instant, expected] of boundaries) {
+      const day = sydneyCalendarDay(new Date(instant));
+      assert.equal(themeForDay(day), expected, instant);
+      assert.equal(scheduledHomeShelves(day).some(({ id }) => id === shelfId), expected, instant);
+    }
   }
-  assert.ok(scheduledHomeShelves('2026-12-27').some(({ id }) => id === 'seasonal-new-year'));
 });
 
 test('Home preserves source memberships and rotates members as groups after the topmost and Christmas shelves', async () => {
@@ -4029,7 +4038,8 @@ test('Update 3A calendar preserves approved overlap, Sydney weeks and year bound
   assert.ok(!ids('2027-03-31').includes('seasonal-april-fools'));
   assert.ok(ids('2027-04-07').includes('seasonal-april-fools'));
   assert.ok(!ids('2027-04-08').includes('seasonal-april-fools'));
-  assert.deepEqual(ids('2027-12-27').slice(0, 2), ['seasonal-new-year', 'seasonal-hanukkah']);
+  assert.equal(ids('2027-12-27')[0], 'seasonal-hanukkah');
+  assert.deepEqual(ids('2027-12-28').slice(0, 2), ['seasonal-new-year', 'seasonal-hanukkah']);
   assert.deepEqual(ids('2028-01-01').slice(0, 2), ['seasonal-new-year', 'seasonal-hanukkah']);
   assert.ok(!ids('2028-01-02').includes('seasonal-hanukkah'));
   assert.deepEqual(seasonalWindow('lunar', 2027), ['2027-02-03', '2027-02-09']);

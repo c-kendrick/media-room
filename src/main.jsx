@@ -8,6 +8,7 @@ import './media-social.css';
 import './home-update.css';
 import './christmas.css';
 import './new-year.css';
+import './valentine.css';
 import './home-shelves.css';
 import './club-home.css';
 

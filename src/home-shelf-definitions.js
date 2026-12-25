@@ -1,7 +1,7 @@
 // Approved rows, in planning document order. A g: rule matches a genre;
 // c: matches origin/production, and k: matches provider keyword names.
 const seasonal = [
-  ['new-year', 'New Year', 'A New Beginning', '12-27/01-01', '✦', '#caa658', 'k:new year|new year\'s eve|new year\'s day'],
+  ['new-year', 'New Year', 'A New Beginning', '12-28/01-01', '✦', '#caa658', 'k:new year|new year\'s eve|new year\'s day'],
   ['australia-day', 'Australia Day', 'Australian Cinema', '01-23/01-29', '❧', '#839572', 'c:AU;k:australia|australian outback'],
   ['lunar-new-year', 'Lunar New Year', 'A New Lunar Year', 'lunar', '◆', '#c45247', 'k:lunar new year|chinese new year|tet holiday|seollal'],
   ['valentines', 'Valentine’s Day', 'Love on the Big Screen', '02-11/02-17', '♥', '#c97185', 'g:romance|romantic comedy;k:romantic comedy|love story'],

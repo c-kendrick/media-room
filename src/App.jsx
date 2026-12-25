@@ -2683,7 +2683,10 @@ export default function App({ tv = false } = {}) {
   const christmasRoom = homeFeatures.theme;
 
   return (
-    <div className={cls('app-shell media-only-shell public-media-shell', tv && 'tv-shell', !tv && navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell', christmasRoom && 'christmas-room', homeFeatures.newYearTheme && 'new-year-room')}>
+    <div className={cls('app-shell media-only-shell public-media-shell', tv && 'tv-shell',
+      !tv && navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell',
+      christmasRoom && 'christmas-room', homeFeatures.newYearTheme && 'new-year-room',
+      homeFeatures.valentineTheme && 'valentine-room')}>
       <div className="paper-texture" />
       {christmasRoom && !tv && <div className="christmas-snow" aria-hidden="true" />}
       {tv ? <Suspense fallback={<InitialLoadingScreen stage="brand" />}>
