@@ -77,7 +77,6 @@ import { ClubSectionNavigation } from './ClubSectionNavigation.jsx';
 import { CLUB_ACTIVITY, CLUB_FAVOURITES, clubHomeSections, clubMediaItem, clubSectionLinks } from './club-home.js';
 import { CHRISTMAS, eventInSeason, isHomeFeatureShelf, presentClubHome, sydneyCalendarDay } from './home-update.js';
 import { ChristmasHat, ChristmasLights } from './ChristmasDecorations.jsx';
-import NewYearMarquee from './NewYearMarquee.jsx';
 import { useHomeFeatures, useMediaActivityAvailability, useWrappedArchiveAvailability } from './use-home-features.js';
 import { readHomeSection, useHomeSection } from './use-home-section.js';
 import { scheduledHomeShelves } from './home-shelf-calendar.js';
@@ -2813,7 +2812,6 @@ export default function App({ tv = false } = {}) {
           </div>
         </header>
 
-        {homeFeatures.newYearTheme && <NewYearMarquee />}
         {error && <div className="error-banner">{sharedMode ? 'The shared collection could not refresh. Access may have been closed or revoked.' : `The public collection could not refresh: ${error}`}</div>}
 
         <main className={cls(collectionLoading && 'collection-loading')} aria-busy={collectionLoading || homeLoading}>
