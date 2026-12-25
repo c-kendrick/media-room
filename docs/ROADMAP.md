@@ -14,7 +14,7 @@ Numbers follow the intended first release of each update; seasonal installments 
 | 2 | Wrapped 2026 | 2026 | Complete |
 | 3 | Seasonal Shelves & Cinema Spotlights (formerly 3A) | 2026 | Complete |
 | 4 | Club Activity & Favourites (formerly 6) | 2026 | Complete |
-| 5 | Global Seasonal Themes | 2027, installments below | 5A merged; 5B–5F planned |
+| 5 | Global Seasonal Themes | 2027, installments below | 5A–5B merged; 5C–5F planned |
 | 6 | Media Utilities: International Streaming, Unified Enrichment | January–February | Planned |
 | 7 | Personal Collections & 2027 Tracking | After Kit returns home | Planned |
 | 8 | Doomscroll | April 1 | Planned |
@@ -23,8 +23,8 @@ Numbers follow the intended first release of each update; seasonal installments 
 | 11 | Wrapped 2027 | December 2027 | Planned |
 
 Update 5 installments (each independently releasable; all follow the mandatory [seasonal visual and screenshot standard](roadmap/global-seasonal-themes.md)):
-- 5A — New Year's theme (Dec 28–Jan 1 Sydney): merged [#289](https://github.com/c-kendrick/media-room/pull/289); hosted migration and preview/publication pending verification.
-- 5B — Valentine's Day theme (February).
+- 5A — New Year's theme (Dec 28–Jan 1 Sydney): merged [#289](https://github.com/c-kendrick/media-room/pull/289); hosted flag migration verified, preview/publication not independently verified.
+- 5B — Valentine's Day theme (Feb 11–17 Sydney): merged [#296](https://github.com/c-kendrick/media-room/pull/296); hosted flag migration verified unpublished.
 - 5C — Easter theme (Easter; calendar-dependent).
 - 5D — April Fools theme (April 1; existing shelf window April 1–7).
 - 5E — Christmas in July (mid-July; shelf and decorations).
@@ -97,4 +97,4 @@ Wrapped 2026 was sealed early on Dec 24 (see [canonical title foundation](engine
 Kit is travelling and using a phone; keep handoff prompts short, link SQL rather than asking to paste huge scripts. Supabase integration can apply approved exact migrations directly; no production changes without explicit approval. Use fresh main and new draft code PRs per AGENTS.md; do not merge code PRs, deploy, change flags or run state-changing production SQL without explicit permission. Docs-only exception as stated in AGENTS.md. Use established UI, safe optimistic updates, privacy/ownership, canonical identity and Sydney annual boundaries. Mandatory checks and targeted desktop/mobile browser checks per AGENTS.md; disclose unavailable device checks. Avoid unnecessary subagents or broad unrelated refactors. Do not implement entire roadmap in one PR; agree next scope with Kit. Dates/groupings and proposed design details above are planning suggestions unless explicitly confirmed. No code or production changes authorized by this handover.
 
 ## Seasonal follow-ups
-Next implementation update: align New Year's shelf and theme to Dec 28–Jan 1 inclusive Sydney. Existing incidental shelves remain shelf-only, no sitewide theming. Update 5D includes playful reversible April Fools pranks, exact ideas pending approval; 5E includes catalogue-based Christmas in July shelf, confirmed single-shelf selection priorities and dates in its brief. See [shared seasonal guide](roadmap/global-seasonal-themes.md) and [July brief](roadmap/christmas-in-july.md).
+Completed in #296: aligned New Year's shelf and theme to Dec 28–Jan 1 inclusive Sydney. Existing incidental shelves remain shelf-only, no sitewide theming. Update 5D includes playful reversible April Fools pranks, exact ideas pending approval; 5E includes catalogue-based Christmas in July shelf, confirmed single-shelf selection priorities and dates in its brief. See [shared seasonal guide](roadmap/global-seasonal-themes.md) and [July brief](roadmap/christmas-in-july.md).
