@@ -1,0 +1,38 @@
+name: Pull request verification
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  web-and-edge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: node --test tests/navigation-swipe.test.mjs tests/wrapped-refinements.test.mjs
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/canonical-home-preview-browser.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check --no-lock supabase/functions/*/index.ts
+      - run: deno test --no-lock --node-modules-dir=none --allow-env tests/canonical-enrichment-access.test.ts
+
+  database:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL and test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-16-pgtap libtap-parser-sourcehandler-pgtap-perl libfaketime
+      - run: bash scripts/test-isolated-sql.sh

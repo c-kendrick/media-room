@@ -58,7 +58,7 @@ import { buildCollectionShareUrl, buildPublicCollectionUrl, createCollectionShar
 import { acknowledgeShelfCollaboration, cancelFriendRequest, createMemberClub, inviteToClub, leaveClub, loadMediaSocial, loadUserHub, removeClubMember, requestFriend, respondClubInvitation, respondFriendRequest, setShelfCollaborator, transferClubOwnership, unfriend } from './social.js';
 import { applyMainWatchlistInterest, applyReactionToSnapshot, canonicalReactionWorkKey, mediaReactionIdentity, priorityInterestPresentation, setMediaLoveBatch, setMediaReaction } from './media-reactions.js';
 import { avatarToneClass, clubInitials, collectionOwnerIdentity, personDisplayName, personInitial } from './identity.js';
-import { clearCachedAccount, deleteCachedSection, invalidateLibrarySnapshot, readCachedSection, writeCachedSnapshot } from './section-cache.js';
+import { clearCachedAccount, deleteCachedSection, invalidateLibrarySnapshot, readCachedSection, replaceCachedAccountSnapshot, writeCachedSnapshot } from './section-cache.js';
 import { canMoveShelfItem, canonicalSets, createShelfDraft, membershipIdentity, moveToPosition, pairedShelfSegments, serializeShelfDraft, setShelfDraftDateOrder, SHELF_SET_SIZE, sortShelfDraftByStars, validateShelfDraft } from './shelf-order.js';
 import { formatLoggedDate, normalizeLoggedDate } from './logged-date.js';
 import { clearShelfMatchResumeForUser } from './shelf-match-refresh.js';
@@ -1007,13 +1007,16 @@ export default function App({ tv = false } = {}) {
     sectionDetailRequests.current.clear();
     detailRequests.current.clear();
     setLibraryLoadStates({});
-    if (persistent) void clearCachedAccount(accountScope);
+    if (persistent) return clearCachedAccount(accountScope);
   };
 
   const replaceAccountCaches = (snapshot) => {
     snapshotCache.current.clear();
     if (snapshot?.collectionId) snapshotCache.current.set(snapshot.collectionId, snapshot);
-    void clearCachedAccount(accountScope).then(() => writeCachedSnapshot({ accountScope }, snapshot));
+    mainWatchlistMemoryScope.current = snapshot?.mainWatchlist ? mainWatchlistScopeKey : null;
+    void replaceCachedAccountSnapshot({
+      accountScope, scope: snapshot?.mainWatchlist ? mainWatchlistCacheScope : 'collection',
+    }, snapshot);
   };
 
   dataRef.current = data;
@@ -1023,7 +1026,7 @@ export default function App({ tv = false } = {}) {
     if (!snapshot?.media?.length || !account?.profile) return snapshot;
     const person = { id: account.profile.id, username: account.profile.username, display_name: account.profile.display_name };
     return [...pendingLoves.current.values()].reduce(
-      (next, change) => applyReactionToSnapshot(next, change.item, 'like', change.enabled, person),
+      (next, change) => applyReactionToSnapshot(next, change.item, 'like', change.enabled, person, canonicalIdentityAvailable),
       snapshot,
     );
   };
@@ -1031,13 +1034,13 @@ export default function App({ tv = false } = {}) {
   const updateLoveSnapshots = (item, enabled, person) => {
     const current = dataRef.current;
     if (current?.media) {
-      const optimistic = applyReactionToSnapshot(current, item, 'like', enabled, person);
+      const optimistic = applyReactionToSnapshot(current, item, 'like', enabled, person, canonicalIdentityAvailable);
       dataRef.current = optimistic;
       setData(optimistic);
     }
     for (const [key, snapshot] of snapshotCache.current) {
       if (snapshot?.media) {
-        const updated = applyReactionToSnapshot(snapshot, item, 'like', enabled, person);
+        const updated = applyReactionToSnapshot(snapshot, item, 'like', enabled, person, canonicalIdentityAvailable);
         snapshotCache.current.set(key, updated);
         if (!sharedMode) void writeCachedSnapshot({ accountScope, scope: updated.mainWatchlist ? mainWatchlistCacheScope : 'collection' }, updated);
       }
@@ -1077,7 +1080,7 @@ export default function App({ tv = false } = {}) {
 
   const queueLove = (item, enabled) => {
     const person = { id: account.profile.id, username: account.profile.username, display_name: account.profile.display_name };
-    const identity = canonicalReactionWorkKey(item);
+    const identity = canonicalIdentityAvailable ? canonicalReactionWorkKey(item) : mediaReactionIdentity(item);
     const existing = pendingLoves.current.get(identity);
     const version = (loveVersions.current.get(identity) || 0) + 1;
     loveVersions.current.set(identity, version);
@@ -2001,10 +2004,12 @@ export default function App({ tv = false } = {}) {
     if (lastCanonicalPreviewRef.current === canonicalTitlesPreview && lastIdentityPreviewRef.current === canonicalIdentityPreview) return;
     lastCanonicalPreviewRef.current = canonicalTitlesPreview;
     lastIdentityPreviewRef.current = canonicalIdentityPreview;
-    clearSnapshotCaches({ persistent: false });
-    if (dataRef.current?.storage === 'supabase' && !sharedMode) {
-      void refresh({ fresh: true, targetCollectionId: dataRef.current.collectionId });
-    }
+    void clearSnapshotCaches({ persistent: true })?.then(() => {
+      if (dataRef.current?.storage === 'supabase' && !sharedMode) {
+        return refresh({ fresh: true, targetCollectionId: dataRef.current.collectionId });
+      }
+      return undefined;
+    });
   }, [canonicalTitlesPreview, canonicalIdentityPreview]);
 
   const selectedActionClubId = data?.mainWatchlist && selectedMainWatchlistClub
@@ -2245,17 +2250,9 @@ export default function App({ tv = false } = {}) {
     }
 
     const confirmedItem = { ...temporaryItem, ...created, item_id: created.legacy_id || created.id, database_id: created.id, optimistic: false };
-    updateDestination((media) => {
-      const base = [...media.filter((row) => row.database_id !== temporaryId && row.database_id !== created.id), confirmedItem];
-      if (!Array.isArray(created.affected_item_ids) || created.affected_item_ids.length <= 1) return base;
-      const propagated = applyPropagatedMediaUpdate({ media: base }, {
-        targetItemId: created.id,
-        updatedItem: confirmedItem,
-        affectedItemIds: created.affected_item_ids,
-        canonicalTitleId: created.canonical_title_id,
-      });
-      return propagated.media;
-    });
+    updateDestination((media) => [
+      ...media.filter((row) => row.database_id !== temporaryId && row.database_id !== created.id), confirmedItem,
+    ]);
     snapshotCache.current.delete(MAIN_WATCHLIST_ID);
     const affectedLibraries = collectInvalidatedLibraryIds(
       dataRef.current?.collectionId === destinationCollectionId ? dataRef.current : snapshotCache.current.get(destinationCollectionId),
@@ -2263,7 +2260,7 @@ export default function App({ tv = false } = {}) {
       created.affected_item_ids,
       destinationLibraryId,
     );
-    await Promise.all(affectedLibraries.map((libraryId) => deleteCachedSection({ accountScope, collectionId: destinationCollectionId, libraryId })));
+    await Promise.all(affectedLibraries.map((libraryId) => invalidateLibrary(libraryId, destinationCollectionId)));
     setToast(`${cleanImportedMediaTitle(item.title)} imported to your collection.`);
     void loadLibrary(destinationLibraryId, { collection: destinationCollectionId, fresh: true, select: false }).catch(() => null);
   };
@@ -2433,7 +2430,12 @@ export default function App({ tv = false } = {}) {
     const collectionId = item.collection_id;
     const collection = dataRef.current?.collectionId === collectionId ? dataRef.current : snapshotCache.current.get(collectionId);
     if (!collection) return;
-    updateStarRatingSnapshots(collectionId, mediaReactionIdentity(item), () => item.star_rating, true);
+    updateStarRatingSnapshots(collectionId, mediaReactionIdentity(item), () => item.star_rating, true,
+      canonicalIdentityAvailable ? item.canonical_title_id : null, {
+        targetItem: item,
+        strictCanonical: canonicalIdentityAvailable,
+        affectedItemIds: item.rating_affected_item_ids,
+      });
     void invalidateStarRatingCaches(collection, item);
   };
   const savingAdditions = mediaAdditions.filter((entry) => entry.accountId === accountScope && entry.status === 'saving');
@@ -2485,15 +2487,7 @@ export default function App({ tv = false } = {}) {
     const isCurrent = dataRef.current?.collectionId === collectionId;
     const snapshot = isCurrent ? dataRef.current : snapshotCache.current.get(collectionId);
     if (snapshot) {
-      let next = { ...snapshot, media: reconcileAddedMedia(snapshot.media, pending, created) };
-      if (Array.isArray(created.affected_item_ids) && created.affected_item_ids.length > 1) {
-        next = applyPropagatedMediaUpdate(next, {
-          targetItemId: created.id,
-          updatedItem: created,
-          affectedItemIds: created.affected_item_ids,
-          canonicalTitleId: created.canonical_title_id,
-        });
-      }
+      const next = { ...snapshot, media: reconcileAddedMedia(snapshot.media, pending, created) };
       if (isCurrent) {
         dataRef.current = next;
         setData(next);
@@ -2502,7 +2496,7 @@ export default function App({ tv = false } = {}) {
       const otherLibraries = collectInvalidatedLibraryIds(next, created.affected_library_ids, created.affected_item_ids, null)
         .filter((libId) => libId !== library.id);
       if (otherLibraries.length) {
-        void Promise.all(otherLibraries.map((libId) => deleteCachedSection({ accountScope, collectionId, libraryId: libId })));
+        void Promise.all(otherLibraries.map((libId) => invalidateLibrary(libId, collectionId)));
       }
     }
     dismissAddition(id);
@@ -2516,7 +2510,7 @@ export default function App({ tv = false } = {}) {
 
     // A failed follow-up must not roll back a committed item or offer to create it again.
     if (priorityWatch && account?.profile?.id) {
-      try { await setMediaReaction(accessToken, created.id, 'priority', true); }
+      try { await setMediaReaction(accessToken, created.id, 'priority', true, canonicalIdentityPreview); }
       catch {
         if (mediaAddSession.current === accessToken) setToast('Item added. Priority Watch could not be set.');
       }
@@ -2581,9 +2575,9 @@ export default function App({ tv = false } = {}) {
   const isStarRatingPending = (item) => pendingStarRatings.size > 0 && (
     pendingStarRatings.has(JSON.stringify([
       data.collectionId,
-      item.year == null && !item.canonical_title_id ? `item:${item.database_id}` : mediaReactionIdentity(item),
+      canonicalIdentityAvailable && item.canonical_title_id ? `canonical:${item.canonical_title_id}`
+        : item.year == null ? `item:${item.database_id}` : mediaReactionIdentity(item),
     ]))
-    || Boolean(item.canonical_title_id && pendingStarRatings.has(JSON.stringify([data.collectionId, `canonical:${item.canonical_title_id}`])))
   );
   const saveReaction = async (item, kind, enabled) => {
     if (kind === 'like') {
@@ -2596,7 +2590,7 @@ export default function App({ tv = false } = {}) {
     }
     const previousData = data;
     const person = { id: account.profile.id, username: account.profile.username, display_name: account.profile.display_name };
-    const optimisticData = applyReactionToSnapshot(data, item, kind, enabled, person);
+    const optimisticData = applyReactionToSnapshot(data, item, kind, enabled, person, canonicalIdentityAvailable);
     setData(optimisticData);
     replaceAccountCaches(optimisticData);
     try {
@@ -2818,7 +2812,9 @@ export default function App({ tv = false } = {}) {
           onLoadVersionContext={canonicalTitlesAvailable && accessToken ? () => getMediaItemVersionContext(accessToken, selectedMedia.database_id, { cataloguePreview: canonicalTitlesPreview }) : undefined}
           onSaveCanonicalDefaults={isAdmin && canonicalTitlesAvailable && accessToken ? async (titleId, nextDefaults, reason) => {
             await updateCanonicalTitleDefaults(accessToken, titleId, nextDefaults, reason, { cataloguePreview: canonicalTitlesPreview });
-            clearSnapshotCaches({ persistent: true });
+            await clearSnapshotCaches({ persistent: true });
+            setMetadataRevision((value) => value + 1);
+            setHomeRefresh((value) => value + 1);
             await refresh({ fresh: true });
             setToast('Canonical defaults saved.');
           } : undefined}
@@ -2827,7 +2823,7 @@ export default function App({ tv = false } = {}) {
             const previousData = data;
             const optimisticData = applyPropagatedMediaUpdate(data, {
               targetItemId: selectedMedia.database_id,
-              canonicalTitleId: canEditCollection ? selectedMedia.canonical_title_id : null,
+              affectedItemIds: [selectedMedia.database_id],
               descriptiveChanges: { poster_url: posterUrl },
               entryChanges: { updated_at: new Date().toISOString() },
             });
@@ -2874,7 +2870,7 @@ export default function App({ tv = false } = {}) {
             if (previousSnapshot && !resetFields.length && !resetAllOverrides) {
               applySnapshot(applyPropagatedMediaUpdate(previousSnapshot, {
                 targetItemId: databaseId,
-                canonicalTitleId: isSharedOwnerEdit ? selectedMedia.canonical_title_id : null,
+                affectedItemIds: [databaseId],
                 descriptiveChanges: isSharedOwnerEdit ? descriptive : {},
                 entryChanges: isSharedOwnerEdit ? { ...entry, updated_at: optimisticChanges.updated_at } : optimisticChanges,
               }));
@@ -2891,12 +2887,16 @@ export default function App({ tv = false } = {}) {
                   applySnapshot(applyPropagatedMediaUpdate(current, {
                     targetItemId: databaseId,
                     updatedItem: result.item,
-                    affectedItemIds: result.affected_item_ids,
-                    canonicalTitleId: result.title_id ?? result.item.canonical_title_id,
+                    affectedItemIds: result.affected_item_ids ?? [databaseId],
+                    descriptiveChanges: resetAllOverrides ? {} : Object.fromEntries(
+                      [...Object.keys(descriptive), ...resetFields]
+                        .filter((field) => Object.hasOwn(result.item, field))
+                        .map((field) => [field, result.item[field]]),
+                    ),
                   }));
                 }
                 const affectedLibraries = collectInvalidatedLibraryIds(current, result?.affected_library_ids, result?.affected_item_ids, selectedMedia.library_id);
-                await Promise.all(affectedLibraries.map((libId) => deleteCachedSection({ accountScope, collectionId: targetCollectionId, libraryId: libId })));
+                await Promise.all(affectedLibraries.map((libId) => invalidateLibrary(libId, targetCollectionId)));
                 snapshotCache.current.delete(MAIN_WATCHLIST_ID);
                 if (resetFields.length || resetAllOverrides) {
                   void refresh({ fresh: true }).catch(() => undefined);
@@ -3093,14 +3093,14 @@ export default function App({ tv = false } = {}) {
           }}
           viewAsAdmin={viewAsAdmin}
           onViewAsAdminChange={setViewAsAdmin}
-          onAccountUpdated={async (profile) => { setAccount((current) => ({ ...current, profile })); const nextCollections = await loadPublicCollections({ fresh: true, accessToken }); setCollections(nextCollections); clearSnapshotCaches({ persistent: true }); await refresh({ fresh: true, targetCollectionId: data.collectionId }); setToast('Account settings saved.'); }}
+          onAccountUpdated={async (profile) => { setAccount((current) => ({ ...current, profile })); const nextCollections = await loadPublicCollections({ fresh: true, accessToken }); setCollections(nextCollections); await clearSnapshotCaches({ persistent: true }); await refresh({ fresh: true, targetCollectionId: data.collectionId }); setToast('Account settings saved.'); }}
           notify={setToast}
         />
       )}
       {recoveryOpen && <RecoveryPasswordDialog account={account} onClose={() => setRecoveryOpen(false)} onComplete={async () => { await signOut(); homeFeatures.clearPreview(); clearShelfMatchResumeForUser(viewerId); setAccount(null); setRecoveryOpen(false); setAccountOpen(true); window.history.replaceState({}, '', appSiteUrl()); setToast('Password updated. Sign in with your new password.'); }} />}
 
       {shareOpen && ownCollection && <ShareCollectionDialog accessToken={accessToken} collectionId={ownCollection.id} collectionTitle={ownCollection.title} notify={setToast} onClose={() => setShareOpen(false)} />}
-      {usersOpen && <UsersDialog accessToken={accessToken} currentUser={account.profile} hub={userHub} setHub={setUserHub} refreshHub={refreshUserHub} notify={setToast} onClose={() => setUsersOpen(false)} onVisibilityChanged={async () => { const nextCollections = await loadPublicCollections({ fresh: true, accessToken }); setCollections(nextCollections); clearSnapshotCaches({ persistent: true }); }} />}
+      {usersOpen && <UsersDialog accessToken={accessToken} currentUser={account.profile} hub={userHub} setHub={setUserHub} refreshHub={refreshUserHub} notify={setToast} onClose={() => setUsersOpen(false)} onVisibilityChanged={async () => { const nextCollections = await loadPublicCollections({ fresh: true, accessToken }); setCollections(nextCollections); await clearSnapshotCaches({ persistent: true }); }} />}
 
       {watchlistRequestListOpen && <WatchlistRequestListDialog requests={userHub?.watchlist_requests || []} onOpen={(request) => openPendingWatchlistRequest(request, { fromList: true })} onClose={() => setWatchlistRequestListOpen(false)} />}
       {collaborationInvitePopup && <ShelfCollaborationInviteDialog notification={collaborationInvitePopup} onOpen={() => openCollaborativeShelf(collaborationInvitePopup)} onDismiss={() => acknowledgeCollaborationInvite(collaborationInvitePopup)} />}
@@ -3113,7 +3113,7 @@ export default function App({ tv = false } = {}) {
       }} requestConfirmation={setConfirmation} onClose={() => setAdminOpen(false)} onUsersChanged={async () => {
         const nextCollections = await loadPublicCollections({ fresh: true, accessToken });
         setCollections(nextCollections);
-        clearSnapshotCaches({ persistent: true });
+        await clearSnapshotCaches({ persistent: true });
         if (data.collectionId === MAIN_WATCHLIST_ID) {
           await refresh({ fresh: true, targetCollectionId: MAIN_WATCHLIST_ID });
         } else if (!nextCollections.some((collection) => collection.id === data.collectionId)) {
@@ -6149,7 +6149,8 @@ function EditMediaDialog({ item, showLoggedDate, canonicalTitlesAvailable = fals
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [versionContext, setVersionContext] = useState(null);
-  const ratingChanged = Boolean(onSaveRating && form.star_rating !== originalRating.current);
+  const ratingChanged = Boolean(onSaveRating && (form.star_rating !== originalRating.current
+    || (versionContext?.has_rating_conflict && form.star_rating !== null)));
   useEscape(onClose, !saving);
 
   useEffect(() => {

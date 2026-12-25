@@ -135,6 +135,8 @@ select is(public.media_social_provider_ids('television', '{"tmdb":"movie:123"}')
 
 update public.media_reactions set state = 'removal_requested'
 where user_id = pg_temp.social_id('may') and kind = 'priority';
+update media_catalogue.title_reactions set state = 'removal_requested'
+where user_id = pg_temp.social_id('may') and kind = 'priority';
 select is(pg_temp.social_snapshot()->>'priority_count', '1', 'pending removal stamps are ignored while the viewer’s active stamp remains');
 
 delete from public.friendships

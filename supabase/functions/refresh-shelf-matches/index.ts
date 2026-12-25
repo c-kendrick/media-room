@@ -2,7 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { processShelfMatchBatch, resolveCanonicalSyncMode } from '../_shared/refresh-shelf-matches-core.js';
 import { loadTmdbJson, resolveTmdbId, type TmdbType } from '../_shared/tmdb-identity.ts';
 import { tmdbShelfClassification, tmdbShelfResponse } from '../_shared/tmdb-shelf-metadata.ts';
-import { tmdbItemFields, type TmdbItemDetails } from '../_shared/tmdb-title-search.ts';
+import { isTmdbItemId, tmdbItemFields, type TmdbItemDetails } from '../_shared/tmdb-title-search.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -37,18 +37,32 @@ function buildCanonicalDefaults(details: TmdbItemDetails | null, type: TmdbType)
   return canonicalDefaults;
 }
 
-async function classify(candidate: Candidate, apiKey: string, checkedAt: string) {
+async function classify(
+  candidate: Candidate, apiKey: string, checkedAt: string,
+  detailRequests: Map<string, Promise<TmdbItemDetails | null>>,
+) {
   const type: TmdbType = candidate.kind === 'film' ? 'movie' : 'tv';
   const id = candidate.tmdb_id ? Number(candidate.tmdb_id) : candidate.year
     ? await resolveTmdbId({ type, title: candidate.title, year: candidate.year }, apiKey) : undefined;
-  const validId = id && id <= 2147483647 ? id : null;
-  const details = validId ? await loadTmdbJson<TmdbItemDetails>(type + '/' + validId, apiKey, {
-    append_to_response: 'credits,' + tmdbShelfResponse(type),
-  }) : null;
+  let details = null;
+  const validId = isTmdbItemId(id) ? id : null;
+  if (validId) {
+    const path = type + '/' + validId;
+    if (!detailRequests.has(path)) {
+      detailRequests.set(path, loadTmdbJson<TmdbItemDetails>(path, apiKey, {
+        append_to_response: 'credits,' + tmdbShelfResponse(type),
+      }));
+    }
+    details = await detailRequests.get(path)!;
+  }
+  // The provider helper returns null only on a confirmed 404. Discard the stale
+  // cache ID and checkpoint the observed miss without claiming a canonical link.
+  const staleTmdbId = validId !== null && details === null;
   return {
     kind: candidate.kind,
-    row: { work_key: candidate.work_key, tmdb_id: validId ? String(validId) : null, ...tmdbShelfClassification(details, checkedAt) },
+    row: { work_key: candidate.work_key, tmdb_id: validId && !staleTmdbId ? String(validId) : null, ...tmdbShelfClassification(details, checkedAt) },
     canonicalDefaults: validId ? buildCanonicalDefaults(details, type) : null,
+    staleTmdbId,
   };
 }
 
@@ -63,7 +77,7 @@ Deno.serve(async (request) => {
   }
   const now = Date.now();
   const start = body.startedAt == null ? now : Date.parse(body.startedAt);
-  if (!Number.isFinite(start) || start > now || (body.afterKey != null
+  if (!Number.isFinite(start) || start > now + 5_000 || (body.afterKey != null
     && (typeof body.afterKey !== 'string' || body.afterKey.length > 100))) {
     return reply({ error: 'Invalid refresh position.' }, 400);
   }
@@ -95,6 +109,7 @@ Deno.serve(async (request) => {
     .in('id', ['canonical_titles', 'canonical_identity']);
   const syncMode = resolveCanonicalSyncMode(flagRows, flagError);
 
+  const detailRequests = new Map<string, Promise<TmdbItemDetails | null>>();
   const outcome = await processShelfMatchBatch({
     batch,
     clubId: body.clubId,
@@ -102,7 +117,7 @@ Deno.serve(async (request) => {
     checkedAt,
     startedAt,
     allowLegacyOnly: syncMode.allowLegacyOnly,
-    classifyCandidate: (item: Candidate, ts: string) => classify(item, apiKey, ts),
+    classifyCandidate: (item: Candidate, ts: string) => classify(item, apiKey, ts, detailRequests),
     // Never promote user-supplied fields into canonical defaults; only provider data is registered.
     ensureCanonicalTitle: (params: Record<string, unknown>) => service.rpc('ensure_provider_canonical_title', params),
     relinkProvisionalItems: (params: Record<string, unknown>) => service.rpc('relink_provider_provisional_items', params),
@@ -120,6 +135,7 @@ Deno.serve(async (request) => {
     registered: outcome.registered,
     relinked: outcome.relinked,
     seasonalSynced: outcome.seasonalSynced,
+    staleTmdbIds: outcome.staleTmdbIds,
     more: outcome.more,
     interrupted: outcome.interrupted,
     failureStage: outcome.failureStage,
