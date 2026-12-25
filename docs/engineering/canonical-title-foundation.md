@@ -2,7 +2,7 @@
 
 **Status (25 December 2026)** — Canonical Titles and Canonical Identity are live on production and remain reversible. The access, reaction and reliability updates in [#265](https://github.com/c-kendrick/media-room/pull/265) and [#269](https://github.com/c-kendrick/media-room/pull/269) reached `main` through [#270](https://github.com/c-kendrick/media-room/pull/270). GitHub Pages deployed revision `7e0cc5596098ed388993e8fa70ab8f205e7a9d5c` successfully in [run 320](https://github.com/c-kendrick/media-room/actions/runs/51703153929).
 
-Production applied `canonical_reaction_visibility`, `canonical_read_performance`, and `canonical_title_reliability`. The active Edge versions are `enrich-details` v7, `enrich-poster` v13, `refresh-shelf-matches` v6, and `refresh-christmas-metadata` v5. The approved reaction reconciliation linked 21 Likes. Its follow-up found zero eligible reactions remaining and 171 legacy reactions.
+Production applied `canonical_reaction_visibility`, `canonical_read_performance`, and `canonical_title_reliability`. The active Edge versions observed on 25 December 2026 are `enrich-details` v9, `enrich-poster` v15, `refresh-shelf-matches` v6, and `refresh-christmas-metadata` v5. The approved reaction reconciliation linked 21 Likes. Its follow-up found zero eligible reactions remaining and 171 legacy reactions.
 
 Signed-in desktop, mobile, TV and Android TV WebView checks and the legacy-write soak remain open in [#248](https://github.com/c-kendrick/media-room/issues/248). Permanent publication needs separate approval. Track Books and Games in [#266](https://github.com/c-kendrick/media-room/issues/266), annual Wrapped scheduling in [#267](https://github.com/c-kendrick/media-room/issues/267), and compatibility retirement in [#268](https://github.com/c-kendrick/media-room/issues/268).
 
@@ -29,10 +29,20 @@ See [canonical-title-dependencies.md](canonical-title-dependencies.md) for the l
 
 | Layer | Data and authority |
 | --- | --- |
-| Work (`media_catalogue.media_titles`, `title_identities`) | Stable UUID, `media_type`, and reviewed defaults (`title`, `year`, `creator`, `director`, `description`, `poster_url`, `genres`, `runtime`, `alternate_titles`). `title_identities` uniquely claims a typed provider work ID (`tmdb`, `imdb`, `open_library_work`). Provisional entries have `provisional_item_id` set and no canonical defaults. |
+| Work (`media_catalogue.media_titles`, `title_identities`) | Stable UUID, `media_type`, and reviewed defaults (`title`, `year`, `creator`, `director`, `description`, `poster_url`, `genres`, `runtime`, `alternate_titles`). `title_identities` uniquely claims a typed provider work ID (`tmdb`, `imdb`, `open_library_work`, `rawg`). Provisional entries have `provisional_item_id` set and no canonical defaults. |
 | Personal version (`media_catalogue.user_media_titles`) | Keyed by `(user_id, title_id)` across all libraries. `metadata_overrides` distinguishes a missing key (inherit) from an explicit JSON null/empty value. Personal `star_rating` and `rating_status` (`unrated`, `consistent`, `conflict`) sync across canonical siblings for verified titles, and across matching same-collection provisional copies with non-null matching year, non-conflicting typed provider IDs, and non-contradicting creator/director. Yearless provisional duplicates remain isolated. |
 | Entry & placement (`public.media_items`, `shelf_media_items`) | Preserves entry ID, home library, shelf memberships/positions, `notes` (per-entry, viewed across members via Social), `owned`, `format`, `platforms`, `logged_on`, contributor metadata, and Bin state. `item_map` links entries to `media_titles` without foreign keys back from `public.media_items`. |
 | History & social (`media_catalogue.*`, `public.*`) | Dual-writes compatibility mirrors (`media_reactions`, `media_social_reaction_sources`, `media_interest`, `media_items.star_rating`, `seasonal_media_metadata`, `home_shelf_overrides`) while `canonical_identity` is live. `wrapped_history.*` and the 12 journaled tables remain untouched. |
+
+## Books and Video Games
+
+PRs [#274](https://github.com/c-kendrick/media-room/pull/274) and [#275](https://github.com/c-kendrick/media-room/pull/275) add catalogue-first search for Books and Video Games. Book search falls back to Open Library works, and game search falls back to RAWG game records. An explicit selection registers the typed provider identity. A book edition ID alone and a legacy RAWG hint remain provisional. Distinct RAWG records, including separate remaster records, are distinct canonical titles. Platform and ownership belong to each entry.
+
+Production applied [book work IDs](../../supabase/migrations/20261225010000_canonical_book_work_ids.sql) as `canonical_book_work_ids` and [RAWG IDs](../../supabase/migrations/20261225020000_canonical_rawg_game_ids.sql) as `canonical_rawg_game_ids`. Both `enrich-details` and `enrich-poster` were deployed after those migrations. No production backfill or automatic relinking was run.
+
+A read-only assessment on 25 December 2026 found 247 active books and 924 active games, all mapped to provisional titles, with no verified book or game entries. Among games, 188 had legacy catalogue identifiers rather than RAWG IDs. These figures describe that observation and change as items are added or reviewed. Signed-in production checks for book search, game search, saving and import remain outstanding.
+
+PR [#276](https://github.com/c-kendrick/media-room/pull/276) optimizes bulk detail enrichment by selecting entries with provider-supported missing fields and limiting automatic RAWG detail lookups to a unique search match. It is merged on main. The production `enrich-details` version observed above predates that change, so deployment remains pending.
 
 ## Security & isolation invariants
 
