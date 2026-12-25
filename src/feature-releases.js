@@ -12,3 +12,10 @@ export const FEATURES = [
   { id: 'canonical_titles', name: 'Canonical Titles', description: 'Shared canonical works with owner-only personal versions across libraries.' },
   { id: 'canonical_identity', name: 'Canonical Identity Consumers', description: 'Use canonical title IDs for ratings, reactions, Interest, requests, favourites, seasonal shelves, activity and backups.', requires: 'canonical_titles' },
 ];
+
+export function featureReleaseDependencies(feature, live) {
+  return {
+    required: FEATURES.find((entry) => entry.id === feature.requires),
+    publishedDependents: FEATURES.filter((entry) => entry.requires === feature.id && live[entry.id]),
+  };
+}

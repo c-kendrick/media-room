@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCw, X } from 'lucide-react';
-import { FEATURES } from './feature-releases.js';
+import { FEATURES, featureReleaseDependencies } from './feature-releases.js';
 import {
   formatShelfMatchResumeStatus,
   readShelfMatchResume,
@@ -67,10 +67,10 @@ export default function HomeFeaturesDialog({ settings, club, accountId, accessTo
         <header className="home-features-heading">
           <div className="home-accent-bar" aria-hidden="true" />
           <h2 id="home-features-title">{catalogue ? 'Shelf Matches' : 'Features'}</h2>
-          <p>{catalogue ? 'Refresh Christmas, seasonal and Cinema Spotlight matches for films and series in ' + club.name + '.' : 'Preview on this device or publish for everyone.'}</p>
+          <p>{catalogue ? (club ? 'Refresh Christmas, seasonal and Cinema Spotlight matches for films and series in ' + club.name + '.' : 'Select a club to refresh shelf matches.') : 'Preview on this device or publish for everyone.'}</p>
         </header>
         {catalogue ? <section className="home-settings-section" aria-label="Shelf metadata">
-          <div className="home-feature-actions"><Button icon={RotateCw} className="quiet-button" disabled={refreshing}
+          <div className="home-feature-actions"><Button icon={RotateCw} className="quiet-button" disabled={refreshing || !club}
             onClick={refreshMatches}>{refreshing ? 'Checking…' : 'Refresh Shelf Matches'}</Button></div>
           {status && <small role="status">{status}</small>}
         </section> : <div className="home-feature-list">
@@ -81,7 +81,8 @@ export default function HomeFeaturesDialog({ settings, club, accountId, accessTo
             const canPreview = !feature.requires || settings.enabled(feature.requires);
             const canPublish = !feature.requires || settings.live[feature.requires];
             const canMakePermanent = !feature.requires || settings.permanent[feature.requires];
-            const canDisable = !FEATURES.some((entry) => entry.requires === feature.id && settings.live[entry.id]);
+            const { required, publishedDependents } = featureReleaseDependencies(feature, settings.live);
+            const canDisable = !publishedDependents.length;
             return <section key={feature.id} className="home-feature-row" aria-label={feature.name}>
               <span className="home-feature-copy"><b>{feature.name}</b><small>{feature.description}</small></span>
               <b className={live ? 'home-feature-state is-live' : 'home-feature-state'}>{live ? 'Published' : preview && canPreview ? 'Admin Preview' : 'Disabled'}</b>
@@ -93,9 +94,9 @@ export default function HomeFeaturesDialog({ settings, club, accountId, accessTo
                   aria-label={(live ? 'Disable ' : 'Publish ') + feature.name}>{live ? 'Disable' : 'Publish'}</Button>
                 {live && <Button className="quiet-button" disabled={!canMakePermanent} onClick={() => requestRelease(feature, 'permanent')}>Fully Publish</Button>}
               </div>
-              {!canPublish && <small>Publish Account Settings to release this feature.</small>}
-              {live && !canMakePermanent && <small>Fully publish Account Settings to make this feature permanent.</small>}
-              {live && !canDisable && <small>Disable the published preferences first.</small>}
+              {!canPublish && <small>Publish {required.name} to release this feature.</small>}
+              {live && !canMakePermanent && <small>Fully publish {required.name} to make this feature permanent.</small>}
+              {live && !canDisable && <small>Disable {publishedDependents.map(({ name }) => name).join(', ')} first.</small>}
             </section>;
           })}
           {onOpenDemo && <section className="home-settings-section" aria-labelledby="sample-wrapped-title">

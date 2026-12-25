@@ -9,6 +9,10 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 4175, strictPort: true },
   plugins: [{
     name: 'canonical-home-preview-fixture',
+    enforce: 'pre',
+    transform(code, id) {
+      if (id.endsWith('/src/App.jsx')) return code + '\nexport { EditMediaDialog };';
+    },
     configureServer(vite) {
       vite.middlewares.use(async (request, response, next) => {
         if (request.url !== fixturePath) return next();
@@ -28,9 +32,12 @@ const server = await createServer({
         import { createElement, useState } from 'react';
         import { createRoot } from 'react-dom/client';
         import { useHomeSection } from '/src/use-home-section.js';
+        import HomeFeaturesDialog from '/src/HomeFeaturesDialog.jsx';
+        import { EditMediaDialog } from '/src/App.jsx';
         function Fixture() {
           const [clubId, setClubId] = useState('first-club');
           const [renderCount, setRenderCount] = useState(0);
+          const [ratingSaved, setRatingSaved] = useState(null);
           const scope = { clubId, token: 'preview-fixture', active: true, enabled: true, identityPreview: true };
           const catalogue = useHomeSection('get_home_shelf_catalogue', { ...scope, preview: true });
           const christmas = useHomeSection('get_christmas_shelf', scope);
@@ -40,7 +47,20 @@ const server = await createServer({
             createElement('button', { onClick: () => setRenderCount(renderCount + 1) }, 'Render ' + renderCount),
             createElement('button', { onClick: () => setClubId('second-club') }, 'Switch club'),
             ...[catalogue, christmas, activity, favourites].map(({ rows, status }, index) =>
-              createElement('output', { key: index }, rows?.[0]?.title || status)));
+              createElement('output', { key: index }, rows?.[0]?.title || status)),
+            createElement(HomeFeaturesDialog, {
+              settings: { permanent: {}, live: {}, preview: {}, enabled: () => false },
+              Button: ({ icon, children, ...props }) => createElement('button', props, children),
+            }),
+            createElement(EditMediaDialog, {
+              item: { database_id: 'rating-fixture', title: 'Rating Fixture', type: 'film', star_rating: 4.5 },
+              canonicalTitlesAvailable: true,
+              onLoadVersionContext: async () => ({ scope: 'owner', has_rating_conflict: true }),
+              onSaveDetails: async () => { throw new Error('Unexpected descriptive edit'); },
+              onSaveRating: async (rating) => setRatingSaved(rating),
+              onClose: () => {},
+            }),
+            ratingSaved === null ? null : createElement('p', null, 'Rating saved: ' + ratingSaved));
         }
         createRoot(document.getElementById('fixture')).render(createElement(Fixture));
       `;
@@ -83,7 +103,34 @@ try {
             get_club_activity: false, get_club_favourites: true,
           }[rpc]);
         }
-        console.log(`Home admin preview at ${width}px: four requests per club, zero on unrelated renders`);
+        await page.getByText('Publish Canonical Titles to release this feature.').waitFor();
+        await page.getByText(/Unresolved legacy rating differences/).waitFor();
+        await page.getByRole('button', { name: 'Save Changes' }).click();
+        await page.getByText('Rating saved: 4.5').waitFor();
+        const cached = await page.evaluate(async () => {
+          const { readCachedSection, replaceCachedAccountSnapshot, writeCachedSnapshot } = await import('/src/section-cache.js');
+          const library = { accountScope: 'cache-fixture', collectionId: 'collection', libraryId: 'library' };
+          const watchlist = { accountScope: library.accountScope, scope: 'main-watchlist:club', collectionId: 'main-watchlist', section: 'screen' };
+          const snapshot = {
+            storage: 'supabase', collectionId: library.collectionId,
+            loadedLibraries: ['library'], detailedLibraries: ['library'], detailedSections: ['screen'],
+            media: [{ type: 'film', title: 'Example', library_id: 'library', description: 'Reload from the server' }],
+          };
+          await writeCachedSnapshot(library, snapshot);
+          const original = await readCachedSection(library);
+          const pending = writeCachedSnapshot(library, snapshot);
+          const replacement = replaceCachedAccountSnapshot(watchlist, {
+            ...snapshot, collectionId: watchlist.collectionId, loadedLibraries: [], loadedSections: ['screen'],
+          });
+          await Promise.all([pending, replacement]);
+          return [original.snapshot, await readCachedSection(library), await readCachedSection(watchlist)];
+        });
+        assert.deepEqual(cached[0].detailedLibraries, []);
+        assert.equal(cached[0].media[0].details_loaded, false);
+        assert.equal(cached[0].media[0].description, undefined);
+        assert.equal(cached[1], null);
+        assert.equal(cached[2]?.snapshot?.collectionId, 'main-watchlist');
+        console.log(`Home preview, feature copy, rating confirmation, and IndexedDB passed at ${width}px`);
       } finally {
         await page.close();
       }

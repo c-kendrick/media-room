@@ -14,6 +14,7 @@ const CANONICAL_FLAG_IDS = new Set(['canonical_titles', 'canonical_identity']);
  * on `public.home_feature_flags`. Fails closed (canonical required) when flags
  * cannot be read or when either canonical rollout flag is installed.
  */
+/** @param {unknown} flagError */
 export function resolveCanonicalSyncMode(flagRows, flagError = null) {
   if (flagError || !Array.isArray(flagRows)) {
     return { allowLegacyOnly: false, canonicalInstalled: true, reason: 'flags_unavailable' };
@@ -41,16 +42,17 @@ export async function processShelfMatchBatch({
   chunkSize = 4,
 }) {
   const classified = [];
-  let classificationFailed = false;
+  const unclassifiedKeys = [];
   for (let index = 0; index < batch.length; index += chunkSize) {
     const results = await Promise.allSettled(
       batch.slice(index, index + chunkSize).map((item) => classifyCandidate(item, checkedAt)),
     );
-    for (const result of results) {
+    for (const [offset, result] of results.entries()) {
       if (result.status === 'fulfilled') classified.push(result.value);
+      else unclassifiedKeys.push(batch[index + offset].work_key);
     }
-    if (results.some((result) => result.status === 'rejected')) {
-      classificationFailed = true;
+    if (unclassifiedKeys.length) {
+      unclassifiedKeys.push(...batch.slice(index + chunkSize).map((item) => item.work_key));
       break;
     }
   }
@@ -59,15 +61,15 @@ export async function processShelfMatchBatch({
   let registered = 0;
   let relinked = 0;
   let seasonalSynced = 0;
+  let staleTmdbIds = 0;
   let legacyCompatibility = false;
+  const registrations = new Map();
   const failures = [];
   const completedKeys = [];
 
-  for (const { kind, row, canonicalDefaults } of classified) {
-    let titleId = null;
-    let rowLegacyFallback = false;
-
-    if (row.tmdb_id) {
+  for (const { kind, row, canonicalDefaults, staleTmdbId } of classified) {
+    if (row.tmdb_id && !canonicalDefaults && allowLegacyOnly) legacyCompatibility = true;
+    if (row.tmdb_id && (canonicalDefaults || !allowLegacyOnly)) {
       const endpoint = kind === 'film' ? 'movie' : 'tv';
       const sourceRef = `tmdb:${endpoint}:${row.tmdb_id}`;
 
@@ -76,33 +78,25 @@ export async function processShelfMatchBatch({
         continue;
       }
 
-      const { data: ensured, error: ensureError } = await ensureCanonicalTitle({
-        kind,
-        provider_name: 'tmdb',
-        provider_work_id: row.tmdb_id,
-        canonical_defaults: canonicalDefaults,
-        source_reference: sourceRef,
-      });
-
-      if (ensureError) {
-        if (allowLegacyOnly && ensureError.code === 'PGRST202') {
-          rowLegacyFallback = true;
+      let titleId = registrations.get(sourceRef);
+      if (!titleId) {
+        const { data: ensured, error: ensureError } = await ensureCanonicalTitle({
+          kind,
+          provider_name: 'tmdb',
+          provider_work_id: row.tmdb_id,
+          canonical_defaults: canonicalDefaults,
+          source_reference: sourceRef,
+        });
+        if (allowLegacyOnly && ensureError?.code === 'PGRST202') {
           legacyCompatibility = true;
-        } else {
-          failures.push({
-            workKey: row.work_key,
-            stage: 'ensure_canonical_failed',
-            code: ensureError.code ?? null,
-            message: ensureError.message,
-          });
+        } else if (ensureError || typeof ensured?.title_id !== 'string' || !ensured.title_id) {
+          failures.push({ workKey: row.work_key, stage: 'ensure_canonical_failed', code: ensureError?.code ?? null });
           continue;
+        } else {
+          titleId = ensured.title_id;
+          registrations.set(sourceRef, titleId);
+          if (ensured.created) registered += 1;
         }
-      } else if (typeof ensured?.title_id === 'string' && ensured.title_id) {
-        titleId = ensured.title_id;
-        if (ensured.created) registered += 1;
-      } else {
-        failures.push({ workKey: row.work_key, stage: 'ensure_canonical_failed' });
-        continue;
       }
 
       if (titleId) {
@@ -128,29 +122,19 @@ export async function processShelfMatchBatch({
           continue;
         }
         relinked += Number(relinkData?.relinked_items || 0);
-      }
 
-      const seasonalWorkKey = titleId ? `canonical:${titleId}` : `${kind}:tmdb:${row.tmdb_id}`;
-      const { error: syncError } = await syncSeasonalTitle({
-        target_work_key: seasonalWorkKey,
-        target_tmdb_id: row.tmdb_id,
-        is_christmas: row.christmas_match,
-        metadata: row.shelf_metadata ?? null,
-        checked_ts: row.shelf_checked_at ?? row.checked_at,
-      });
-      if (syncError) {
-        if (rowLegacyFallback && allowLegacyOnly && syncError.code === 'PGRST202') {
-          legacyCompatibility = true;
-        } else {
-          failures.push({
-            workKey: row.work_key,
-            stage: 'seasonal_sync_failed',
-            code: syncError.code ?? null,
-            message: syncError.message,
-          });
+        const seasonalWorkKey = `canonical:${titleId}`;
+        const { error: syncError } = await syncSeasonalTitle({
+          target_work_key: seasonalWorkKey,
+          target_tmdb_id: row.tmdb_id,
+          is_christmas: row.christmas_match,
+          metadata: row.shelf_metadata ?? null,
+          checked_ts: row.shelf_checked_at ?? row.checked_at,
+        });
+        if (syncError) {
+          failures.push({ workKey: row.work_key, stage: 'seasonal_sync_failed', code: syncError.code ?? null });
           continue;
         }
-      } else {
         seasonalSynced += 1;
       }
     }
@@ -167,14 +151,12 @@ export async function processShelfMatchBatch({
     }
 
     checked += 1;
+    if (staleTmdbId) staleTmdbIds += 1;
     completedKeys.push(row.work_key);
   }
 
-  const unclassifiedCount = batch.length - classified.length;
-  const failed = unclassifiedCount + failures.length;
-  const failureStage = failures.length > 0
-    ? failures[0].stage
-    : (classificationFailed || unclassifiedCount > 0 ? 'tmdb_unavailable' : null);
+  const failed = unclassifiedKeys.length + failures.length;
+  const failureStage = failures[0]?.stage ?? (unclassifiedKeys.length ? 'tmdb_unavailable' : null);
 
   return {
     checked,
@@ -183,12 +165,13 @@ export async function processShelfMatchBatch({
     relinked,
     seasonalSynced,
     legacyCompatibility,
+    staleTmdbIds,
     more: batch.length === 16 || failed > 0,
     interrupted: failed > 0,
     failureStage,
     error: failureStage ? FAILURE_MESSAGES[failureStage] : null,
     completedKeys,
-    failedWorkKeys: failures.map((entry) => entry.workKey),
+    failedWorkKeys: [...unclassifiedKeys, ...failures.map((entry) => entry.workKey)],
     startedAt,
     // On any failure, restart pagination at null on resume so completed rows
     // (already stamped with shelf_checked_at >= startedAt) are skipped and failed

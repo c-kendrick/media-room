@@ -22,5 +22,8 @@
   "engines": {
     "node": ">=22.5.0"
   },
-  "description": "Read-only GitHub Pages edition of Kit's Media Room."
+  "description": "Read-only GitHub Pages edition of Kit's Media Room.",
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
 }

@@ -288,7 +288,7 @@ test('Main Watchlist remains Film & TV only', async () => {
 test('automatic poster enrichment cannot replace existing artwork', async () => {
   const source = await read('supabase/functions/enrich-poster/index.ts');
   assert.match(source, /!item\.poster_url/);
-  assert.match(source, /poster_url\.is\.null,poster_url\.eq\./);
+  assert.match(source, /saveBlankEnrichment\(client, item, \{ poster_url: candidate\.poster_url \}/);
   assert.match(source, /collection\.owner_id !== user\.id && !isAdmin/);
 });
 
@@ -1109,7 +1109,7 @@ test('add and edit share contextual media details while only shelf placement is 
   assert.match(app, /section === 'other' && <label>\{terminology\?\.creator \|\| 'Creator'\}<input value=\{form\.creator\}/);
   assert.match(app, /Mark as Owned/);
   assert.match(app, /section === 'screen'[\s\S]*Mark Priority Watch/);
-  assert.match(app, /if \(priorityWatch && account\?\.profile\?\.id\) \{\s+try \{ await setMediaReaction\(accessToken, created\.id, 'priority', true\)/);
+  assert.match(app, /if \(priorityWatch && account\?\.profile\?\.id\) \{\s+try \{ await setMediaReaction\(accessToken, created\.id, 'priority', true, canonicalIdentityPreview\)/);
   assert.match(app, /fixedShelf \? 'Collaborative shelf' : 'Choose at least one shelf'/);
   assert.match(app, /section === 'game'[\s\S]*Platforms \(comma separated\)[\s\S]*: <label>Format/);
   assert.match(app, /section === 'screen' && <label>Runtime \(minutes\)/);
@@ -1746,7 +1746,7 @@ test('TMDB safely searches Film and Television with review-only year fallbacks',
 
   for (const edge of [details, poster]) {
     assert.match(edge, /type TmdbEndpoint = 'movie' \| 'tv'/);
-    assert.match(edge, /const endpoints: TmdbEndpoint\[\] = \[preferred, preferred === 'tv' \? 'movie' : 'tv'\]/);
+    assert.match(edge, /\[preferred, preferred === 'tv' \? 'movie' : 'tv'\]/);
     assert.match(edge, /await tmdbSearch\(key, endpoint, [^)]+, item\.year\)/);
     assert.match(edge, /endpoint === 'tv' \? 'first_air_date_year' : 'primary_release_year'/);
     assert.match(edge, /year_fallback/);
@@ -2091,7 +2091,7 @@ test('likes and Priority Stamps are secure, private from share links, and preser
   assert.doesNotMatch(app, /\bLiked\b|No likes yet|Added to your likes/);
   assert.match(app, /item\.priorities\?\.map\(\(person\) => <span className="card-interest"/);
   assert.match(app, /item\.priorities\?\.map\(\(person\) => <span className="interest-initial"/);
-  assert.match(app, /applyReactionToSnapshot\(data, item, kind, enabled, person\)/);
+  assert.match(app, /applyReactionToSnapshot\(data, item, kind, enabled, person, canonicalIdentityAvailable\)/);
   assert.match(app, /Previous state restored/);
   assert.match(styles, /\.media-card-rating-row/);
   assert.match(styles, /\.reaction-button\.like-reaction\.active/);
@@ -2579,7 +2579,7 @@ test('static fallback snapshots cannot trigger live-only search or background re
   assert.match(app, /data\.storage !== 'supabase'/);
   assert.doesNotMatch(app, /startupKitRequest|warmCollectionFromNav/);
   assert.match(app, /data\?\.loadedSections\?\.includes\(rememberedSection\.current\)/);
-  assert.match(cache, /SECTION_CACHE_VERSION = 9/);
+  assert.match(cache, /SECTION_CACHE_VERSION = 10/);
 });
 
 test('TV reuses the last three library indexes within a snapshot and keeps search and shelf membership distinct', () => {
@@ -4635,6 +4635,68 @@ test('import overrides include only descriptive edits to the chosen metadata sou
   }
 });
 
+test('verified collection items use legacy reactions only in explicitly legacy mode', () => {
+  const item = { id: 'entry', canonical_title_id: 'verified', type: 'film', title: 'Example', year: 2020 };
+  const person = { id: 'peer' };
+  const raw = { user_id: person.id, kind: 'like', work_key: 'film|example|2020' };
+  const map = (legacyIdentity) => mapSnapshot(
+    { id: 'collection' }, [], [item], [], [], [person], [raw], null, [], null, legacyIdentity,
+  );
+  assert.deepEqual(map(false).media[0].likes, []);
+  assert.deepEqual(map(true).media[0].likes, [person]);
+});
+
+test('confirmed edits preserve untouched sibling fields and contributed entries', async () => {
+  const { applyPropagatedMediaUpdate } = await import('../src/canonical-titles.js');
+  const entry = { collection_id: 'collection', canonical_title_id: 'title', title: 'Before' };
+  const original = { media: [
+    { ...entry, database_id: 'target', description: 'Target version' },
+    { ...entry, database_id: 'sibling', description: 'An unresolved difference' },
+    { ...entry, database_id: 'contribution', contributorId: 'peer', description: 'Contributor version' },
+    { ...entry, database_id: 'unaffected', description: 'Server left this copy alone' },
+  ] };
+  const updated = applyPropagatedMediaUpdate(original, {
+    targetItemId: 'target',
+    updatedItem: { title: 'After', description: 'Target version' },
+    descriptiveChanges: { title: 'After' },
+    affectedItemIds: ['target', 'sibling', 'contribution'],
+  });
+  assert.equal(updated.media[1].title, 'After');
+  assert.equal(updated.media[1].description, 'An unresolved difference');
+  assert.equal(updated.media[2], original.media[2]);
+  assert.equal(updated.media[3], original.media[3]);
+});
+
+test('Shelf Matches records confirmed provider misses and stops on a repeated cursor', async () => {
+  const { processShelfMatchBatch } = await import('../supabase/functions/_shared/refresh-shelf-matches-core.js');
+  const { readShelfMatchResume, runShelfMatchRefresh, writeShelfMatchResume } = await import('../src/shelf-match-refresh.js');
+  const checkedAt = '2026-12-24T12:00:00.000Z';
+  const row = { work_key: 'film:tmdb:55', tmdb_id: null, shelf_checked_at: checkedAt };
+  const saved = [];
+  const result = await processShelfMatchBatch({
+    batch: [row], checkedAt, startedAt: checkedAt,
+    classifyCandidate: async () => ({ row, kind: 'film', canonicalDefaults: null, staleTmdbId: true }),
+    ensureCanonicalTitle: async () => assert.fail('Provider miss cannot register a title'),
+    saveLegacyRow: async (entry) => { saved.push(entry); return { error: null }; },
+  });
+  assert.deepEqual(saved, [row]);
+  assert.equal(result.staleTmdbIds, 1);
+  assert.equal(result.interrupted, false);
+  assert.equal(result.afterKey, row.work_key);
+
+  const scopeKey = 'media-room:shelf-match-refresh:skew:session:club';
+  const now = Date.parse(checkedAt) - 125;
+  const storage = { getItem: () => null, setItem: () => { throw new Error('Storage full'); } };
+  writeShelfMatchResume(scopeKey, { startedAt: checkedAt, checked: 1 }, storage);
+  assert.equal(readShelfMatchResume(scopeKey, storage, now)?.checked, 1);
+  const retry = await runShelfMatchRefresh({
+    scopeKey, clubId: 'club', now: () => now, storage,
+    fetchBatch: async () => ({ startedAt: checkedAt, checked: 1, more: true, afterKey: 'same-key' }),
+  });
+  assert.equal(retry.completed, false);
+  assert.match(retry.error, /advance/);
+});
+
 test('canonical titles services fall back cleanly on PGRST202 and mergeSectionSnapshot preserves loaded effective details', async () => {
   const { saveMediaItemDetails, searchCanonicalTitles, inspectImportSource, importMediaToShelves } = await import('../src/media-write.js');
   const { loadMediaDetails, loadSectionDetails, mergeSectionSnapshot } = await import('../src/supabase-data.js');
@@ -4711,7 +4773,7 @@ test('Phase 2 canonical titles migration, Edge Functions and UI preserve privacy
   assert.match(migration, /drop function if exists public\.load_collection_section\(uuid, public\.media_section\);/);
 
   assert.match(enrichDetails, /ensure_provider_canonical_title/);
-  assert.match(enrichDetails, /save_media_item_details/);
+  assert.match(enrichDetails, /saveBlankEnrichment/);
   assert.match(enrichDetails, /claim_enrichment_request/);
   assert.match(enrichPoster, /save_media_item_details/);
   assert.match(enrichPoster, /claim_enrichment_request/);

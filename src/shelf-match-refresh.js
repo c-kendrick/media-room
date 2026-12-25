@@ -1,4 +1,6 @@
 const STORAGE_PREFIX = 'media-room:shelf-match-refresh';
+const CLOCK_SKEW_MS = 5_000;
+const RESUME_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const memoryFallback = new Map();
 const userClearEpoch = new Map();
 
@@ -52,7 +54,7 @@ export function readShelfMatchResume(scopeKey, storage, now = Date.now()) {
   const resolved = resolveStorage(storage);
   let raw = null;
   try {
-    raw = resolved ? resolved.getItem(scopeKey) : memoryFallback.get(scopeKey) ?? null;
+    raw = memoryFallback.get(scopeKey) ?? resolved?.getItem(scopeKey) ?? null;
   } catch {
     raw = memoryFallback.get(scopeKey) ?? null;
   }
@@ -60,7 +62,7 @@ export function readShelfMatchResume(scopeKey, storage, now = Date.now()) {
   try {
     const parsed = JSON.parse(raw);
     const startedMs = typeof parsed?.startedAt === 'string' ? Date.parse(parsed.startedAt) : Number.NaN;
-    if (!Number.isFinite(startedMs) || startedMs > now) {
+    if (!Number.isFinite(startedMs) || startedMs > now + CLOCK_SKEW_MS || now - startedMs > RESUME_MAX_AGE_MS) {
       clearShelfMatchResume(scopeKey, storage);
       return null;
     }
@@ -153,6 +155,7 @@ export async function runShelfMatchRefresh({
   let startedAt = existing?.startedAt ?? null;
   let checked = existing?.checked ?? 0;
   let afterKey = null;
+  const visitedKeys = new Set();
   let sessionChecked = 0;
 
   if (isActive()) {
@@ -230,6 +233,8 @@ export async function runShelfMatchRefresh({
 
       onStatus?.(`${checked} catalogue entries checked.`);
       afterKey = batch?.afterKey ?? null;
+      if (!afterKey || visitedKeys.has(afterKey)) throw new Error('Shelf Matches could not advance to the next batch.');
+      visitedKeys.add(afterKey);
     }
   } catch (error) {
     const message = error?.message || 'Some shelf matches could not be synced.';

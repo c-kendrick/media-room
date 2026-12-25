@@ -2,13 +2,17 @@
 // Protected secrets: TMDB_API_KEY, RAWG_API_KEY; GOOGLE_BOOKS_API_KEY is optional.
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { enrichmentDraft } from '../_shared/enrichment-draft.ts';
+import { loadEnrichmentItems, saveBlankEnrichment } from '../_shared/enrichment-store.ts';
 import { getTmdbTitle, isTmdbItemId, searchTmdbTitles, tmdbItemFields } from '../_shared/tmdb-title-search.ts';
 import { tmdbShelfClassification } from '../_shared/tmdb-shelf-metadata.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type' };
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(value), { status, headers: { ...cors, 'Content-Type': 'application/json', ...headers } });
 const normalized = (value: unknown) => String(value || '').trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const yearFrom = (value: unknown) => Number(String(value || '').slice(0, 4)) || null;
+const yearFrom = (value: unknown) => {
+  const year = String(value || '').slice(0, 4);
+  return /^[1-9][0-9]{3}$/.test(year) ? Number(year) : null;
+};
 
 type MediaType = 'film' | 'television' | 'book' | 'game';
 type Details = { year?: number | null; creator?: string | null; director?: string | null; description?: string | null; format?: string | null; platforms?: string[]; genres?: string[]; runtime?: number | null };
@@ -43,7 +47,7 @@ async function canEnrichMediaItem(client: SupabaseClient, item: MediaItem, userI
 async function tmdbSearch(key: string, endpoint: TmdbEndpoint, title: string, year?: number | null): Promise<TmdbMatch[]> {
   const yearName = endpoint === 'tv' ? 'first_air_date_year' : 'primary_release_year';
   const yearQuery = year ? `&${yearName}=${year}` : '';
-  const response = await fetch(`https://api.themoviedb.org/3/search/${endpoint}?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(title)}${yearQuery}`);
+  const response = await fetch(`https://api.themoviedb.org/3/search/${endpoint}?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(title)}${yearQuery}`, { signal: AbortSignal.timeout(6_000) });
   if (!response.ok) throw new Error('TMDB search failed');
   return (await response.json()).results || [];
 }
@@ -67,7 +71,7 @@ async function tmdbCandidates(item: ProviderItem, manualReview = false): Promise
   const key = Deno.env.get('TMDB_API_KEY');
   if (!key) throw new Error('TMDB_API_KEY is not configured');
   const preferred: TmdbEndpoint = item.type === 'television' ? 'tv' : 'movie';
-  const endpoints: TmdbEndpoint[] = [preferred, preferred === 'tv' ? 'movie' : 'tv'];
+  const endpoints: TmdbEndpoint[] = manualReview ? [preferred, preferred === 'tv' ? 'movie' : 'tv'] : [preferred];
   const matches = (await Promise.all(endpoints.map(async (endpoint) => ({ endpoint, matches: await tmdbEndpointMatches(key, endpoint, item, manualReview) })))).flatMap(({ endpoint, matches: endpointMatches }) => {
     const strictMatches = endpointMatches.filter(({ yearFallback }) => !yearFallback).slice(0, 2);
     const selected = manualReview && item.year
@@ -76,7 +80,7 @@ async function tmdbCandidates(item: ProviderItem, manualReview = false): Promise
     return selected.map(({ match, yearFallback }) => ({ endpoint, match, yearFallback }));
   });
   return Promise.all(matches.map(async ({ endpoint, match, yearFallback }) => {
-    const response = await fetch(`https://api.themoviedb.org/3/${endpoint}/${match.id}?api_key=${encodeURIComponent(key)}&append_to_response=credits`);
+    const response = await fetch(`https://api.themoviedb.org/3/${endpoint}/${match.id}?api_key=${encodeURIComponent(key)}&append_to_response=credits`, { signal: AbortSignal.timeout(6_000) });
     if (!response.ok) throw new Error('TMDB details failed');
     const detail = await response.json();
     const year = yearFrom(match.release_date || match.first_air_date);
@@ -91,7 +95,7 @@ async function tmdbCandidates(item: ProviderItem, manualReview = false): Promise
 async function googleBookCandidates(item: ProviderItem): Promise<Candidate[]> {
   const key = Deno.env.get('GOOGLE_BOOKS_API_KEY');
   const keyPart = key ? `&key=${encodeURIComponent(key)}` : '';
-  const response = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`intitle:${item.title}`)}&maxResults=8&printType=books${keyPart}`);
+  const response = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`intitle:${item.title}`)}&maxResults=8&printType=books${keyPart}`, { signal: AbortSignal.timeout(6_000) });
   if (!response.ok) throw new Error('Google Books search failed');
   return ((await response.json()).items || []).map((result: { id: string; volumeInfo?: { title?: string; publishedDate?: string; authors?: string[]; description?: string; categories?: string[]; pageCount?: number } }) => {
     const book = result.volumeInfo || {};
@@ -102,11 +106,11 @@ async function googleBookCandidates(item: ProviderItem): Promise<Candidate[]> {
 async function rawgCandidates(item: ProviderItem): Promise<Candidate[]> {
   const key = Deno.env.get('RAWG_API_KEY');
   if (!key) throw new Error('RAWG_API_KEY is not configured');
-  const search = await fetch(`https://api.rawg.io/api/games?key=${encodeURIComponent(key)}&search=${encodeURIComponent(item.title)}&page_size=8`);
+  const search = await fetch(`https://api.rawg.io/api/games?key=${encodeURIComponent(key)}&search=${encodeURIComponent(item.title)}&page_size=8`, { signal: AbortSignal.timeout(6_000) });
   if (!search.ok) throw new Error('RAWG search failed');
   const matches = (await search.json()).results || [];
   return Promise.all(matches.map(async (match: { id: number; name?: string; released?: string; genres?: { name?: string }[]; platforms?: { platform?: { name?: string } }[] }) => {
-    const response = await fetch(`https://api.rawg.io/api/games/${match.id}?key=${encodeURIComponent(key)}`);
+    const response = await fetch(`https://api.rawg.io/api/games/${match.id}?key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(6_000) });
     if (!response.ok) throw new Error('RAWG details failed');
     const detail = await response.json();
     const developers = (detail.developers || []).map((entry: { name?: string }) => entry.name).filter(Boolean);
@@ -191,40 +195,6 @@ async function ensureCanonicalTmdbTitle(result: NonNullable<Awaited<ReturnType<t
   return typeof data?.title_id === 'string' ? data.title_id : null;
 }
 
-async function overlayEffectiveDetails(client: SupabaseClient, items: MediaItem[], cataloguePreview: boolean): Promise<MediaItem[]> {
-  if (!items.length) return items;
-  const { data, error } = await client.rpc('load_effective_media_items', {
-    target_media_item_ids: items.map((item) => item.id),
-    catalogue_preview: cataloguePreview,
-  });
-  if (error) {
-    if (error.code === 'PGRST202') return items;
-    console.warn('Could not read effective media details; using raw entry rows.', error.code);
-    return items;
-  }
-  if (!Array.isArray(data)) return items;
-  const byId = new Map(data.map((row: MediaItem) => [row.id, row]));
-  return items.map((item) => byId.has(item.id) ? { ...item, ...byId.get(item.id) } : item);
-}
-
-async function saveEnrichedDetails(client: SupabaseClient, itemId: string, changes: Details, cataloguePreview: boolean) {
-  const { data, error } = await client.rpc('save_media_item_details', {
-    target_media_item_id: itemId,
-    changes,
-    catalogue_preview: cataloguePreview,
-  });
-  if (!error) {
-    return {
-      error: null,
-      affected_item_ids: Array.isArray(data?.affected_item_ids) ? data.affected_item_ids : [itemId],
-      affected_library_ids: Array.isArray(data?.affected_library_ids) ? data.affected_library_ids : [],
-    };
-  }
-  if (error.code !== 'PGRST202') return { error, affected_item_ids: [], affected_library_ids: [] };
-  const { error: updateError } = await client.from('media_items').update(changes).eq('id', itemId);
-  return { error: updateError, affected_item_ids: updateError ? [] : [itemId], affected_library_ids: [] };
-}
-
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -282,13 +252,13 @@ Deno.serve(async (request) => {
       if (!body.collection_id || !['screen', 'book', 'game'].includes(body.enrich_section)) return json({ error: 'Choose a valid collection section.' }, 400);
       const { data: collection } = await client.from('collections').select('id,owner_id').eq('id', body.collection_id).single();
       if (!collection || (collection.owner_id !== user.id && !isAdmin)) return json({ error: 'Only the collection owner or an administrator can enrich details.' }, 403);
-      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,creator,director,description,format,platforms,genres,runtime,libraries!inner(deleted_at)').eq('collection_id', collection.id).is('deleted_at', null).is('libraries.deleted_at', null);
+      const types = body.enrich_section === 'screen' ? ['film', 'television'] : [body.enrich_section];
+      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,creator,director,description,format,platforms,genres,runtime,libraries!inner(deleted_at)').eq('collection_id', collection.id).in('type', types).is('deleted_at', null).is('libraries.deleted_at', null);
       if (body.library_id) itemQuery = itemQuery.eq('library_id', body.library_id);
       const { data: rows, error } = await itemQuery;
       if (error) return json({ error: error.message }, 400);
-      const effectiveRows = await overlayEffectiveDetails(client, (rows || []) as MediaItem[], cataloguePreview);
-      const types = body.enrich_section === 'screen' ? ['film', 'television'] : [body.enrich_section];
-      const targets = effectiveRows.filter((item: MediaItem) => types.includes(item.type) && writableFields.some((field) => isBlank(item[field]))).slice(0, 50);
+      const { items: effectiveRows, legacyOnly } = await loadEnrichmentItems(client, (rows || []) as MediaItem[], cataloguePreview);
+      const targets = effectiveRows.filter((item) => writableFields.some((field) => isBlank(item[field]))).slice(0, 50);
       if (targets.length) {
         const limited = await enforceRateLimit(client, 'details-batch');
         if (limited) return limited;
@@ -303,8 +273,9 @@ Deno.serve(async (request) => {
           if (!candidate) continue;
           const changes = blankOnly(item, candidate);
           if (!Object.keys(changes).length) continue;
-          const { error: updateError } = await saveEnrichedDetails(client, item.id, changes, cataloguePreview);
-          if (!updateError) enriched += 1;
+          const saved = await saveBlankEnrichment(client, item, changes, cataloguePreview, legacyOnly);
+          if (saved.error) warnings.add('Some item details could not be saved.');
+          else if (Object.keys(saved.applied).length) enriched += 1;
         }
       }
       return json({ enriched, reviewed: targets.length, unmatched: targets.length - enriched, warnings: [...warnings] });
@@ -313,18 +284,13 @@ Deno.serve(async (request) => {
     const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,creator,director,description,format,platforms,genres,runtime,contributor_id,contributed_to_shelf_id,libraries!inner(deleted_at)').is('libraries.deleted_at', null).is('deleted_at', null).eq('id', body.media_item_id).single();
     if (error || !item) return json({ error: 'Media item was not found.' }, 404);
     if (!await canEnrichMediaItem(client, item, user.id, isAdmin)) return json({ error: 'Only the collection owner, an administrator, or the active collaborator who added this item can enrich its details.' }, 403);
-    const [effectiveItem] = await overlayEffectiveDetails(client, [item as MediaItem], cataloguePreview);
+    const { items: [effectiveItem], legacyOnly } = await loadEnrichmentItems(client, [item as MediaItem], cataloguePreview);
+    if (!effectiveItem) return json({ error: 'Media item was not found.' }, 404);
     if (body.candidate) {
-      const applied = blankOnly(effectiveItem, body.candidate);
-      let affected_item_ids = [effectiveItem.id];
-      let affected_library_ids: string[] = [];
-      if (Object.keys(applied).length) {
-        const saved = await saveEnrichedDetails(client, effectiveItem.id, applied, cataloguePreview);
-        if (saved.error) return json({ error: saved.error.message }, 400);
-        affected_item_ids = saved.affected_item_ids;
-        affected_library_ids = saved.affected_library_ids;
-      }
-      return json({ applied, affected_item_ids, affected_library_ids });
+      const changes = blankOnly(effectiveItem, body.candidate);
+      if (!Object.keys(changes).length) return json({ applied: {}, affected_item_ids: [], affected_library_ids: [] });
+      const { error: saveError, ...saved } = await saveBlankEnrichment(client, effectiveItem, changes, cataloguePreview, legacyOnly);
+      return saveError ? json({ error: 'Item details could not be saved. Try again.' }, 503) : json(saved);
     }
     const limited = await enforceRateLimit(client, 'details-search');
     if (limited) return limited;

@@ -55,7 +55,7 @@ export function applyPropagatedMediaUpdate(snapshot, {
   updatedItem = null,
   affectedItemIds = null,
   canonicalTitleId = null,
-  descriptiveChanges = null,
+  descriptiveChanges = {},
   entryChanges = null,
 } = {}) {
   if (!snapshot || !Array.isArray(snapshot.media)) return snapshot;
@@ -66,11 +66,7 @@ export function applyPropagatedMediaUpdate(snapshot, {
     ? new Set(affectedItemIds)
     : null;
 
-  const sharedDescriptive = descriptiveChanges
-    ? { ...descriptiveChanges }
-    : updatedItem
-      ? splitMediaChanges(updatedItem).descriptive
-      : {};
+  const sharedDescriptive = descriptiveChanges;
 
   const targetEntry = entryChanges ? { ...entryChanges } : {};
   const timestamp = updatedItem?.updated_at ?? entryChanges?.updated_at ?? descriptiveChanges?.updated_at;
@@ -100,7 +96,7 @@ export function applyPropagatedMediaUpdate(snapshot, {
       };
     }
 
-    if (!hasSharedDescriptive) return item;
+    if (!hasSharedDescriptive || item.contributorId || targetItem?.contributorId) return item;
 
     const isSibling = explicitSiblings
       ? explicitSiblings.has(item.database_id)

@@ -24,6 +24,7 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
   let removedLibrary = false;
   let owner = 'caller';
   let contributor = false;
+  let effectiveUnavailable = false;
   const requests: string[] = [];
 
   try {
@@ -52,7 +53,8 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
           contributor_id: contributor ? 'caller' : null, contributed_to_shelf_id: contributor ? 'shared-shelf' : null,
         });
       }
-      if (path === '/rest/v1/rpc/load_effective_media_items') return body([]);
+      if (path === '/rest/v1/rpc/load_effective_media_items') return effectiveUnavailable
+        ? body({ code: '57014', message: 'Timed out' }, 503) : body([{ id: 'item' }]);
       if (path === '/rest/v1/rpc/claim_enrichment_request') return body({ allowed: true });
       if (path === '/rest/v1/rpc/shelf_collaboration_is_active' ||
         path === '/rest/v1/rpc/collaborative_media_membership_is_valid') return body(contributor);
@@ -104,6 +106,16 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
       assert(!requests.some((path) => path.includes('/rpc/') || path.includes('/search/')));
 
       owner = 'caller';
+      effectiveUnavailable = true;
+      requests.length = 0;
+      assert.equal((await send(routes[3])).status, 500);
+      assert(!requests.some((path) => path.includes('save_') || path.includes('/search/')));
+      effectiveUnavailable = false;
+      if (index === 1) {
+        requests.length = 0;
+        assert.equal((await send({ media_item_id: 'item', choose_url: 'http://example.invalid/poster.jpg' })).status, 400);
+        assert(!requests.some((path) => path.includes('save_')));
+      }
       requests.length = 0;
       assert.equal((await send(routes[2])).status, 200);
       assert(requests.some((path) => path.includes('/search/')));
