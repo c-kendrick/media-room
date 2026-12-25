@@ -143,31 +143,24 @@ export function setMediaLoveBatch(accessToken, changes, identityPreview = false)
   });
 }
 
-export function applyReactionToSnapshot(snapshot, targetItem, kind, enabled, person) {
+export function applyReactionToSnapshot(snapshot, targetItem, kind, enabled, person, identityEnabled = true) {
   const field = kind === 'like' ? 'likes' : 'priorities';
-  const targetCanonical = targetItem?.canonical_title_id || null;
-  const targetIdentity = mediaReactionIdentity(targetItem);
-  const canonicalKey = targetCanonical ? `canonical:${targetCanonical}` : null;
+  const keyFor = identityEnabled ? canonicalReactionWorkKey : mediaReactionIdentity;
+  const reactionKey = keyFor(targetItem);
   let reactionsByWork = snapshot.reactionsByWork;
   if (reactionsByWork) {
-    const nextByWork = { ...reactionsByWork };
-    for (const key of [targetIdentity, ...(canonicalKey ? [canonicalKey] : [])]) {
-      const currentWork = nextByWork[key] || { like: [], priority: [] };
-      const updatedWorkPeople = enabled
-        ? [...(currentWork[kind] || []).filter((entry) => entry.id !== person.id), person]
-        : (currentWork[kind] || []).filter((entry) => entry.id !== person.id);
-      nextByWork[key] = { ...currentWork, [kind]: updatedWorkPeople };
-    }
-    reactionsByWork = nextByWork;
+    const currentWork = reactionsByWork[reactionKey] || { like: [], priority: [] };
+    const currentPeople = (currentWork[kind] || []).filter((entry) => entry.id !== person.id);
+    reactionsByWork = {
+      ...reactionsByWork,
+      [reactionKey]: { ...currentWork, [kind]: enabled ? [...currentPeople, person] : currentPeople },
+    };
   }
   return {
     ...snapshot,
     ...(reactionsByWork ? { reactionsByWork } : {}),
     media: snapshot.media.map((item) => {
-      const matches = targetCanonical && item.canonical_title_id
-        ? item.canonical_title_id === targetCanonical
-        : mediaReactionIdentity(item) === targetIdentity;
-      if (!matches) return item;
+      if (keyFor(item) !== reactionKey) return item;
       const people = (item[field] || []).filter((entry) => entry.id !== person.id);
       const updatedPeople = enabled ? [...people, person] : people;
       if (kind !== 'priority' || !Array.isArray(item.watchDemand)) {

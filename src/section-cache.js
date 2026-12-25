@@ -1,6 +1,6 @@
 const DATABASE_NAME = 'media-room-cache';
 const STORE_NAME = 'sections';
-export const SECTION_CACHE_VERSION = 9;
+export const SECTION_CACHE_VERSION = 10;
 export const SECTION_CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
 const SECTION_TYPES = {
@@ -41,6 +41,7 @@ export function sectionSnapshot(snapshot, section) {
     ...snapshot,
     loadedSections: [section],
     detailedSections: [],
+    detailedLibraries: [],
     mediaShelves: (snapshot.mediaShelves || []).filter((shelf) => shelf.section === section),
     media: (snapshot.media || []).filter((item) => SECTION_TYPES[section].has(item.type)).map((item) => {
       const { notes, director, description, genres, runtime, details_loaded, ...card } = item;
@@ -62,6 +63,7 @@ export function librarySnapshot(snapshot, libraryId) {
     selectedLibrary: (snapshot.libraries || []).find((library) => library.id === libraryId) || snapshot.selectedLibrary,
     loadedLibraries: [libraryId],
     detailedSections: [],
+    detailedLibraries: [],
     mediaShelves: (snapshot.mediaShelves || []).filter((shelf) => shelf.library_id === libraryId),
     media: (snapshot.media || []).filter((item) => item.library_id === libraryId || item.lists?.some((id) => shelfIds.has(id))).map((item) => {
       const { notes, director, description, genres, runtime, details_loaded, ...card } = item;
@@ -74,11 +76,12 @@ function openDatabase() {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, SECTION_CACHE_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const database = request.result;
       const store = database.objectStoreNames.contains(STORE_NAME)
         ? request.transaction.objectStore(STORE_NAME)
         : database.createObjectStore(STORE_NAME, { keyPath: 'key' });
+      if (event.oldVersion > 0) store.clear();
       if (!store.indexNames.contains('accountScope')) store.createIndex('accountScope', 'accountScope');
       if (!store.indexNames.contains('collectionId')) store.createIndex('collectionId', 'collectionId');
     };
@@ -87,7 +90,15 @@ function openDatabase() {
   });
 }
 
-async function withStore(mode, operation) {
+let pendingCacheWrite = Promise.resolve();
+
+function withStore(mode, operation) {
+  const task = pendingCacheWrite.then(() => runStoreOperation(mode, operation));
+  if (mode === 'readwrite') pendingCacheWrite = task.catch(() => null);
+  return task;
+}
+
+async function runStoreOperation(mode, operation) {
   const database = await openDatabase();
   if (!database) return null;
   try {
@@ -110,17 +121,14 @@ export async function readCachedSection(options) {
   const entry = await withStore('readonly', (store) => store.get(key)).catch(() => null);
   if (!entry || entry.version !== SECTION_CACHE_VERSION) return null;
   const age = Date.now() - Number(entry.cachedAt || 0);
-  if (age > SECTION_CACHE_MAX_AGE) {
-    void deleteCachedSection(options);
-    return null;
-  }
+  if (age > SECTION_CACHE_MAX_AGE) return null;
   return { snapshot: entry.snapshot, cachedAt: entry.cachedAt, stale: age > 5 * 60 * 1000 };
 }
 
-export async function writeCachedSection(options, snapshot) {
+function cacheEntry(options, snapshot) {
   const compact = options.libraryId ? librarySnapshot(snapshot, options.libraryId) : sectionSnapshot(snapshot, options.section);
-  if (!compact) return false;
-  const entry = {
+  if (!compact) return null;
+  return {
     key: cacheKey(options),
     version: SECTION_CACHE_VERSION,
     accountScope: options.accountScope || 'public',
@@ -131,25 +139,30 @@ export async function writeCachedSection(options, snapshot) {
     cachedAt: Date.now(),
     snapshot: compact,
   };
+}
+
+export async function writeCachedSection(options, snapshot) {
+  const entry = cacheEntry(options, snapshot);
+  if (!entry) return false;
   await withStore('readwrite', (store) => store.put(entry)).catch(() => null);
   return true;
 }
 
-export async function writeCachedSnapshot({ accountScope = 'public', scope = 'collection' } = {}, snapshot) {
+function snapshotEntries(options, snapshot) {
+  if (!canPersistSnapshot(snapshot)) return [];
+  const scope = { ...options, collectionId: snapshot.collectionId };
+  return [
+    ...(snapshot.loadedLibraries || []).map((libraryId) => cacheEntry({ ...scope, libraryId }, snapshot)),
+    ...(snapshot.loadedSections || []).map((section) => cacheEntry({ ...scope, section }, snapshot)),
+  ].filter(Boolean);
+}
+
+export async function writeCachedSnapshot(options = {}, snapshot) {
   if (!canPersistSnapshot(snapshot)) return false;
-  const libraryWrites = (snapshot.loadedLibraries || []).map((libraryId) => writeCachedSection({
-    accountScope,
-    collectionId: snapshot.collectionId,
-    libraryId,
-    scope,
-  }, snapshot));
-  const sectionWrites = (snapshot.loadedSections || []).map((section) => writeCachedSection({
-    accountScope,
-    collectionId: snapshot.collectionId,
-    section,
-    scope,
-  }, snapshot));
-  await Promise.all([...libraryWrites, ...sectionWrites]);
+  const entries = snapshotEntries(options, snapshot);
+  await withStore('readwrite', (store) => {
+    for (const entry of entries) store.put(entry);
+  }).catch(() => null);
   return true;
 }
 
@@ -157,15 +170,22 @@ export async function deleteCachedSection(options) {
   await withStore('readwrite', (store) => store.delete(cacheKey(options))).catch(() => null);
 }
 
-export async function clearCachedAccount(accountScope) {
+export function clearCachedAccount(accountScope) {
+  return replaceCachedAccountSnapshot({ accountScope });
+}
+
+export async function replaceCachedAccountSnapshot(options, snapshot) {
+  const entries = snapshotEntries(options, snapshot);
   await withStore('readwrite', (store) => {
-    const request = store.index('accountScope').openCursor(IDBKeyRange.only(accountScope));
+    const request = store.index('accountScope').openCursor(IDBKeyRange.only(options.accountScope));
     request.onsuccess = () => {
       const cursor = request.result;
-      if (!cursor) return;
-      cursor.delete();
-      cursor.continue();
+      if (cursor) {
+        cursor.delete();
+        cursor.continue();
+      } else {
+        for (const entry of entries) store.put(entry);
+      }
     };
-    return request;
   }).catch(() => null);
 }

@@ -1,4 +1,6 @@
-# Gemini handoff for the canonical titles rollout
+# Historical Gemini handoff for the canonical titles rollout
+
+> This handoff records the work before PR #260. See the [assessment results](canonical-title-assessment-results.md) and [rollout issue](https://github.com/c-kendrick/media-room/issues/248) for current work.
 
 Work in `c-kendrick/media-room`. Read [AGENTS.md](../../AGENTS.md), the [canonical titles ADR](canonical-title-foundation.md), the [dependency inventory](canonical-title-dependencies.md), and [issue #248](https://github.com/c-kendrick/media-room/issues/248). Use this branch as a reference. Start a fresh implementation branch from current `origin/main` and open a new draft PR for Kit to review and merge manually.
 

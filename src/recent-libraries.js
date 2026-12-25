@@ -35,11 +35,11 @@ export function updateRecentLibraryIds(existingIds, libraryId, limit = RECENT_LI
   return normalizeRecentLibraryIds([id, ...(Array.isArray(existingIds) ? existingIds : [])], limit);
 }
 
-export function readRecentLibraryIds(userId, collectionId, storage = globalThis.window?.localStorage) {
+export function readRecentLibraryIds(userId, collectionId, storage) {
   const key = recentLibrariesKey(userId, collectionId);
-  if (!key || !storage) return [];
+  if (!key) return [];
   try {
-    const raw = storage.getItem(key);
+    const raw = (storage === undefined ? globalThis.window?.localStorage : storage)?.getItem(key);
     if (!raw) return [];
     return normalizeRecentLibraryIds(JSON.parse(raw));
   } catch {
@@ -47,18 +47,16 @@ export function readRecentLibraryIds(userId, collectionId, storage = globalThis.
   }
 }
 
-export function recordRecentLibrary(userId, collectionId, libraryId, storage = globalThis.window?.localStorage) {
+export function recordRecentLibrary(userId, collectionId, libraryId, storage) {
   const key = recentLibrariesKey(userId, collectionId);
   const existing = readRecentLibraryIds(userId, collectionId, storage);
   const id = typeof libraryId === 'string' ? libraryId.trim() : '';
   if (!key || !id) return existing;
   const next = updateRecentLibraryIds(existing, id);
-  if (storage) {
-    try {
-      storage.setItem(key, JSON.stringify(next));
-    } catch {
-      // Storage can be unavailable in strict privacy modes; navigation must still work.
-    }
+  try {
+    (storage === undefined ? globalThis.window?.localStorage : storage)?.setItem(key, JSON.stringify(next));
+  } catch {
+    // Storage can be unavailable in strict privacy modes; navigation must still work.
   }
   return next;
 }

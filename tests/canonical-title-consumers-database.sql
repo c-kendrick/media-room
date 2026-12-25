@@ -1022,4 +1022,87 @@ end;
 $$;
 reset role;
 
+-- Secondary checks use the same canonical-live fixtures.
+do $$
+declare
+  test_item public.media_items%rowtype;
+begin
+  if media_catalogue.valid_title_details('{"runtime":2147483648}')
+    or media_catalogue.valid_title_details('{"genres":["Drama",null]}')
+    or not media_catalogue.valid_title_details('{"runtime":2147483647,"genres":["Drama"]}') then
+    raise exception 'Canonical validation did not enforce runtime storage and genre types';
+  end if;
+  select * into test_item from public.media_items where id = pg_temp.cid(101);
+  test_item.director := 'Alex Rivera, Robin Chen';
+  if not media_catalogue.item_matches_canonical_corroboration(
+      test_item, '{"title":"Northern Lantern","year":2019,"director":"Robin Chen, Alex Rivera"}')
+    or media_catalogue.item_matches_canonical_corroboration(
+      test_item, '{"title":"Northern Lantern","year":2019,"director":"Jamie Yang, Alex Rivera"}') then
+    raise exception 'Director list corroboration accepted a different person or rejected a reordered list';
+  end if;
+end;
+$$;
+select media_catalogue.register_verified_title(
+  'film', 'tmdb', '660012', '{"title":"100% Cabin","year":2024}', 'Synthetic wildcard search fixture'
+);
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.cid(1)::text, true);
+do $$
+declare
+  first_save jsonb;
+  repeat_save jsonb;
+  results jsonb;
+  backup jsonb;
+  dest uuid := (select id from public.collections where owner_id = pg_temp.cid(1));
+begin
+  results := public.search_canonical_titles('%', array['film'::public.media_type]);
+  if jsonb_array_length(results) <> 1 or results->0->'defaults'->>'title' <> '100% Cabin'
+    or public.search_canonical_titles('_') <> '[]'::jsonb
+    or public.search_canonical_titles(chr(92)) <> '[]'::jsonb then
+    raise exception 'Canonical search did not treat wildcard characters literally';
+  end if;
+  first_save := public.save_enrichment_if_blank(pg_temp.cid(105), '{"poster_url":"https://example.invalid/first.jpg"}');
+  repeat_save := public.save_enrichment_if_blank(pg_temp.cid(105), '{"poster_url":"https://example.invalid/second.jpg"}');
+  if first_save->'applied' <> '{"poster_url":"https://example.invalid/first.jpg"}'::jsonb
+    or repeat_save->'applied' <> '{}'::jsonb
+    or (public.load_effective_media_details(pg_temp.cid(105))->>'poster_url') <> 'https://example.invalid/first.jpg' then
+    raise exception 'Blank-only enrichment overwrote existing artwork or lost the accepted change';
+  end if;
+
+  backup := public.import_collection_backup(dest, jsonb_build_object(
+    'format', 'media-room/v1', 'collection', jsonb_build_object('id', dest),
+    'libraries', '[{"id":"bk-unrated","name":"Backup Unrated","type":"screen","position":2000}]'::jsonb,
+    'shelves', '[]'::jsonb,
+    'media', '[
+      {"item_id":"bk-null-a","library_id":"bk-unrated","type":"film","title":"100% Cabin","year":2024,"external_ids":{"tmdb":"660012"},"star_rating":null},
+      {"item_id":"bk-null-b","library_id":"bk-unrated","type":"film","title":"100% Cabin","year":2024,"external_ids":{"tmdb":"660012"},"star_rating":null}
+    ]'::jsonb
+  ), false);
+  if (backup->>'ok')::boolean is not true then
+    raise exception 'Unrated backup fixture failed: %', backup;
+  end if;
+end;
+$$;
+reset role;
+do $$
+begin
+  if exists (
+    select 1 from media_catalogue.reconciliation_conflicts rc
+    join public.media_items m on m.id = rc.item_id
+    where m.legacy_id in ('bk-null-a', 'bk-null-b') and rc.kind = 'rating_disagreement'
+  ) then
+    raise exception 'Two unrated backup entries produced a false disagreement';
+  end if;
+  if not exists (
+    select 1 from public.media_activity_events e
+    join media_catalogue.activity_event_titles t on t.event_id = e.id
+    where e.actor_id = pg_temp.cid(2) and e.activity_type = 'priority_removed'
+      and t.title_id = (select film_id from p3_titles)
+  ) then
+    raise exception 'Clearing a Priority Stamp did not record linked activity';
+  end if;
+end;
+$$;
+
 rollback;

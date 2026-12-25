@@ -68,9 +68,17 @@ async function selectEffectiveMediaItems(mediaIds, fallbackParams, { fresh, acce
   return selectMediaItems(fallbackParams, { fresh, accessToken, signal });
 }
 
-export function mapSnapshot(collection, shelves, mediaItems, memberships, interests = [], publicProfiles = [], reactions = [], loadedSections = null, libraries = [], selectedLibrary = null) {
+export function mapSnapshot(collection, shelves, mediaItems, memberships, interests = [], publicProfiles = [], reactions = [], loadedSections = null, libraries = [], selectedLibrary = null, legacyReactionIdentity = false) {
   const membershipsByItem = new Map();
   const profileById = new Map(publicProfiles.map((profile) => [profile.id, profile]));
+  const interestsByItem = new Map();
+  for (const { media_item_id, user_id } of interests) {
+    const person = profileById.get(user_id);
+    if (!person) continue;
+    const people = interestsByItem.get(media_item_id) || [];
+    people.push(person);
+    interestsByItem.set(media_item_id, people);
+  }
   const reactionsByWork = new Map();
 
   for (const membership of memberships) {
@@ -136,7 +144,9 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
     loadedSections: loadedSections || ['screen', 'book', 'game'],
     media: mediaItems.map((item) => {
       const membership = membershipsByItem.get(item.id) || [];
-      const workReactions = reactionsByWork.get(canonicalReactionWorkKey(item)) || { like: [], priority: [] };
+      const workReactions = reactionsByWork.get(canonicalReactionWorkKey(item))
+        || (legacyReactionIdentity && reactionsByWork.get(mediaReactionIdentity(item)))
+        || { like: [], priority: [] };
       return {
         item_id: item.legacy_id || item.id,
         database_id: item.id,
@@ -171,7 +181,7 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
         list_positions: Object.fromEntries(membership.map((entry) => [entry.shelf_id, entry.position])),
         external_ids: item.external_ids,
         ...(item.canonical_title_id ? { canonical_title_id: item.canonical_title_id } : {}),
-        interests: interests.filter((entry) => entry.media_item_id === item.id).map((entry) => publicProfiles.find((profile) => profile.id === entry.user_id)).filter(Boolean),
+        interests: interestsByItem.get(item.id) || [],
         likes: workReactions.like,
         priorities: workReactions.priority,
       };
@@ -548,7 +558,7 @@ function mapLibraryPayload(collection, payload, libraries, chosenLibrary, sectio
     payload.shelves || [], payload.media || payload.mediaItems || [], payload.memberships || [],
     payload.interests || [], payload.profiles || payload.publicProfiles || [], payload.reactions || [],
     selectedLibrary ? [selectedLibrary.type] : [section],
-    payload.libraries || libraries, selectedLibrary,
+    payload.libraries || libraries, selectedLibrary, payload.legacy_reaction_identity === true,
   );
 }
 
@@ -597,6 +607,7 @@ export async function loadCollectionFromSupabase({ collectionId, libraryId = nul
       }, { fresh, accessToken });
       if (payload?.libraries) libraries = payload.libraries.map(normalizeLibrary);
     } catch (error) {
+      if (error?.code !== 'PGRST202') throw error;
       if (import.meta.env.DEV) console.warn('[Media Room] load_collection_library RPC failed; using the slower direct fallback.', error);
       payload = await loadLibraryDirect(collection, chosenLibrary, { fresh, accessToken, cataloguePreview, identityPreview });
     }
@@ -609,6 +620,7 @@ export async function loadCollectionFromSupabase({ collectionId, libraryId = nul
         ...(identityPreview ? { identity_preview: true } : {}),
       }, { fresh, accessToken });
     } catch (error) {
+      if (error?.code !== 'PGRST202') throw error;
       if (import.meta.env.DEV) console.warn('[Media Room] load_collection_section RPC failed; using the slower direct fallback.', error);
       payload = await loadSectionDirect(collection, section, { fresh, accessToken });
     }

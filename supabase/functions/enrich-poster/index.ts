@@ -2,11 +2,15 @@
 // Protected secrets: TMDB_API_KEY, GOOGLE_BOOKS_API_KEY, STEAMGRIDDB_API_KEY
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { enrichmentDraft } from '../_shared/enrichment-draft.ts';
+import { loadEnrichmentItems, saveBlankEnrichment } from '../_shared/enrichment-store.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type' };
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(value), { status, headers: { ...cors, 'Content-Type': 'application/json', ...headers } });
 const normalized = (value: unknown) => String(value || '').trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const yearFrom = (value: unknown) => Number(String(value || '').slice(0, 4)) || null;
+const yearFrom = (value: unknown) => {
+  const year = String(value || '').slice(0, 4);
+  return /^[1-9][0-9]{3}$/.test(year) ? Number(year) : null;
+};
 
 type MediaItem = { id: string; collection_id: string; type: 'film' | 'television' | 'book' | 'game'; title: string; year: number | null; poster_url?: string | null; contributor_id?: string | null; contributed_to_shelf_id?: string | null };
 type ProviderItem = Pick<MediaItem, 'type' | 'title' | 'year'>;
@@ -37,7 +41,7 @@ async function canEnrichMediaItem(client: SupabaseClient, item: MediaItem, userI
 async function tmdbSearch(key: string, endpoint: TmdbEndpoint, title: string, year?: number | null): Promise<TmdbMatch[]> {
   const yearName = endpoint === 'tv' ? 'first_air_date_year' : 'primary_release_year';
   const yearQuery = year ? `&${yearName}=${year}` : '';
-  const response = await fetch(`https://api.themoviedb.org/3/search/${endpoint}?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(title)}${yearQuery}`);
+  const response = await fetch(`https://api.themoviedb.org/3/search/${endpoint}?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(title)}${yearQuery}`, { signal: AbortSignal.timeout(6_000) });
   if (!response.ok) throw new Error('TMDB search failed');
   return (await response.json()).results || [];
 }
@@ -62,7 +66,7 @@ async function tmdbCandidates(item: ProviderItem, query?: string): Promise<Candi
 async function googleBookCandidates(item: ProviderItem, query?: string): Promise<Candidate[]> {
   const key = Deno.env.get('GOOGLE_BOOKS_API_KEY');
   if (!key) return [];
-  const response = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`intitle:${query || item.title}`)}&maxResults=20&printType=books&key=${encodeURIComponent(key)}`);
+  const response = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`intitle:${query || item.title}`)}&maxResults=20&printType=books&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(6_000) });
   if (!response.ok) throw new Error('Google Books search failed');
   return ((await response.json()).items || []).flatMap((result: { id: string; volumeInfo?: { title?: string; publishedDate?: string; imageLinks?: { thumbnail?: string } } }) => {
     const cover = result.volumeInfo?.imageLinks?.thumbnail;
@@ -72,6 +76,7 @@ async function googleBookCandidates(item: ProviderItem, query?: string): Promise
 
 async function openLibraryCandidates(item: ProviderItem, query?: string): Promise<Candidate[]> {
   const response = await fetch(`https://openlibrary.org/search.json?title=${encodeURIComponent(query || item.title)}&limit=20&fields=key,title,first_publish_year,cover_i`, {
+    signal: AbortSignal.timeout(6_000),
     headers: { 'User-Agent': "Kit's Media Room/1.0 (https://github.com/c-kendrick/media-room)" },
   });
   if (!response.ok) throw new Error('Open Library search failed');
@@ -91,11 +96,11 @@ async function steamGridCandidates(item: ProviderItem, query?: string): Promise<
   const key = Deno.env.get('STEAMGRIDDB_API_KEY');
   if (!key) throw new Error('STEAMGRIDDB_API_KEY is not configured');
   const headers = { Authorization: `Bearer ${key}` };
-  const search = await fetch(`https://www.steamgriddb.com/api/v2/search/autocomplete/${encodeURIComponent(query || item.title)}`, { headers });
+  const search = await fetch(`https://www.steamgriddb.com/api/v2/search/autocomplete/${encodeURIComponent(query || item.title)}`, { headers, signal: AbortSignal.timeout(6_000) });
   if (!search.ok) throw new Error('SteamGridDB search failed');
   const games = ((await search.json()).data || []).filter((game: { name?: string }) => normalized(game.name) === normalized(query || item.title));
   if (games.length !== 1) return [];
-  const grids = await fetch(`https://www.steamgriddb.com/api/v2/grids/game/${games[0].id}?dimensions=600x900,342x482,660x930&types=static&nsfw=false&humor=false&epilepsy=false`, { headers });
+  const grids = await fetch(`https://www.steamgriddb.com/api/v2/grids/game/${games[0].id}?dimensions=600x900,342x482,660x930&types=static&nsfw=false&humor=false&epilepsy=false`, { headers, signal: AbortSignal.timeout(6_000) });
   if (!grids.ok) throw new Error('SteamGridDB artwork search failed');
   return ((await grids.json()).data || []).sort((a: { score?: number }, b: { score?: number }) => (b.score || 0) - (a.score || 0)).slice(0, 8).map((grid: { id: number; url: string }) => ({
     id: grid.id, title: games[0].name, year: null, poster_url: grid.url, provider: 'steamgriddb',
@@ -118,47 +123,27 @@ async function confidentPoster(item: MediaItem) {
   return uniqueUrls.length === 1 ? uniqueUrls[0] : null;
 }
 
-async function overlayEffectivePosters(client: SupabaseClient, items: MediaItem[], cataloguePreview: boolean): Promise<MediaItem[]> {
-  if (!items.length) return items;
-  const { data, error } = await client.rpc('load_effective_media_items', {
-    target_media_item_ids: items.map((item) => item.id),
-    catalogue_preview: cataloguePreview,
-  });
-  if (error) {
-    if (error.code === 'PGRST202') return items;
-    console.warn('Could not read effective poster metadata; using raw entry rows.', error.code);
-    return items;
-  }
-  if (!Array.isArray(data)) return items;
-  const byId = new Map(data.map((row: MediaItem) => [row.id, row]));
-  return items.map((item) => byId.has(item.id) ? { ...item, ...byId.get(item.id) } : item);
-}
-
-async function saveEnrichedPoster(client: SupabaseClient, itemId: string, posterUrl: string, cataloguePreview: boolean, onlyIfBlank = false) {
-  if (onlyIfBlank) {
-    const [effective] = await overlayEffectivePosters(client, [{ id: itemId } as MediaItem], cataloguePreview);
-    if (effective?.poster_url) return { error: null, updated: false, affected_item_ids: [], affected_library_ids: [] };
+async function saveChosenPoster(client: SupabaseClient, itemId: string, posterUrl: string, cataloguePreview: boolean, legacyOnly: boolean) {
+  const changes = { poster_url: posterUrl };
+  if (legacyOnly) {
+    const { data, error } = await client.from('media_items').update(changes).eq('id', itemId)
+      .is('deleted_at', null).select('id').maybeSingle();
+    return { error, affected_item_ids: data ? [itemId] : [], affected_library_ids: [] };
   }
   const { data, error } = await client.rpc('save_media_item_details', {
-    target_media_item_id: itemId,
-    changes: { poster_url: posterUrl },
-    catalogue_preview: cataloguePreview,
+    target_media_item_id: itemId, changes, catalogue_preview: cataloguePreview,
   });
-  if (!error) {
-    return {
-      error: null,
-      updated: true,
-      affected_item_ids: Array.isArray(data?.affected_item_ids) ? data.affected_item_ids : [itemId],
-      affected_library_ids: Array.isArray(data?.affected_library_ids) ? data.affected_library_ids : [],
-    };
+  return { error, affected_item_ids: data?.affected_item_ids || [], affected_library_ids: data?.affected_library_ids || [] };
+}
+
+function isSafePosterUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password;
+  } catch {
+    return false;
   }
-  if (error.code !== 'PGRST202') return { error, updated: false, affected_item_ids: [], affected_library_ids: [] };
-  if (onlyIfBlank) {
-    const { data: updated, error: updateError } = await client.from('media_items').update({ poster_url: posterUrl }).eq('id', itemId).or('poster_url.is.null,poster_url.eq.').select('id');
-    return { error: updateError, updated: Boolean(!updateError && updated?.length), affected_item_ids: updated?.length ? [itemId] : [], affected_library_ids: [] };
-  }
-  const { error: updateError } = await client.from('media_items').update({ poster_url: posterUrl }).eq('id', itemId);
-  return { error: updateError, updated: !updateError, affected_item_ids: updateError ? [] : [itemId], affected_library_ids: [] };
 }
 
 Deno.serve(async (request) => {
@@ -188,13 +173,13 @@ Deno.serve(async (request) => {
       if (!body.collection_id || !['screen', 'book', 'game'].includes(body.enrich_section)) return json({ error: 'Choose a valid collection section.' }, 400);
       const { data: collection } = await client.from('collections').select('id,owner_id').eq('id', body.collection_id).single();
       if (!collection || (collection.owner_id !== user.id && !isAdmin)) return json({ error: 'Only the collection owner or an administrator can enrich posters.' }, 403);
-      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,poster_url,libraries!inner(deleted_at)').eq('collection_id', collection.id).is('deleted_at', null).is('libraries.deleted_at', null);
+      const types = body.enrich_section === 'screen' ? ['film', 'television'] : [body.enrich_section];
+      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,poster_url,libraries!inner(deleted_at)').eq('collection_id', collection.id).in('type', types).is('deleted_at', null).is('libraries.deleted_at', null);
       if (body.library_id) itemQuery = itemQuery.eq('library_id', body.library_id);
       const { data: collectionItems, error: itemsError } = await itemQuery;
       if (itemsError) return json({ error: itemsError.message }, 400);
-      const sectionTypes = body.enrich_section === 'screen' ? ['film', 'television'] : [body.enrich_section];
-      const effectiveItems = await overlayEffectivePosters(client, (collectionItems || []) as MediaItem[], cataloguePreview);
-      const targets = effectiveItems.filter((item: MediaItem) => !item.poster_url && sectionTypes.includes(item.type)).slice(0, 50);
+      const { items: effectiveItems, legacyOnly } = await loadEnrichmentItems(client, (collectionItems || []) as MediaItem[], cataloguePreview);
+      const targets = effectiveItems.filter((item) => !item.poster_url).slice(0, 50);
       if (targets.length) {
         const limited = await enforceRateLimit(client, 'poster-batch');
         if (limited) return limited;
@@ -210,22 +195,25 @@ Deno.serve(async (request) => {
         }));
         for (const { item, candidate } of matches) {
           if (!candidate) continue;
-          const saved = await saveEnrichedPoster(client, item.id, candidate.poster_url, cataloguePreview, true);
-          if (!saved.error && saved.updated) enriched += 1;
+          const saved = await saveBlankEnrichment(client, item, { poster_url: candidate.poster_url }, cataloguePreview, legacyOnly);
+          if (saved.error) warnings.add('Some posters could not be saved.');
+          else if (Object.keys(saved.applied).length) enriched += 1;
         }
       }
       return json({ enriched, reviewed: targets.length, unmatched: targets.length - enriched, warnings: [...warnings] });
     }
 
     const { media_item_id, query, choose_url } = body;
-    const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,contributor_id,contributed_to_shelf_id,libraries!inner(deleted_at)').is('libraries.deleted_at', null).is('deleted_at', null).eq('id', media_item_id).single();
+    const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,poster_url,contributor_id,contributed_to_shelf_id,libraries!inner(deleted_at)').is('libraries.deleted_at', null).is('deleted_at', null).eq('id', media_item_id).single();
     if (error || !item) return json({ error: 'Media item was not found.' }, 404);
     if (!await canEnrichMediaItem(client, item, user.id, isAdmin)) return json({ error: 'Only the collection owner, an administrator, or the active collaborator who added this item can enrich its poster.' }, 403);
-    const [effectiveItem] = await overlayEffectivePosters(client, [item as MediaItem], cataloguePreview);
-    if (choose_url) {
-      const saved = await saveEnrichedPoster(client, effectiveItem.id, choose_url, cataloguePreview, false);
+    const { items: [effectiveItem], legacyOnly } = await loadEnrichmentItems(client, [item as MediaItem], cataloguePreview);
+    if (!effectiveItem) return json({ error: 'Media item was not found.' }, 404);
+    if (choose_url !== undefined) {
+      if (!isSafePosterUrl(choose_url)) return json({ error: 'Choose a valid HTTPS poster URL.' }, 400);
+      const saved = await saveChosenPoster(client, effectiveItem.id, choose_url, cataloguePreview, legacyOnly);
       return saved.error
-        ? json({ error: saved.error.message }, 400)
+        ? json({ error: 'Poster could not be saved. Try again.' }, 503)
         : json({ poster_url: choose_url, source: 'chosen', affected_item_ids: saved.affected_item_ids, affected_library_ids: saved.affected_library_ids });
     }
     const limited = await enforceRateLimit(client, 'poster-search');
