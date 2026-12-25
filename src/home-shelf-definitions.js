@@ -20,6 +20,7 @@ const seasonal = [
   ['pride', 'Pride Month', 'Pride on Screen', '06-01/06-30', '✷', '#d6899d', 'k:lgbt|lgbtq|lgbtq+|gay theme|lesbian relationship|transgender|bisexuality|queer'],
   ['environment', 'World Environment Day', 'The Natural World', '06-02/06-08', '♧', '#80a286', 'k:nature|wildlife|ecology|nature documentary|wildlife conservation'],
   ['us-independence', 'US Independence Day', 'The American Story', '07-01/07-07', '★', '#b28f9e', 'k:american revolution|american revolutionary war|founding fathers|american history'],
+  ['christmas-in-july', 'Australian Christmas stories, Christmas favourites and Australian film & TV', 'Christmas in July', '07-12/07-18', '✦', '#487061', ''],
   ['friendship', 'International Friendship Day', 'Better Together', '07-27/08-02', '∞', '#dd9978', 'k:friendship|found family|buddy|male friendship|female friendship'],
   ['youth', 'International Youth Day', 'Coming of Age', '08-09/08-15', '✸', '#e1a957', 'k:coming of age|adolescence|youth|teenager'],
   ['photography', 'World Photography Day', 'Through the Lens', '08-16/08-22', '◈', '#c7bdad', 'k:photography|photographer|photojournalist'],
@@ -93,12 +94,13 @@ const spotlights = [
   ['survival', 'Against All Odds', 'Stranded characters and survival against extreme odds', '▲', 't:film&k:survival|wilderness survival|stranded|survival in nature'],
 ];
 
-const major = new Set(['new-year', 'valentines', 'easter', 'april-fools', 'halloween']);
+const major = new Set(['new-year', 'valentines', 'easter', 'april-fools', 'christmas-in-july', 'halloween']);
 const spotlightColours = ['#cfa66d', '#a890bc', '#83aaa4', '#c88777', '#91a6c4'];
 export const SEASONAL_SHELVES = seasonal.map(([key, occasion, title, schedule, motif, colour, rules]) => ({
   id: 'seasonal-' + key, occasion, title, schedule, motif, colour, rules,
   tier: major.has(key) ? 'major' : 'incidental',
 }));
+export const CHRISTMAS_IN_JULY = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-christmas-in-july');
 export const CINEMA_SPOTLIGHTS = spotlights.map(([key, title, subtitle, motif, rules], index) => ({
   id: 'spotlight-' + key, title, subtitle: 'Cinema Spotlight · ' + subtitle,
   motif, colour: spotlightColours[index % spotlightColours.length], rules,

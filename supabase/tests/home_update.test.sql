@@ -186,6 +186,8 @@ begin
   assert not (public.get_home_features()->'permanent' ? 'easter_theme');
   assert public.get_home_features()->'live'->'april_fools_theme' = 'false'::jsonb;
   assert not (public.get_home_features()->'permanent' ? 'april_fools_theme');
+  assert public.get_home_features()->'live'->'christmas_in_july' = 'false'::jsonb;
+  assert not (public.get_home_features()->'permanent' ? 'christmas_in_july');
 end;
 $$;
 reset role;
@@ -220,6 +222,31 @@ begin
     exception when check_violation then null;
     end;
   end loop;
+
+  perform set_config('request.jwt.claim.sub', pg_temp.home_id('eddie')::text, true);
+  begin
+    perform public.set_feature_release('christmas_in_july', 'published');
+    raise exception 'A member could publish Christmas in July.';
+  exception when insufficient_privilege then null;
+  end;
+
+  perform set_config('request.jwt.claim.sub', pg_temp.home_id('admin')::text, true);
+  begin
+    perform public.set_feature_release('christmas_in_july', 'published');
+    raise exception 'Christmas in July could be published without its catalogue.';
+  exception when check_violation then null;
+  end;
+  perform public.set_feature_release('seasonal_spotlights', 'published');
+  assert public.set_feature_release('christmas_in_july', 'published')->'live'->'christmas_in_july' = 'true'::jsonb;
+  begin
+    perform public.set_feature_release('christmas_in_july', 'permanent');
+    raise exception 'Christmas in July could be made permanent without a permanent catalogue.';
+  exception when check_violation then null;
+  end;
+  assert public.set_feature_release('christmas_in_july', 'disabled')->'live'->'christmas_in_july' = 'false'::jsonb;
+  perform public.set_feature_release('seasonal_spotlights', 'permanent');
+  perform public.set_feature_release('christmas_in_july', 'published');
+  assert public.set_feature_release('christmas_in_july', 'permanent')->'permanent'->'christmas_in_july' = 'true'::jsonb;
 end;
 $$;
 reset role;

@@ -878,12 +878,13 @@ export default function App({ tv = false } = {}) {
       signal,
     }),
   });
+  const includeChristmasInJuly = homeFeatures.christmasInJulyShelf;
   const featuredShelves = useMemo(() => {
     if (!catalogue.rows) return undefined;
-    const scheduled = scheduledHomeShelves(homeDay);
+    const scheduled = scheduledHomeShelves(homeDay, { includeChristmasInJuly });
     if (eventInSeason(CHRISTMAS, homeDay)) scheduled.unshift(CHRISTMAS);
     return matchHomeShelves(scheduled, catalogue.rows, { viewerCollectionId });
-  }, [catalogue.rows, homeDay, viewerCollectionId]);
+  }, [catalogue.rows, homeDay, includeChristmasInJuly, viewerCollectionId]);
   const christmasItems = useMemo(() => (
     christmas.rows && !catalogue.rows
       ? attachViewerRatingsToSeasonalRows(christmas.rows, viewerChristmasRatings.rows || [], viewerCollectionId)
@@ -2681,19 +2682,21 @@ export default function App({ tv = false } = {}) {
     : null;
 
   const christmasRoom = homeFeatures.theme;
+  const christmasInJuly = homeFeatures.christmasInJulyTheme;
+  const christmasDecorations = christmasRoom || christmasInJuly;
 
   return (
     <div className={cls('app-shell media-only-shell public-media-shell', tv && 'tv-shell',
       !tv && navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell',
       christmasRoom && 'christmas-room', homeFeatures.newYearTheme && 'new-year-room',
       homeFeatures.valentineTheme && 'valentine-room', homeFeatures.easterTheme && 'easter-room',
-      homeFeatures.aprilFoolsTheme && 'april-fools-room')}>
+      homeFeatures.aprilFoolsTheme && 'april-fools-room', christmasInJuly && 'christmas-in-july-room')}>
       <div className="paper-texture" />
       {christmasRoom && !tv && <div className="christmas-snow" aria-hidden="true" />}
       {tv ? <Suspense fallback={<InitialLoadingScreen stage="brand" />}>
         <TvRoom
           data={viewData} accountScope={accountScope} account={account}
-          homeNavLabel={homeNavLabel} clubPageTitle={showClubHome ? clubPageTitle : null} christmasRoom={christmasRoom}
+          homeNavLabel={homeNavLabel} clubPageTitle={showClubHome ? clubPageTitle : null} christmasDecorations={christmasDecorations}
           collections={displayedCollections} collectionId={collectionId || data.collectionId} mainWatchlistId={MAIN_WATCHLIST_ID}
           clubs={memberClubs} selectedClubId={clubId} onSelectClub={chooseMainWatchlist}
           loading={collectionLoading || homeLoading || tvLibraryState?.status === 'loading'} error={tvLibraryState?.error || error}
@@ -2718,7 +2721,7 @@ export default function App({ tv = false } = {}) {
       </Suspense> : <>
       <aside className={cls('sidebar', mobileNav && 'open')}>
         <button className="brand" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-          <span className="brand-mark">KM{christmasRoom && <ChristmasHat />}</span>
+          <span className="brand-mark">KM{christmasDecorations && <ChristmasHat />}</span>
           <span><strong>Kit’s Media<br />Room</strong></span>
         </button>
         {!sharedMode && <nav>
@@ -2794,7 +2797,7 @@ export default function App({ tv = false } = {}) {
 
       <div className="workspace">
         <header className="topbar">
-          {christmasRoom && <ChristmasLights />}
+          {christmasDecorations && <ChristmasLights />}
           <div className="topbar-search">
             <button className="mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open menu"><Menu size={20} /></button>
             <button className="nav-toggle" onClick={() => setNavCollapsed((current) => !current)} aria-label={navCollapsed ? 'Open navigation' : 'Close navigation'} title={navCollapsed ? 'Open navigation' : 'Close navigation'}>{navCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
@@ -2802,7 +2805,7 @@ export default function App({ tv = false } = {}) {
               <Search size={17} /><span>Search the collection…</span><kbd>Ctrl K</kbd>
             </button>
           </div>
-          {christmasRoom && <span className="christmas-top-ornament" aria-hidden="true" />}
+          {christmasDecorations && <span className="christmas-top-ornament" aria-hidden="true" />}
           <div className="top-actions">
             {sharedMode && <span className="shared-mode-badge"><Link2 size={14} />Shared Collection</span>}
             <div className="topbar-home-nav" ref={setHomeHeaderSlot} />

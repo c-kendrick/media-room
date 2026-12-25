@@ -74,7 +74,7 @@ export default function TvRoom({
   data, accountScope, account, collections, collectionId, mainWatchlistId, clubs, selectedClubId, onSelectClub,
   loading, error, onRetry, onSelectCollection, onSelectLibrary, onPrepareCollection, onOpenItem, onOpenAccount,
   onRandom, modalOpen, notify, credits, getSearchText, getTags, getSection, getTitle, getPosterUrl, Poster, CardDetails,
-  renderCollectionAvatar, accountAvatar, homeNavLabel, clubPageTitle, christmasRoom,
+  renderCollectionAvatar, accountAvatar, homeNavLabel, clubPageTitle, christmasDecorations,
 }) {
   const root = useRef(null);
   const left = useRef(null);
@@ -713,7 +713,7 @@ export default function TvRoom({
   return <div ref={root} className="tv-room" onFocusCapture={rememberFocus}>
     <div className="tv-browse" inert={search || Boolean(panel) || modalOpen} hidden={search}>
       <aside className="tv-left" aria-label="Collection navigation">
-        <div className="brand tv-brand"><span className="brand-mark">KM{christmasRoom && <ChristmasHat />}</span><span><strong>Kit’s Media<br />Room</strong></span></div>
+        <div className="brand tv-brand"><span className="brand-mark">KM{christmasDecorations && <ChristmasHat />}</span><span><strong>Kit’s Media<br />Room</strong></span></div>
         <nav ref={left} aria-label="Collections and library" className="tv-left-nav">
           <button className="tv-rail-button tv-search-trigger" data-tv-focus="left:search" onClick={openSearch}><Search />Search</button>
           <button className="tv-rail-button" data-tv-focus="left:pick" aria-disabled={loading || picking || !libraryItems.length} onClick={libraryPick}><Shuffle />{picking ? 'Picking…' : 'Pick from library'}</button>

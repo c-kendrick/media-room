@@ -3813,6 +3813,33 @@ test('New Year, Valentine, Easter and April Fools themes follow their shelf wind
   }
 });
 
+test('Christmas in July recurs at Sydney midnight and supports one gated shelf preview', async () => {
+  const { christmasInJulyThemeForDay, scheduledHomeShelves } = await import('../src/home-shelf-calendar.js');
+  const { CHRISTMAS_IN_JULY } = await import('../src/home-shelf-definitions.js');
+  const { CHRISTMAS, eventInSeason, sydneyCalendarDay } = await import('../src/home-update.js');
+  for (const year of [2027, 2028]) {
+    for (const [instant, expected] of [
+      ['07-11T13:59:59Z', false], ['07-11T14:00:00Z', true],
+      ['07-18T13:59:59Z', true], ['07-18T14:00:00Z', false],
+    ]) {
+      const day = sydneyCalendarDay(new Date(year + '-' + instant));
+      assert.equal(christmasInJulyThemeForDay(day), expected);
+      assert.equal(eventInSeason(CHRISTMAS, day), false);
+      assert.equal(scheduledHomeShelves(day).some(({ id }) => id === CHRISTMAS_IN_JULY.id), false);
+      const shelves = scheduledHomeShelves(day, { includeChristmasInJuly: expected });
+      assert.equal(shelves.filter(({ id }) => id === CHRISTMAS_IN_JULY.id).length, Number(expected));
+    }
+  }
+  const previewDay = '2027-12-15';
+  const preview = scheduledHomeShelves(previewDay, { includeChristmasInJuly: true });
+  const julyShelf = preview.find(({ id }) => id === CHRISTMAS_IN_JULY.id);
+  assert.equal(julyShelf.title, 'Christmas in July');
+  assert.equal(julyShelf.tier, 'major');
+  assert.equal(julyShelf.subtitle, 'Australian Christmas stories, Christmas favourites and Australian film & TV · 12 July – 18 July');
+  assert.equal(christmasInJulyThemeForDay(previewDay), false);
+  assert.equal(eventInSeason(CHRISTMAS, previewDay), true);
+});
+
 test('Home preserves source memberships and rotates members as groups after the topmost and Christmas shelves', async () => {
   const { CHRISTMAS, presentClubHome, rotatedMemberShelfOrder } = await import('../src/home-update.js');
   const shelf = (shelf_id, name, sourceOwnerId, sourceOwnerName) => ({ shelf_id, name, sourceOwnerId, sourceOwnerName, ownerName: 'Previous name' });
@@ -4053,7 +4080,7 @@ test('Update 3A calendar preserves approved overlap, Sydney weeks and year bound
   const { scheduledHomeShelves, seasonalWindow, spotlightForDay } = await import('../src/home-shelf-calendar.js');
   const { sydneyCalendarDay } = await import('../src/home-update.js');
   const ids = (day) => scheduledHomeShelves(day).map(({ id }) => id);
-  assert.equal(new Set(SEASONAL_SHELVES.map(({ id }) => id)).size, 35);
+  assert.equal(new Set(SEASONAL_SHELVES.map(({ id }) => id)).size, 36);
   assert.equal(new Set(CINEMA_SPOTLIGHTS.map(({ id }) => id)).size, 52);
   assert.deepEqual(ids('2027-04-01').slice(0, 2), ['seasonal-easter', 'seasonal-april-fools']);
   assert.equal(scheduledHomeShelves('2027-04-01')[1].tier, 'major');
@@ -4078,6 +4105,35 @@ test('Update 3A calendar preserves approved overlap, Sydney weeks and year bound
   ]) {
     assert.notEqual(spotlightForDay(sydneyCalendarDay(new Date(before))), spotlightForDay(sydneyCalendarDay(new Date(after))));
   }
+});
+
+test('Christmas in July ranks visible screen works by the three criteria before watchlist ordering', async () => {
+  const { CHRISTMAS_IN_JULY } = await import('../src/home-shelf-definitions.js');
+  const { matchHomeShelves } = await import('../src/home-shelf-matching.js');
+  const row = (id, title, { type = 'film', metadata, christmasMatch = false, watchlisted = false,
+    canonicalTitleId, collection = 'peer', rating, owned = false, overrides } = {}) => ({
+    id, workKey: type + ':' + id, watchlisted, canonicalTitleId, metadata, christmasMatch, overrides,
+    card: { title, type, year: 2020, collection_id: collection, star_rating: rating, owned,
+      canonical_title_id: canonicalTitleId },
+  });
+  const australian = { countries: ['NZ', 'AU'] };
+  const rows = [
+    row('australian-only', 'A Coastal Road', { metadata: australian, watchlisted: true }),
+    row('christmas-only', 'A December Evening', { christmasMatch: true, watchlisted: true }),
+    row('australian-tv-copy', 'Summer Stars', { type: 'television', metadata: australian, canonicalTitleId: 'summer',
+      collection: 'viewer', rating: 4.5 }),
+    row('australian-tv', 'Summer Stars', { type: 'television', christmasMatch: true, canonicalTitleId: 'summer', owned: true }),
+    row('australian-film', 'Under the Tree', { metadata: australian, christmasMatch: true, watchlisted: true }),
+    row('setting-only', 'Australian-set import', { metadata: { keywords: [{ name: 'Australian outback' }], countries: ['US'] } }),
+    row('not-screen', 'Christmas Board Game', { type: 'game', metadata: australian, christmasMatch: true }),
+    row('excluded', 'An Excluded Christmas', { christmasMatch: true, overrides: { [CHRISTMAS_IN_JULY.id]: false } }),
+  ];
+  const [shelf] = matchHomeShelves([CHRISTMAS_IN_JULY], rows, { viewerCollectionId: 'viewer' });
+  assert.deepEqual(shelf.items.map(({ id }) => id), ['australian-film', 'australian-tv', 'christmas-only', 'australian-only']);
+  assert.equal(shelf.items[1].card.canonical_title_id, 'summer');
+  assert.equal(shelf.items[1].viewerStarRating, 4.5);
+  assert.equal(shelf.items[2].viewerStarRating, null);
+  assert.deepEqual(matchHomeShelves([CHRISTMAS_IN_JULY], rows.slice(-3)), []);
 });
 
 test('Home shelf matches deduplicate, preserve ownership, prioritise watchlists and obey editorial exclusions', async () => {
