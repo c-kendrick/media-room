@@ -9,6 +9,7 @@ import './home-update.css';
 import './christmas.css';
 import './new-year.css';
 import './valentine.css';
+import './easter.css';
 import './home-shelves.css';
 import './club-home.css';
 

@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay } from './home-update.js';
-import { newYearThemeForDay, valentineThemeForDay } from './home-shelf-calendar.js';
+import { easterThemeForDay, newYearThemeForDay, valentineThemeForDay } from './home-shelf-calendar.js';
 import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
 import { homeAccessDenied, readHomeSection } from './use-home-section.js';
 
 const EMPTY = Object.freeze({});
+const SEASONAL_THEMES = [
+  ['easter_theme', easterThemeForDay],
+  ['valentine_theme', valentineThemeForDay],
+  ['new_year_theme', newYearThemeForDay],
+];
 
 function previewStorageKey(account) {
   if (!account?.profile || account.profile.role !== 'admin') return null;
@@ -85,13 +90,9 @@ export function useHomeFeatures(account, available) {
     return Boolean((live[id] || preview[id]) && (!feature?.requires || enabled(feature.requires)));
   };
   const season = eventInSeason(CHRISTMAS, day);
-  // Device previews take precedence over the calendar. If both previews are on,
-  // turning off Valentine's restores the New Year preview.
-  const newYearPreview = preview.new_year_theme === true;
-  const valentineTheme = preview.valentine_theme === true
-    || (!newYearPreview && live.valentine_theme === true && valentineThemeForDay(day));
-  const newYearTheme = !valentineTheme && (newYearPreview
-    || (live.new_year_theme === true && newYearThemeForDay(day)));
+  // Resolve previews first so disabling one restores the next preview or calendar theme.
+  const seasonalTheme = SEASONAL_THEMES.find(([id]) => preview[id] === true)?.[0]
+    ?? SEASONAL_THEMES.find(([id, inSeason]) => live[id] === true && inSeason(day))?.[0];
 
   const setPreview = (patch) => {
     if (!admin) return;
@@ -117,7 +118,10 @@ export function useHomeFeatures(account, available) {
   return {
     admin, day, live, permanent, preview, enabled, setPreview, clearPreview, saveRelease,
     pending: available && (!config || config.token !== token),
-    theme: season && !newYearTheme && !valentineTheme, shelf: season, newYearTheme, valentineTheme,
+    theme: season && !seasonalTheme, shelf: season,
+    newYearTheme: seasonalTheme === 'new_year_theme',
+    valentineTheme: seasonalTheme === 'valentine_theme',
+    easterTheme: seasonalTheme === 'easter_theme',
   };
 }
 
