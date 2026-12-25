@@ -397,7 +397,7 @@ function Empty({ children }) {
 function ProviderCredits({ links = true }) {
   const credit = (label, href) => links ? <a href={href} target="_blank" rel="noreferrer">{label}</a> : label;
   return <span className="provider-credits">
-    Poster data from {credit('TMDB', 'https://www.themoviedb.org/')}, {credit('Google Books', 'https://books.google.com/')}, {credit('Open Library', 'https://openlibrary.org/')} and {credit('SteamGridDB', 'https://www.steamgriddb.com/')}. This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability from {credit('JustWatch', 'https://www.justwatch.com/au')}.
+    Poster data from {credit('TMDB', 'https://www.themoviedb.org/')}, {credit('Google Books', 'https://books.google.com/')}, {credit('Open Library', 'https://openlibrary.org/')}, {credit('RAWG', 'https://rawg.io/')} and {credit('SteamGridDB', 'https://www.steamgriddb.com/')}. This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability from {credit('JustWatch', 'https://www.justwatch.com/au')}.
   </span>;
 }
 
@@ -5915,7 +5915,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     canonicalEnabled: canonicalTitlesAvailable && !importMode,
     canonicalPreview: canonicalTitlesPreview,
     targetTypes,
-    fallbackProvider: section === 'screen' ? 'tmdb' : section === 'book' ? 'open-library' : null,
+    fallbackProvider: section === 'screen' ? 'tmdb' : section === 'book' ? 'open-library' : section === 'game' ? 'rawg' : null,
     includeViewerState: !fixedShelf,
   });
   const titleSearchEnabled = Boolean(accessToken && !importMode && (
@@ -5982,6 +5982,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     setEnrichment({ kind, item: {
       title: form.title.trim(), type: form.type, year,
       ...(selectedTitle?.book_work_id ? { book_work_id: selectedTitle.book_work_id } : {}),
+      ...(selectedTitle?.rawg_game_id ? { rawg_game_id: selectedTitle.rawg_game_id } : {}),
     } });
   };
   const closeEnrichment = () => setEnrichment(null);
@@ -6023,6 +6024,9 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
       if (selectedTitle.tmdb_id) item.external_ids = { tmdb: String(selectedTitle.tmdb_id) };
       if (selectedTitle.book_work_id) item.external_ids = {
         open_library_work: selectedTitle.book_work_id, open_library: 'OL' + selectedTitle.book_work_id,
+      };
+      if (selectedTitle.rawg_game_id) item.external_ids = {
+        rawg_game: selectedTitle.rawg_game_id, rawg: selectedTitle.rawg_game_id,
       };
       if (!importMode && canonicalTitlesAvailable && selectedTitle.canonical_title_id) {
         item.canonical_title_id = selectedTitle.canonical_title_id;

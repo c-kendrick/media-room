@@ -137,8 +137,12 @@ export function normalizeCanonicalSearchMatch(row) {
   const bookIdentity = row.media_type === 'book' && Array.isArray(row.identities)
     ? row.identities.find((entry) => entry.provider === 'open_library_work')?.work_id
     : null;
+  const gameIdentity = row.media_type === 'game' && Array.isArray(row.identities)
+    ? row.identities.find((entry) => entry.provider === 'rawg')?.work_id
+    : null;
   return {
     source: 'catalogue',
+    rawg_game_id: /^[1-9][0-9]{0,14}$/.test(gameIdentity || '') ? gameIdentity : null,
     book_work_id: /^[1-9][0-9]{0,19}W$/.test(bookIdentity || '') ? bookIdentity : null,
     creator: defaults.creator || null,
     canonical_title_id: row.title_id,

@@ -91,6 +91,10 @@ try {
         title_id: 'fixture-book', media_type: 'book', defaults: { title: 'Paper Observatory', creator: 'B. Reader' },
         identities: [{ provider: 'open_library_work', work_id: '81002W' }],
       };
+      const rawgGame = {
+        title_id: 'remaster-game', media_type: 'game', defaults: { title: 'Fixture Game Remastered', year: 2022 },
+        identities: [{ provider: 'rawg', work_id: '72002' }],
+      };
       await page.route('**/*', async (route) => {
         const url = new URL(route.request().url());
         if (url.hostname === '127.0.0.1') return route.continue();
@@ -100,6 +104,14 @@ try {
             { book_work_id: '81001W', type: 'book', title: 'Paper Observatory', creator: 'A. Reader' },
             { book_work_id: '81002W', type: 'book', title: 'Paper Observatory', creator: 'B. Reader' },
           ] } });
+          if (args.game_title_query) return route.fulfill({ json: { matches: [
+            { rawg_game_id: '72001', type: 'game', title: 'Fixture Game', year: 2002, platforms: ['PC'] },
+            { rawg_game_id: '72002', type: 'game', title: 'Fixture Game Remastered', year: 2022, platforms: ['PC', 'Switch'] },
+          ] } });
+          if (args.game_title_match) {
+            assert.equal(args.game_title_match, '72002');
+            return route.fulfill({ json: { match: { type: 'game', rawg_game_id: '72002', canonical_title_id: rawgGame.title_id } } });
+          }
           assert.equal(args.book_title_match, '81002W');
           bookExactAttempts += 1;
           return bookExactAttempts === 1
@@ -114,10 +126,10 @@ try {
           assert.deepEqual(args.target_types, ['game']);
           return route.fulfill({ json: [
             { title_id: 'original-game', media_type: 'game', defaults: { title: 'Fixture Game', year: 2002 } },
-            { title_id: 'remaster-game', media_type: 'game', defaults: { title: 'Fixture Game Remastered', year: 2022 } },
           ] });
         }
         if (rpc === 'get_canonical_title_for_viewer') {
+          if (args.target_title_id === rawgGame.title_id) return route.fulfill({ json: rawgGame });
           assert.equal(args.target_title_id, book.title_id);
           return route.fulfill({ json: book });
         }
@@ -190,10 +202,16 @@ try {
         await page.getByRole('button', { name: 'Add fixture game' }).click();
         await page.getByLabel('Name').fill('Fixture Game');
         await page.getByRole('button', { name: 'Search', exact: true }).click();
-        await page.getByRole('button', { name: /Fixture Game Remastered/ }).click();
+        await page.getByRole('button', { name: 'Search RAWG instead' }).click();
+        await page.getByRole('button', { name: /Fixture Game Remastered.*PC, Switch/ }).click();
+        await page.getByLabel('Selected title').waitFor();
+        await page.getByLabel('Name').fill('My Remastered Copy');
         await page.getByRole('button', { name: 'Add Item', exact: true }).click();
         saved = JSON.parse(await page.getByTestId('saved-item').textContent());
         assert.equal(saved.canonical_title_id, 'remaster-game');
+        assert.equal(saved.external_ids.rawg_game, '72002');
+        assert.equal(saved.title, 'My Remastered Copy');
+        assert.deepEqual(saved.platforms, []);
         await page.getByRole('button', { name: 'Add fixture game' }).click();
         await page.getByLabel('Name').fill('Manual Game');
         await page.getByRole('button', { name: 'Add Item', exact: true }).click();

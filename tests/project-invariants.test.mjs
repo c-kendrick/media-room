@@ -1638,7 +1638,7 @@ test('Add Item search is optional and saves screen identity with the existing sh
   assert.match(addDialog, /Enrich details/);
   assert.match(addDialog, /Enrich poster/);
   assert.match(panel, /request === version.current/);
-  assert.match(panel, /match\?\.type !== candidate.type[\s\S]*match\?\.tmdb_id !== candidate.tmdb_id/);
+  assert.match(panel, /match\?\.type !== candidate.type \|\| match\?\.\[provider.id\] !== selectedId/);
   assert.match(tmdb, /'search\/multi'/);
   assert.match(tmdb, /append_to_response: 'credits,' \+ tmdbShelfResponse\(endpoint\)/);
   assert.match(edge, /searchTmdbTitles[\s\S]*getTmdbTitle\(type, id, key\)[\s\S]*cacheTitleShelfMetadata\(result\)/);

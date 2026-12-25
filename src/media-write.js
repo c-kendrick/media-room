@@ -518,7 +518,7 @@ export function searchDetailCandidates(accessToken, mediaItemId, { cataloguePrev
 }
 
 export function searchDraftEnrichment(accessToken, kind, draft) {
-  const key = JSON.stringify(['draft', kind, accessToken, draft.type, draft.title, draft.year, draft.book_work_id]);
+  const key = JSON.stringify(['draft', kind, accessToken, draft.type, draft.title, draft.year, draft.book_work_id, draft.rawg_game_id]);
   return cachedEnrichmentRequest(key, () => requestEnrichment(accessToken, kind, { draft }));
 }
 
@@ -549,6 +549,21 @@ export function loadBookTitle(accessToken, workId, cataloguePreview) {
   const key = JSON.stringify(['book-title-match', accessToken, cataloguePreview, workId]);
   return cachedEnrichmentRequest(key, () => requestEnrichment(
     accessToken, 'details', { book_title_match: workId, catalogue_preview: cataloguePreview }, AbortSignal.timeout?.(17_000),
+  ));
+}
+
+export function searchGameTitles(accessToken, title, cataloguePreview) {
+  const query = title.trim().replace(/\s+/g, ' ');
+  const cacheKey = JSON.stringify(['game-title-search', accessToken, cataloguePreview, query.toLowerCase()]);
+  return cachedEnrichmentRequest(cacheKey, () => requestEnrichment(
+    accessToken, 'details', { game_title_query: query, catalogue_preview: cataloguePreview }, AbortSignal.timeout?.(15_000),
+  ));
+}
+
+export function loadGameTitle(accessToken, gameId, cataloguePreview) {
+  const cacheKey = JSON.stringify(['game-title-match', accessToken, cataloguePreview, gameId]);
+  return cachedEnrichmentRequest(cacheKey, () => requestEnrichment(
+    accessToken, 'details', { game_title_match: gameId, catalogue_preview: cataloguePreview }, AbortSignal.timeout?.(15_000),
   ));
 }
 
