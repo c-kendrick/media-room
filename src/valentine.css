@@ -1,0 +1,132 @@
+.valentine-room {
+  --valentine-paper: #f8eee5;
+  --valentine-cranberry: #803741;
+  --valentine-rose: #a95e64;
+  --valentine-brass: #d7ad75;
+  --valentine-strand: url('./art/valentine-strand.webp');
+  --valentine-ornament: url('./art/valentine-ornament.webp');
+  --valentine-petals: url('./art/valentine-petals.webp');
+}
+
+.valentine-room .topbar {
+  background: #faf0e7 !important;
+  border-bottom-color: var(--valentine-rose) !important;
+}
+
+.valentine-room .topbar::before,
+.valentine-room .topbar::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.valentine-room .topbar::before {
+  inset: auto 0 -9px;
+  height: 10px;
+  background: var(--valentine-strand) center top / 40px 10px repeat-x;
+}
+
+.valentine-room .topbar::after {
+  inset: auto 0 -29px;
+  height: 34px;
+  background: var(--valentine-ornament) center / auto 100% no-repeat;
+}
+
+.valentine-room :is(.sidebar, .tv-brand) .brand-mark {
+  position: relative;
+  border-color: var(--valentine-rose);
+}
+
+.valentine-room :is(.sidebar, .tv-brand) .brand-mark::after {
+  content: "";
+  position: absolute;
+  inset: -13px auto auto -9px;
+  width: 23px;
+  height: 23px;
+  background: url('./art/valentine-seal.webp') center / contain no-repeat;
+  pointer-events: none;
+}
+
+.valentine-room .sidebar {
+  border-right-color: #d9bdb3;
+  background: url('./art/valentine-sidebar.webp') center bottom / 100% auto no-repeat var(--valentine-paper);
+}
+
+.valentine-room .sidebar :is(.collection-nav-group, .collection-nav-label, .sidebar-bottom) {
+  background-color: var(--valentine-paper);
+}
+
+.valentine-room .sidebar nav button.active {
+  color: #57272e;
+  background: #eed9d3 !important;
+  box-shadow: inset 3px 0 var(--valentine-cranberry) !important;
+}
+
+.valentine-room .workspace {
+  background: var(--valentine-petals) center top / 286px 238px repeat;
+}
+
+.valentine-room .public-media-command.dotted {
+  border-color: #bf8c83 !important;
+}
+
+.valentine-room .public-media-command.dotted::after {
+  background: var(--valentine-ornament) right 14px top 10px / auto 24px no-repeat;
+}
+
+.valentine-room .media-command-heading {
+  border-bottom-color: #d8b4a9;
+}
+
+.valentine-room .shelf-heading-copy h2 > span {
+  box-shadow: 0 0 0 1px var(--valentine-rose);
+}
+
+.valentine-room :is(.account-dialog, .media-drawer, .search-modal, .item-social-drawer) {
+  --popup-accent-background: var(--valentine-cranberry);
+  --popup-accent-dot: var(--valentine-brass);
+}
+
+.app-shell.tv-shell.valentine-room {
+  --tv-rail: var(--valentine-paper);
+  --tv-active: #eed9d3;
+}
+
+.valentine-room .tv-centre {
+  background: var(--valentine-petals) center / 360px auto repeat;
+}
+
+.valentine-room .tv-room::before {
+  background: var(--valentine-strand) center top / 52px 13px repeat-x var(--valentine-cranberry);
+}
+
+@media (max-width: 760px) {
+  .valentine-room .topbar::before {
+    bottom: -8px;
+    height: 9px;
+    background-size: 35px 9px;
+  }
+
+  .valentine-room .topbar::after {
+    bottom: -21px;
+    height: 25px;
+  }
+
+  .valentine-room .public-media-command.dotted::after {
+    background-position: right 9px bottom 7px;
+    background-size: auto 18px;
+  }
+}
+
+@media (forced-colors: active) {
+  .valentine-room :is(.workspace, .sidebar, .tv-centre, .tv-room::before),
+  .valentine-room .public-media-command.dotted::after {
+    background-image: none;
+  }
+
+  .valentine-room .topbar::before,
+  .valentine-room .topbar::after,
+  .valentine-room :is(.sidebar, .tv-brand) .brand-mark::after {
+    display: none;
+  }
+}

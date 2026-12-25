@@ -4,6 +4,7 @@ export const FEATURES = [
   { id: 'club_navigation', name: 'Club Section Navigation', description: 'Jump to visible sections from the club page heading.', webOnly: true },
   { id: 'seasonal_spotlights', name: 'Seasonal Shelves & Cinema Spotlights', description: 'Occasion shelves and a new Cinema Spotlight every Monday in Sydney.' },
   { id: 'new_year_theme', name: 'New Year’s Theme', description: 'Gold fireworks and festive trim across Media Room, 28 December–1 January in Sydney. Admin preview works year-round.', previewWhenPublished: true },
+  { id: 'valentine_theme', name: 'Valentine’s Day Theme', description: 'Roses, wax seals and cranberry trim across Media Room, 11–17 February in Sydney. Admin preview works year-round.', previewWhenPublished: true },
   { id: 'wrapped_2026', name: 'Wrapped 2026', description: 'The founding-year presentations, statistics and yearbooks.', webOnly: true },
   { id: 'wrapped_archive', name: 'Wrapped Archive', description: 'Replay completed annual editions from Account.', webOnly: true },
   { id: 'media_activity', name: 'Media Activity', description: 'Record viewing, reading and gaming in the media drawer.', webOnly: true },

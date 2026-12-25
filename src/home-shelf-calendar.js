@@ -74,15 +74,21 @@ export function seasonalWindow(schedule, year) {
   return window;
 }
 
-// Christmas keeps the shared 27 December; New Year's follows the existing shelf window.
-export function newYearThemeForDay(day) {
-  if (eventInSeason(CHRISTMAS, day)) return false;
-  const event = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-new-year');
+function activeWindow(schedule, day) {
   const year = Number(day.slice(0, 4));
-  return [year - 1, year].some((candidate) => {
-    const window = seasonalWindow(event.schedule, candidate);
-    return window && window[0] <= day && day <= window[1];
-  });
+  return [year - 1, year].map((candidate) => seasonalWindow(schedule, candidate))
+    .find((dates) => dates && dates[0] <= day && day <= dates[1]);
+}
+
+const newYear = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-new-year');
+const valentine = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-valentines');
+
+export function newYearThemeForDay(day) {
+  return !eventInSeason(CHRISTMAS, day) && Boolean(activeWindow(newYear.schedule, day));
+}
+
+export function valentineThemeForDay(day) {
+  return Boolean(activeWindow(valentine.schedule, day));
 }
 
 // Same Monday epoch as the existing member rotation.
@@ -93,10 +99,8 @@ export function spotlightForDay(day) {
 }
 
 export function scheduledHomeShelves(day) {
-  const year = Number(day.slice(0, 4));
   const active = SEASONAL_SHELVES.flatMap((event) => {
-    const window = [year - 1, year].map((candidate) => seasonalWindow(event.schedule, candidate))
-      .find((dates) => dates && dates[0] <= day && day <= dates[1]);
+    const window = activeWindow(event.schedule, day);
     if (!window) return [];
     return [{ ...event, subtitle: event.occasion + ' · ' + window.map((date) => displayDate.format(at(date))).join(' – ') }];
   });

@@ -180,35 +180,42 @@ do $$
 begin
   assert public.get_home_features()->'live'->'new_year_theme' = 'false'::jsonb;
   assert not (public.get_home_features()->'permanent' ? 'new_year_theme');
+  assert public.get_home_features()->'live'->'valentine_theme' = 'false'::jsonb;
+  assert not (public.get_home_features()->'permanent' ? 'valentine_theme');
 end;
 $$;
 reset role;
 
 set local role authenticated;
 do $$
+declare theme_id text;
 begin
-  perform set_config('request.jwt.claim.sub', pg_temp.home_id('eddie')::text, true);
-  begin
-    perform public.set_feature_release('new_year_theme', 'published');
-    raise exception 'A member could publish the New Year theme.';
-  exception when insufficient_privilege then null;
-  end;
+  foreach theme_id in array array['new_year_theme', 'valentine_theme'] loop
+    perform set_config('request.jwt.claim.sub', pg_temp.home_id('eddie')::text, true);
+    assert public.get_home_features()->'admin' = 'false'::jsonb;
+    begin
+      perform public.set_feature_release(theme_id, 'published');
+      raise exception 'A member could publish theme %.', theme_id;
+    exception when insufficient_privilege then null;
+    end;
 
-  perform set_config('request.jwt.claim.sub', pg_temp.home_id('admin')::text, true);
-  begin
-    perform public.set_feature_release('new_year_theme', 'permanent');
-    raise exception 'An unpublished theme could be made permanent.';
-  exception when check_violation then null;
-  end;
-  assert public.set_feature_release('new_year_theme', 'published')->'live'->'new_year_theme' = 'true'::jsonb;
-  assert public.set_feature_release('new_year_theme', 'disabled')->'live'->'new_year_theme' = 'false'::jsonb;
-  perform public.set_feature_release('new_year_theme', 'published');
-  assert public.set_feature_release('new_year_theme', 'permanent')->'permanent'->'new_year_theme' = 'true'::jsonb;
-  begin
-    perform public.set_feature_release('new_year_theme', 'disabled');
-    raise exception 'A permanently published theme could be disabled.';
-  exception when check_violation then null;
-  end;
+    perform set_config('request.jwt.claim.sub', pg_temp.home_id('admin')::text, true);
+    assert public.get_home_features()->'admin' = 'true'::jsonb;
+    begin
+      perform public.set_feature_release(theme_id, 'permanent');
+      raise exception 'An unpublished theme could be made permanent.';
+    exception when check_violation then null;
+    end;
+    assert public.set_feature_release(theme_id, 'published')->'live'->theme_id = 'true'::jsonb;
+    assert public.set_feature_release(theme_id, 'disabled')->'live'->theme_id = 'false'::jsonb;
+    perform public.set_feature_release(theme_id, 'published');
+    assert public.set_feature_release(theme_id, 'permanent')->'permanent'->theme_id = 'true'::jsonb;
+    begin
+      perform public.set_feature_release(theme_id, 'disabled');
+      raise exception 'A permanently published theme could be disabled.';
+    exception when check_violation then null;
+    end;
+  end loop;
 end;
 $$;
 reset role;
