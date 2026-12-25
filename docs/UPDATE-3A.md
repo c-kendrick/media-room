@@ -1,5 +1,7 @@
 # Update 3A — Seasonal Shelves & Cinema Spotlights
 
+Historical release or setup instructions follow. Check the [engineering index](engineering/README.md) and current rollout evidence before applying changes.
+
 Home shows the club Watchlist, major seasonal shelves, incidental seasonal shelves, the weekly Cinema Spotlight, and member watchlists. Empty shelves are hidden. An empty Spotlight still consumes its scheduled week. The 52 approved Spotlights run in spreadsheet order from Monday 14 December 2026, the existing member rotation epoch, and repeat every 52 Mondays. Summer and winter are editorial themes in that cycle.
 
 ## Review and deployment

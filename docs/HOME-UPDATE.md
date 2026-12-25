@@ -1,5 +1,7 @@
 # The Home Update
 
+Historical release or setup instructions follow. Check the [engineering index](engineering/README.md) and current rollout evidence before applying changes.
+
 ## Private preview
 
 Sign in with the site administrator account. Open **Account → Features** on the device you want to test. The account's **View as Admin** setting is independent of Features.

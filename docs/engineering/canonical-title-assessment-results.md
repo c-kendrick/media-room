@@ -1,6 +1,6 @@
 # Canonical title assessment results
 
-The [primary draft](https://github.com/c-kendrick/media-room/pull/265) contains the access, reaction, import, Home preview, and Christmas fixture changes. This follow-up is stacked on that draft. The production release gates and approvals are tracked in [#248](https://github.com/c-kendrick/media-room/issues/248). [#261](https://github.com/c-kendrick/media-room/issues/261) remains the assessment and follow-up tracker.
+The merged [primary update](https://github.com/c-kendrick/media-room/pull/265) covers access, reaction, import, Home preview, and Christmas fixtures. The [secondary update](https://github.com/c-kendrick/media-room/pull/269) reached main through [#270](https://github.com/c-kendrick/media-room/pull/270). See the [rollout status](canonical-title-foundation.md) for production versions and reconciliation evidence. The production release gates and approvals are tracked in [#248](https://github.com/c-kendrick/media-room/issues/248). [#261](https://github.com/c-kendrick/media-room/issues/261) remains the assessment and follow-up tracker.
 
 ## Read measurements
 
@@ -23,7 +23,7 @@ The `item_map(title_id)` lookup changed from a bitmap scan on `item_map_by_versi
 
 | Findings | Result or remaining work |
 | --- | --- |
-| P0-1, SQL-H1, SQL-M6, EF-H3, FE-C1, FE-C2, FE-H4, TEST-C1 | Covered by the primary draft. Run the reviewed read-only reaction preflight after the approved migration. Review ambiguous claims and any state mismatch before requesting a separate repair. |
+| P0-1, SQL-H1, SQL-M6, EF-H3, FE-C1, FE-C2, FE-H4, TEST-C1 | Covered by the primary update. The approved reconciliation linked 21 Likes. Keep ambiguous claims and state mismatches reviewable. |
 | SQL-H2, SQL-H3, SQL-M1, SQL-M8, FE-M9 | Measured the six reads above. Materialized section projections, precomputed seasonal and watchlist inputs, narrowed Social candidates, indexed title lookups and added the outer rating-year filter. The client indexes interest rows. Further set-based reads, favourites and share projections, additional indexes, repeated watch grouping, TV requests, and search render profiling remain in #261. |
 | SQL-H4, SQL-M2, SQL-M3 | Fixed duplicate unrated backup conflicts, bounded canonical runtime to the storage range, rejected null genre entries, and made search wildcards literal before hydrating ranked results. Preserve all conflicting backup entry values, match binned shelves by intent, and review bulk activity capture separately in #261. |
 | SQL-H5, TEST-H3 | Owner edits and blank-only enrichment lock shared title state before item rows. Registration retry and rollback tests pass. A wider lock-order review and two-session coverage across direct legacy writes, relink, bulk retry, and concurrent refresh remain in #261. |
@@ -37,4 +37,4 @@ The `item_map(title_id)` lookup changed from a bitmap scan on `item_map_by_versi
 | TEST-H1–H2, TEST-M1 | Pull request CI covers the matching SQL and pgTAP modes, Edge checks and mocked authorization, JS suites, and Chromium preview/cache behavior. Broader behavioral replacements for source assertions and additional write races remain in #261. |
 | FE-M1, catalogue expansion, annual Wrapped, permanent compatibility retirement | Separately tracked in [#266](https://github.com/c-kendrick/media-room/issues/266), [#267](https://github.com/c-kendrick/media-room/issues/267), and [#268](https://github.com/c-kendrick/media-room/issues/268). |
 
-Apply the approved SQL migrations before deploying the matching enrichment Edge Functions. Keep signed-in device checks, production preflight, and the legacy-write soak visible in [#248](https://github.com/c-kendrick/media-room/issues/248). The 2026 archive and replay helpers remain available.
+Keep signed-in device checks and the legacy-write soak visible in [#248](https://github.com/c-kendrick/media-room/issues/248). The 2026 archive and replay helpers remain available.

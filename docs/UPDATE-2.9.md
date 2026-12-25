@@ -1,5 +1,7 @@
 # Update 2.9 — The Final Polish Update
 
+Historical release or setup instructions follow. Check the [engineering index](engineering/README.md) and current rollout evidence before applying changes.
+
 ## Apply the forward migration in Supabase
 
 1. After reviewing the draft PR, open the Media Room project in Supabase and choose **SQL Editor → New query**.

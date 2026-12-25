@@ -1,4 +1,6 @@
-# Gemini handoff for the canonical titles assessment
+# Historical Gemini handoff for the canonical titles assessment
+
+This handoff records the pre-implementation assignment. See the [current rollout status](canonical-title-foundation.md) and [assessment results](canonical-title-assessment-results.md).
 
 Work in `c-kendrick/media-room`. Read [AGENTS.md](../../AGENTS.md), the [canonical titles ADR](canonical-title-foundation.md), the [dependency inventory](canonical-title-dependencies.md), [assessment #261](https://github.com/c-kendrick/media-room/issues/261), and [rollout #248](https://github.com/c-kendrick/media-room/issues/248). This handoff branch is a reference. Start implementation from current `origin/main` in a fresh branch.
 

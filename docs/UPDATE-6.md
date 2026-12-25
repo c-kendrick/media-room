@@ -1,5 +1,7 @@
 # Update 6 — The Club Update
 
+Historical release or setup instructions follow. Check the [engineering index](engineering/README.md) and current rollout evidence before applying changes.
+
 Apply [the Club Home migration](../supabase/migrations/20261218020000_club_home.sql) after the existing Media Activity and Home shelf migrations and before deploying the frontend. In Supabase Studio, select the intended project, open **SQL Editor**, and run the complete migration once. Projects using the Supabase CLI should apply it through their normal migration workflow. This update has no Edge Function to deploy.
 
 Open Home as an active member of the club. In **Account → Features**, preview **Club Activity**, **Club Favourites** and **Club Section Navigation** individually. Publish each when ready. They start disabled and can be rolled back through **Disable** before they are fully published.

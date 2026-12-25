@@ -1,5 +1,7 @@
 # Supabase foundation setup
 
+Historical release or setup instructions follow. Check the [engineering index](engineering/README.md) and current rollout evidence before applying changes.
+
 This is the first Media Room Supabase pass. It creates the data model and database-enforced permissions only. The current GitHub Pages interface remains static and unchanged.
 
 ## What this migration provides
