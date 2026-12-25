@@ -1,0 +1,28 @@
+/* A quiet gilt trim complements the room's walnut and paper surfaces. */
+.new-year-room :is(.topbar, .tv-brand) {
+  border-bottom: 2px solid #b89557;
+  box-shadow: 0 2px 0 rgba(255, 235, 183, .28);
+}
+
+.new-year-room :is(.sidebar .brand, .tv-brand) .brand-mark {
+  box-shadow: 0 0 0 1px #d8b875, 0 0 0 3px rgba(184, 149, 87, .25);
+}
+
+.new-year-room .sidebar .brand {
+  border-bottom: 1px solid rgba(216, 184, 117, .5);
+}
+
+.new-year-room .topbar::after {
+  content: '✦  ·  ✧  ·  ✦';
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  transform: translateX(-50%);
+  padding: 0 8px;
+  background: #faf6ef;
+  color: #a77b3f;
+  font-size: 10px;
+  line-height: 12px;
+  letter-spacing: .12em;
+  pointer-events: none;
+}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay } from './home-update.js';
+import { newYearThemeForDay } from './home-shelf-calendar.js';
 import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
 import { homeAccessDenied, readHomeSection } from './use-home-section.js';
@@ -109,7 +110,7 @@ export function useHomeFeatures(account, available) {
   return {
     admin, day, live, permanent, preview, enabled, setPreview, clearPreview, saveRelease,
     pending: available && (!config || config.token !== token),
-    theme: season, shelf: season,
+    theme: season, shelf: season, newYearTheme: newYearThemeForDay(day),
   };
 }
 

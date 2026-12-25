@@ -1,5 +1,6 @@
 import { HKO_LUNAR_DATES } from './home-lunar-dates.js';
 import { CINEMA_SPOTLIGHTS, SEASONAL_SHELVES } from './home-shelf-definitions.js';
+import { CHRISTMAS, eventInSeason } from './home-update.js';
 
 const DAY = 86_400_000;
 const iso = (time) => new Date(time).toISOString().slice(0, 10);
@@ -71,6 +72,17 @@ export function seasonalWindow(schedule, year) {
   }
   windowCache.set(key, window);
   return window;
+}
+
+// Christmas keeps the shared 27 December; New Year's follows the existing shelf window.
+export function newYearThemeForDay(day) {
+  if (eventInSeason(CHRISTMAS, day)) return false;
+  const event = SEASONAL_SHELVES.find(({ id }) => id === 'seasonal-new-year');
+  const year = Number(day.slice(0, 4));
+  return [year - 1, year].some((candidate) => {
+    const window = seasonalWindow(event.schedule, candidate);
+    return window && window[0] <= day && day <= window[1];
+  });
 }
 
 // Same Monday epoch as the existing member rotation.
