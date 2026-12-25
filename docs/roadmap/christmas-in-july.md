@@ -14,6 +14,8 @@ Start from the latest main. Inspect seasonal metadata, theme activation and Dece
 
 ## Requirements and decisions
 
+Mandatory [Update 5 visual and screenshot standard](global-seasonal-themes.md) applies to 5E, including three-state comparison, unchanged layout and separate administrator publication gating.
+
 Prioritise Australian Christmas films within Christmas content. Get a decision on including Australian non-Christmas films. Coordinate shelf and decoration activation and evaluate the optional Australian winter presentation against the existing design.
 
 ## Verification and handoff
