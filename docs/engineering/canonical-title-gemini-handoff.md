@@ -1,3 +1,5 @@
+> **Historical handover — superseded.** Retained for context and existing links. Use the [current canonical reference](canonical-title-foundation.md), [dependency inventory](canonical-title-dependencies.md), and [roadmap](../ROADMAP.md) for remaining work. Do not execute this historical prompt as a new task.
+
 # Historical Gemini handoff for the canonical titles rollout
 
 > This handoff records the work before PR #260. See the [assessment results](canonical-title-assessment-results.md) and [rollout issue](https://github.com/c-kendrick/media-room/issues/248) for current work.
