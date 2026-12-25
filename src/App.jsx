@@ -616,6 +616,7 @@ export default function App({ tv = false } = {}) {
   const [mediaAdditions, setMediaAdditions] = useState([]);
   const [reviewAdditionId, setReviewAdditionId] = useState(null);
   const mediaAddRequests = useRef(new Set());
+  const watchlistPromptedRequests = useRef(new Set());
   const [mobileNav, setMobileNav] = useState(false);
   const [navCollapsed, setNavCollapsed] = useState(() => window.matchMedia?.(AUTO_COLLAPSE_NAV_QUERY).matches ?? false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -2340,6 +2341,46 @@ export default function App({ tv = false } = {}) {
   const assignLoggedShelf = (shelfId) => supabaseRpc('save_media_activity_destination', {
     category: logCategory, target_shelf_id: shelfId, device_preview: activityPreview,
   }, { accessToken });
+  const offerWatchlistRemoval = async (itemId, destinationId, removedShelfId, requestId, collectionId) => {
+    if (!destinationId || watchlistPromptedRequests.current.has(requestId)) return;
+    watchlistPromptedRequests.current.add(requestId);
+    let candidate;
+    try {
+      candidate = await supabaseRpc('logging_watchlist_candidate', {
+        target_item_id: itemId, destination_shelf_id: destinationId, removed_shelf_id: removedShelfId || null,
+      }, { accessToken, fresh: true });
+    } catch {
+      setToast('Item logged. Your Watchlist could not be checked.');
+      return;
+    }
+    if (!candidate || mediaAddSession.current !== accessToken) return;
+    setConfirmation({
+      title: 'Remove from ' + candidate.shelf_name + '?',
+      message: 'This title has been logged. Would you like to remove it from ' + candidate.shelf_name + '?',
+      confirmLabel: 'Remove from ' + candidate.shelf_name,
+      cancelLabel: 'Keep in ' + candidate.shelf_name,
+      optimistic: true,
+      onConfirm: async () => {
+        try {
+          const removed = await supabaseRpc('remove_logged_watchlist_membership', {
+            target_item_id: itemId, destination_shelf_id: destinationId,
+            watchlist_item_id: candidate.item_id, watchlist_shelf_id: candidate.shelf_id,
+          }, { accessToken });
+          if (!removed) {
+            setToast('Item logged. The Watchlist membership changed, so nothing was removed.');
+            return;
+          }
+          void invalidateLibrary(candidate.library_id, collectionId).catch(() => undefined);
+          snapshotCache.current.delete(MAIN_WATCHLIST_ID);
+          void deleteCachedSection({ accountScope, collectionId: MAIN_WATCHLIST_ID, section: 'screen', scope: mainWatchlistCacheScope });
+          void loadLibrary(candidate.library_id, { collection: collectionId, fresh: true, select: false }).catch(() => undefined);
+          setToast('Item logged and removed from ' + candidate.shelf_name + '.');
+        } catch {
+          setToast('Item logged. Removal from ' + candidate.shelf_name + ' failed.');
+        }
+      },
+    });
+  };
   const saveLogItem = async ({ activity, date, removeShelfId, destinationShelfId, requestId }) => {
     const result = await supabaseRpc('log_media_item', {
       target_media_item_id: selectedMedia.database_id,
@@ -2370,6 +2411,7 @@ export default function App({ tv = false } = {}) {
         .map((id) => loadLibrary(id, { collection: selectedMediaCollectionId, fresh: true, select: false }));
       void Promise.all(reloads).catch(() => setToast('Item logged. Refresh to see the latest shelf changes.'));
     }
+    void offerWatchlistRemoval(selectedMedia.database_id, destinationShelfId, removeShelfId, requestId, selectedMediaCollectionId);
     return result;
   };
   const confirmDeleteSelectedMedia = () => setConfirmation({
@@ -2505,6 +2547,9 @@ export default function App({ tv = false } = {}) {
     snapshotCache.current.delete(MAIN_WATCHLIST_ID);
     void deleteCachedSection({ accountScope, collectionId: MAIN_WATCHLIST_ID, section: 'screen', scope: mainWatchlistCacheScope });
     if (created.activity_logged || created.replayed) activity.reload();
+    if (created.activity_logged && !created.replayed) {
+      void offerWatchlistRemoval(created.id, draft.loggingShelfId, null, id, collectionId);
+    }
     setToast(created.replayed ? 'This item was already saved by the earlier attempt.'
       : created.activity_logged ? 'Item logged.' : library.singular + ' added.');
 
@@ -4920,7 +4965,7 @@ function SearchModal({ data, query, setQuery, onClose, onOpen }) {
 }
 
 
-function ConfirmDialog({ title, message, confirmLabel = 'Confirm', tone = 'default', optimistic = false, onLogInstead, sourceShelfName, onConfirm, onClose }) {
+function ConfirmDialog({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', tone = 'default', optimistic = false, onLogInstead, sourceShelfName, onConfirm, onClose }) {
   useEscape(onClose);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -4933,7 +4978,7 @@ function ConfirmDialog({ title, message, confirmLabel = 'Confirm', tone = 'defau
         <button className="drawer-social-trigger" type="button" aria-haspopup="dialog" onClick={onLogInstead} disabled={busy}><BookOpen size={15} aria-hidden="true" />Log instead</button>
         <small>This removes from {sourceShelfName}.</small>
       </div>}
-      <button className="text-button" onClick={onClose} disabled={busy}>Cancel</button><Button className={tone === 'danger' ? 'confirm-danger' : ''} disabled={busy} onClick={async () => { if (optimistic) { onClose(); Promise.resolve(onConfirm()).catch(() => null); return; } setBusy(true); setError(''); try { await onConfirm(); onClose(); } catch { setError('That change could not be completed. Please try again.'); setBusy(false); } }}>{busy ? 'Working…' : confirmLabel}</Button>
+      <button className="text-button" onClick={onClose} disabled={busy}>{cancelLabel}</button><Button className={tone === 'danger' ? 'confirm-danger' : ''} disabled={busy} onClick={async () => { if (optimistic) { onClose(); Promise.resolve(onConfirm()).catch(() => null); return; } setBusy(true); setError(''); try { await onConfirm(); onClose(); } catch { setError('That change could not be completed. Please try again.'); setBusy(false); } }}>{busy ? 'Working…' : confirmLabel}</Button>
     </div>
   </section></div>;
 }

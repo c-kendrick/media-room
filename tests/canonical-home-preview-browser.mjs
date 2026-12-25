@@ -11,7 +11,7 @@ const server = await createServer({
     name: 'canonical-home-preview-fixture',
     enforce: 'pre',
     transform(code, id) {
-      if (id.endsWith('/src/App.jsx')) return code + '\nexport { AddMediaDialog, EditMediaDialog };';
+      if (id.endsWith('/src/App.jsx')) return code + '\nexport { AddMediaDialog, EditMediaDialog, ConfirmDialog };';
     },
     configureServer(vite) {
       vite.middlewares.use(async (request, response, next) => {
@@ -33,13 +33,15 @@ const server = await createServer({
         import { createRoot } from 'react-dom/client';
         import { useHomeSection } from '/src/use-home-section.js';
         import HomeFeaturesDialog from '/src/HomeFeaturesDialog.jsx';
-        import { AddMediaDialog, EditMediaDialog } from '/src/App.jsx';
+        import { AddMediaDialog, EditMediaDialog, ConfirmDialog } from '/src/App.jsx';
         function Fixture() {
           const [clubId, setClubId] = useState('first-club');
           const [renderCount, setRenderCount] = useState(0);
           const [ratingSaved, setRatingSaved] = useState(null);
           const [addType, setAddType] = useState(null);
           const [savedItem, setSavedItem] = useState(null);
+          const [confirmOpen, setConfirmOpen] = useState(false);
+          const [removed, setRemoved] = useState(false);
           const scope = { clubId, token: 'preview-fixture', active: true, enabled: true, identityPreview: true };
           const catalogue = useHomeSection('get_home_shelf_catalogue', { ...scope, preview: true });
           const christmas = useHomeSection('get_christmas_shelf', scope);
@@ -57,6 +59,13 @@ const server = await createServer({
             createElement('button', { onClick: () => setClubId('second-club') }, 'Switch club'),
             createElement('button', { onClick: () => setAddType('book') }, 'Add fixture book'),
             createElement('button', { onClick: () => setAddType('game') }, 'Add fixture game'),
+            createElement('button', { onClick: () => setConfirmOpen(true) }, 'Ask about Watchlist'),
+            removed ? createElement('output', null, 'Membership removed') : null,
+            confirmOpen ? createElement(ConfirmDialog, {
+              title: 'Remove from Watchlist?', message: 'This title has been logged.',
+              confirmLabel: 'Remove from Watchlist', cancelLabel: 'Keep in Watchlist',
+              onClose: () => setConfirmOpen(false), onConfirm: async () => setRemoved(true),
+            }) : null,
             savedItem ? createElement('pre', { 'data-testid': 'saved-item' }, JSON.stringify(savedItem)) : null,
             ...[catalogue, christmas, activity, favourites].map(({ rows, status }, index) =>
               createElement('output', { key: index }, rows?.[0]?.title || status)),
@@ -218,6 +227,12 @@ try {
         saved = JSON.parse(await page.getByTestId('saved-item').textContent());
         assert.equal(saved.title, 'Manual Game');
         assert.equal(saved.canonical_title_id, undefined);
+        await page.getByRole('button', { name: 'Ask about Watchlist' }).click();
+        await page.getByRole('button', { name: 'Keep in Watchlist' }).click();
+        assert.equal(await page.getByText('Membership removed').count(), 0);
+        await page.getByRole('button', { name: 'Ask about Watchlist' }).click();
+        await page.getByRole('button', { name: 'Remove from Watchlist' }).click();
+        await page.getByText('Membership removed').waitFor();
         console.log(`Home preview, rating, IndexedDB, and book/game Add Item passed at ${width}px`);
       } finally {
         await page.close();
