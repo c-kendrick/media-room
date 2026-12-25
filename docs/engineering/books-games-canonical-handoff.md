@@ -1,3 +1,5 @@
+> **Historical handover — superseded.** Retained for context and existing links. Use the [current canonical reference](canonical-title-foundation.md), [dependency inventory](canonical-title-dependencies.md), and [roadmap](../ROADMAP.md) for remaining work. Do not execute this historical prompt as a new task.
+
 # Books and Video Games canonical catalogue coverage — Codex handoff
 
 ## Objective
