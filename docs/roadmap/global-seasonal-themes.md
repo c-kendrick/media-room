@@ -6,7 +6,7 @@ Part of the **Other scheduled updates** roadmap section.
 
 ## Objective
 
-Implement independently releasable 5A New Year's, 5B Valentine's, 5C Easter, 5D April Fools, 5E Christmas in July and 5F Halloween visual themes. 5A merged in [#289](https://github.com/c-kendrick/media-room/pull/289); hosted rollout not verified.
+Implement independently releasable 5A New Year's, 5B Valentine's, 5C Easter, 5D April Fools, 5E Christmas in July and 5F Halloween visual themes. 5A merged in [#289](https://github.com/c-kendrick/media-room/pull/289), 5B merged in [#296](https://github.com/c-kendrick/media-room/pull/296). Both hosted flag migrations applied and verified unpublished at application time; live browser rollout not independently verified.
 
 ## Before implementation
 
@@ -32,4 +32,4 @@ Verify on/off boundaries, overlaps, contrast, reduced motion, and desktop, mobil
 For code changes, follow the checks in AGENTS.md and open a fresh draft PR. Report what passed, any outstanding checks and any migration or deployment requirements. Obtain separate approval before making production changes.
 
 ## Follow-up event requirements
-Next implementation update: align New Year's shelf and theme to Dec 28 through Jan 1 inclusive, Sydney time (exclusive end Jan 2 midnight). Theme already follows this effective window via Christmas priority; shelf currently starts Dec 27. Verify both boundaries. Minor/incidental shelves remain shelf-only, with no global theme. April Fools 5D should include harmless, reversible, playful site pranks in addition to decoration; propose exact pranks for Kit's approval before implementation. No actual data changes, fake security/payment alerts, blocked controls or persistent effects. Keep prank eligibility April 1 Sydney, separate from existing Apr 1–7 shelf. Classify April Fools and Christmas in July as major seasonal events. Discuss specific April Fools pranks with Kit at implementation time.
+Completed in #296: New Year's shelf and theme aligned to Dec 28 through Jan 1 inclusive, Sydney time (exclusive end Jan 2 midnight). PR reports boundary tests passed; hosted browser verification pending. Minor/incidental shelves remain shelf-only, with no global theme. April Fools 5D should include harmless, reversible, playful site pranks in addition to decoration; propose exact pranks for Kit's approval before implementation. No actual data changes, fake security/payment alerts, blocked controls or persistent effects. Keep prank eligibility April 1 Sydney, separate from existing Apr 1–7 shelf. Classify April Fools and Christmas in July as major seasonal events. Discuss specific April Fools pranks with Kit at implementation time.
