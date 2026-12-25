@@ -14,7 +14,7 @@ Numbers follow the intended first release of each update; seasonal installments 
 | 2 | Wrapped 2026 | 2026 | Complete |
 | 3 | Seasonal Shelves & Cinema Spotlights (formerly 3A) | 2026 | Complete |
 | 4 | Club Activity & Favourites (formerly 6) | 2026 | Complete |
-| 5 | Global Seasonal Themes | 2027, installments below | Planned |
+| 5 | Global Seasonal Themes | 2027, installments below | 5A merged; 5B–5F planned |
 | 6 | Media Utilities: International Streaming, Unified Enrichment | January–February | Planned |
 | 7 | Personal Collections & 2027 Tracking | After Kit returns home | Planned |
 | 8 | Doomscroll | April 1 | Planned |
@@ -22,8 +22,8 @@ Numbers follow the intended first release of each update; seasonal installments 
 | 10 | Tier Lists | Unscheduled; provisional before year-end | Planned |
 | 11 | Wrapped 2027 | December 2027 | Planned |
 
-Update 5 installments (each independently releasable):
-- 5A — New Year's theme (January).
+Update 5 installments (each independently releasable; all follow the mandatory [seasonal visual and screenshot standard](roadmap/global-seasonal-themes.md)):
+- 5A — New Year's theme (Dec 28–Jan 1 Sydney): merged [#289](https://github.com/c-kendrick/media-room/pull/289); hosted migration and preview/publication pending verification.
 - 5B — Valentine's Day theme (February).
 - 5C — Easter theme (Easter; calendar-dependent).
 - 5D — April Fools theme (April 1; existing shelf window April 1–7).
@@ -78,7 +78,7 @@ Wrapped 2026 was sealed early on Dec 24 (see [canonical title foundation](engine
 - Reuse seasonal metadata and matching infrastructure, distinct from December Christmas schedule. Ensure no overlap/priority regressions, correct Sydney boundaries, theme and shelf activation/deactivation together, and desktop/mobile/TV compatibility where applicable.
 
 ## Other scheduled updates
-- [Update 3B global seasonal themes](roadmap/global-seasonal-themes.md): New Year's, Valentine's Day, Easter, Halloween, April Fools; prioritize by actual calendar dates (Halloween later in year), Christmas in July as above. Existing seasonal shelves are already implemented; global visual themes remain separate. April Fools shelf window Apr 1–7; verify current calendar definitions.
+- [Update 5 global seasonal themes](roadmap/global-seasonal-themes.md): New Year's, Valentine's Day, Easter, Halloween, April Fools; prioritize by actual calendar dates (Halloween later in year), Christmas in July as above. Existing seasonal shelves are already implemented; global visual themes remain separate. 5A is implemented; remaining installments must follow the shared visual standard. April Fools shelf window Apr 1–7; verify current calendar definitions.
 - Apr 1: [Doomscroll](roadmap/doomscroll.md), single-item media discovery experience; details TBD.
 - Before Apr 25: [Birthday Update](roadmap/birthday-update.md), club birthday celebrations and Member's Choice.
 - TBD: [Tier Lists](roadmap/tier-lists.md), separate library type, not shelf type; custom tier boards, editable tier names/colors, drag-and-drop posters. Further design TBD.

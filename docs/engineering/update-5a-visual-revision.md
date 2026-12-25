@@ -1,6 +1,6 @@
-# Update 5A — visual revision
+# Update 5A — visual revision (completed handover)
 
-Kit explicitly instructs continuation of existing unmerged draft [PR #289](https://github.com/c-kendrick/media-room/pull/289), branch `codex/update-5a-new-year-theme`. Read latest AGENTS.md and ROADMAP.md from main; incorporate relevant main changes safely. Do not open a competing code PR. Keep existing scheduling, administrator Features gating, preview and other working infrastructure. No production changes or merge.
+Superseded by the [shared Update 5 visual standard](../roadmap/global-seasonal-themes.md). Kit approved the revised screenshots and authorized merge of [PR #289](https://github.com/c-kendrick/media-room/pull/289), merge `5f1d3e0764f5385e91f25f26a89d94d1b8c988e3`. Do not resume the old branch. Original revision instructions below are historical only; hosted migration and manual publication remain separate.
 
 ## Design correction
 The desktop and mobile screenshots at commit `5ec9466689db6eb8858dfaded1d3868749453884` were reviewed and rejected. The large Happy New Year marquee creates a new section, pushes the existing homepage down and consumes nearly 100px on mobile. The gold/champagne palette and fireworks motifs are reasonable; placement is not.
