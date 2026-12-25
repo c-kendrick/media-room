@@ -102,4 +102,52 @@ begin
 end;
 $$;
 
+reset role;
+insert into public.shelves (id, collection_id, library_id, name, section, is_dated)
+select pg_temp.game_id(40), collection_id, library_id, 'Wishlist', 'game', false
+from public.shelves where id = pg_temp.game_id(10);
+insert into public.media_activity_destinations(user_id, category, shelf_id)
+values (pg_temp.game_id(1), 'game', pg_temp.game_id(10));
+insert into public.shelf_media_items (shelf_id, media_item_id, position)
+values (pg_temp.game_id(40), pg_temp.game_id(12), 1000);
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', pg_temp.game_id(1)::text, true);
+do $$
+declare candidate jsonb;
+begin
+  candidate := public.logging_watchlist_candidate(pg_temp.game_id(11), pg_temp.game_id(10), null);
+  if candidate->>'item_id' is distinct from pg_temp.game_id(12)::text then
+    raise exception 'Verified sibling membership should be offered: %', candidate;
+  end if;
+  if public.logging_watchlist_candidate(pg_temp.game_id(11), pg_temp.game_id(40), null) is not null
+    or public.logging_watchlist_candidate(pg_temp.game_id(11), pg_temp.game_id(10), pg_temp.game_id(40)) is not null then
+    raise exception 'Non-designated destination or already removed origin prompted';
+  end if;
+  perform public.change_media_shelf_memberships(pg_temp.game_id(11), array[pg_temp.game_id(40)], array[]::uuid[], null, false, false);
+  if public.logging_watchlist_candidate(pg_temp.game_id(11), pg_temp.game_id(10), null) is not null
+    or public.remove_logged_watchlist_membership(pg_temp.game_id(11), pg_temp.game_id(10), pg_temp.game_id(12), pg_temp.game_id(40)) then
+    raise exception 'Multiple memberships must not be removed ambiguously';
+  end if;
+  perform public.change_media_shelf_memberships(pg_temp.game_id(11), array[]::uuid[], array[pg_temp.game_id(40)], null, false, false);
+  if public.remove_logged_watchlist_membership(pg_temp.game_id(11), pg_temp.game_id(10), pg_temp.game_id(12), pg_temp.game_id(40)) is not true
+    or public.remove_logged_watchlist_membership(pg_temp.game_id(11), pg_temp.game_id(10), pg_temp.game_id(12), pg_temp.game_id(40)) is not false then
+    raise exception 'Removal did not succeed once and safely handle replay';
+  end if;
+  if not exists (select 1 from public.media_items where id = pg_temp.game_id(12) and deleted_at is null and platforms = array['Switch']) then
+    raise exception 'Removal changed the item';
+  end if;
+end;
+$$;
+select set_config('request.jwt.claim.sub', pg_temp.game_id(2)::text, true);
+do $$
+begin
+  begin
+    perform public.logging_watchlist_candidate(pg_temp.game_id(11), pg_temp.game_id(10), null);
+    raise exception 'Cross-user lookup was allowed';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+
 rollback;
