@@ -1,4 +1,4 @@
-# Doomscroll discovery
+# Update 8 — April Fools Update
 
 [Roadmap](../ROADMAP.md) · [AGENTS.md](../../AGENTS.md) · [Engineering index](../engineering/README.md) · [Relevant engineering reference](../engineering/features.md)
 
@@ -6,7 +6,7 @@ Part of the **Other scheduled updates** roadmap section.
 
 ## Objective
 
-Define the Apr 1 single-item media discovery experience before implementation.
+Launch permanent Doomscroll single-item media discovery on Apr 1 alongside annually recurring April Fools pranks. Coordinate with Update 5D decorations and shelf. All seasonal April Fools elements recur Apr 1–7 inclusive Sydney, ending Apr 8 midnight. Doomscroll remains available after the event.
 
 ## Before implementation
 
@@ -15,6 +15,8 @@ Start from the latest main. Review the existing Pick an item control and discove
 ## Requirements and decisions
 
 Confirm the item pool, eligibility, entry and exit, gestures and controls, repetition, and whether any state persists. Reuse existing media cards or item details where they fit. Establish how the feature behaves once the pool is exhausted.
+
+Agree exact harmless, reversible pranks with Kit before implementation. No actual data changes, fake security/payment alerts, blocked controls or persistent effects. Register major features in administrator Features, unpublished by default; keep permanent Doomscroll availability separate from recurring prank eligibility and test preview/restoration and calendar boundaries.
 
 ## Verification and handoff
 
