@@ -1,5 +1,7 @@
 # GitHub Pages deployment preparation
 
+Historical release or setup instructions follow. Check the [engineering index](engineering/README.md) and current rollout evidence before applying changes.
+
 The project already contains:
 
 - A relative Vite base path suitable for a repository-hosted Pages site

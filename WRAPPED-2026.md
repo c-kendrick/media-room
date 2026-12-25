@@ -1,6 +1,10 @@
 # Wrapped 2026 · The Founding Year
 
-## Rollout before midnight in Sydney
+The 2026 edition was sealed manually with 117 of 117 journal entries applied and five archived payloads. See [rollout evidence](https://github.com/c-kendrick/media-room/issues/248#issuecomment-8051548965) and [annual scheduling #267](https://github.com/c-kendrick/media-room/issues/267).
+
+## Historical rollout before midnight in Sydney
+
+The following records the original pre-cutoff procedure.
 
 Deploy the capture and recording migrations before **1 January 2027 at 00:00 Australia/Sydney**, which is **31 December 2026 at 13:00 UTC**. This includes installing and verifying the Cron job. The database captures the cutoff independently of GitHub Pages and the frontend release flags.
 
