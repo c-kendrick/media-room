@@ -9,6 +9,7 @@ As of 25 December 2026. Product planning handover, not authorization to implemen
 - Media Activity, per-user/per-category logging destinations, explicit Log Item, optional dates, chronological sorting with same-date manual ordering. Verify any outstanding same-date regression before changing.
 - Add Item: Film & TV title search, provider identity, manual entry and enrichment, optimistic saving/recovery and Enter search (#238, #240). Direct additions to designated logging shelves record watched/reading_finished/played, suppress redundant addition events while retaining unrelated shelf/rating/ownership events (#241). Hosted permission fix #242 replaces custom settings with private transaction-scoped context. Corrected migration applied successfully via Supabase integration; authenticated RPC access, anonymous denial, private schema protection, RLS and unchanged recording start verified. #241/#242 merged. Live consumption test not independently performed.
 - Canonical catalogue: #245/#250/#251 foundation, app integration and identity consumers; #255/#257/#260/#265/#269/#270 follow-up fixes; #271 latest rollout documentation. Shared verified title identity, provisional fallback, personal overrides shared across user's copies, import canonical defaults or source user's metadata, ratings/social identity, reconciliation and performance. Do not merge ambiguous titles or overwrite personal metadata. Read canonical-title-foundation.md, canonical-title-dependencies.md and latest rollout documentation for exact hosted state. Remaining device/soak checks, metadata conflict review as appropriate, irreversible feature publication only after explicit approval. No assumption that merged equals fully published.
+- Books and Games canonical coverage implemented and documented as deployed (#274, #275, #277): Open Library work and exact RAWG record identities, catalogue-first search and personal versions. Signed-in production smoke checks remain outstanding; #276 enrichment optimization is merged but its Edge deployment was pending in #277.
 - Engineering knowledge base and concise AGENTS.md (#243/#264).
 
 ## Next milestone — New Year's Eve Update (target Dec 31)
@@ -16,18 +17,18 @@ Personal Collections & 2027 Tracking. Six shelf types coexist and can be reorder
 1. Normal Shelf: existing curated behavior; optional unchecked annual logging designation for the relevant year and media category. Preserve existing shelves and logging preferences; define migration/expiry semantics without deleting historical shelves or dates. Multiple libraries of same type must be handled correctly.
 2. Favourite Four: four manually chosen prominent posters; personal shelf, not Club Favourites; no automatic highest-rated substitution.
 3. Featured Item: one prominent item with text beside it; choose own review, official description, custom text or none. Multiple individually named/reorderable instances proposed.
-4. Personal Activity: own chronological feed, similar to Club Activity, respecting visibility and permissions.
+4. Personal Activity: own chronological feed, similar to Club Activity, respecting visibility and permissions. Reuse standalone Activity Management; the shelf is not a prerequisite for editing activity.
 5. Personal Statistics: configurable miniature live Wrapped-style statistics.
 6. Media Challenge: automatic progress from Media Activity (e.g. 20 books in 2027), annual/time-limited/indefinite; optional specific curated shelf scope proposed. Define counting, dates, repeat consumption and correction behavior. Allow configuration before Sydney midnight for 2027 challenges.
 Manual curation matters; do not introduce generic automatically highest-rated shelves. Preserve meaningful historical selections, activity and milestones for future Wrapped without excessive tracking. Stage separate implementation PRs if appropriate; exact UI and data contracts require investigation and review.
 
 ## Rollover — Jan 1 2027 Sydney
-Verify Wrapped 2026 cutoff at 2026-12-31 13:00 UTC / 2027-01-01 00:00 Sydney, sealed payloads/digests, replay and archive access; consult current runbook rather than assuming prior baseline state. Ensure 2027 activity/challenges continue, no reset of recording start or history. Complete recurring annual generation/publication/archive scheduling (pg_cron outstanding per prior rollout docs; verify current status). Preserve previous editions; no year-specific hardcoding. Optional admin preview/presentation adjustments. Do not perform production SQL, flag changes or cron changes without explicit permission.
+Wrapped 2026 was sealed early on Dec 24 (see canonical-title-foundation.md); archival is complete. Production activity recording is already active with starts_at = -infinity, and the recording function has no 2026-only restriction. No new activation is needed for 2027; observe actual post-midnight behavior when possible. Preserve recording start and history. Personal Collections can wait until Kit returns home. Complete recurring annual generation/publication/archive scheduling (pg_cron outstanding per prior rollout docs; verify current status). Preserve previous editions; no year-specific hardcoding. Optional admin preview/presentation adjustments. Do not perform production SQL, flag changes or cron changes without explicit permission.
 
 ## New requests from Kit — Dec 25
-### Personal Activity and Wrapped editing (suggested early January, or alongside NYE if feasible)
+### Standalone Activity Management and Wrapped editing (independent of Personal Collections)
 - Greater controls to delete from Personal Activity and remove logged stuff from Wrapped.
-- Small pencil icon at top right to enter edit mode for personal activity.
+- Kit explicitly requires activity editing to be independent of the Personal Activity shelf update. Add a small pencil icon at the top right of existing Club Activity to enter editing mode. Users can edit or delete only their own activity, never another member's, including when acting as a club administrator. Enforce ownership server-side, not just in the UI. Reuse the same controls and backend when Personal Activity shelves are introduced later. This standalone update can ship before Personal Collections.
 - Proposed controls: correct activity type/date, delete individual records, exclude incorrect logs from Wrapped. Distinguish activity deletion/exclusion from deleting media or membership; no accidental collection mutation.
 - Define whether exclusion affects only Wrapped or also challenges/statistics; preserve audit/privacy and consistency, permissions, confirmation/recovery and deduplication. Do not silently rewrite sealed editions. Any archived-edition correction policy needs explicit product approval; proposed default is preserve sealed archives. User has requested controls, not a specific storage implementation.
 
@@ -57,7 +58,7 @@ Verify Wrapped 2026 cutoff at 2026-12-31 13:00 UTC / 2027-01-01 00:00 Sydney, se
 - Automatic database backups via GitHub Actions after Kit returns; verify existing backups and restore strategy, never assume backup success.
 - Deployment/service-worker cache reliability: stale shell/navigation bundles, preserve artwork caching, avoid manual hard refresh; no confirmed fix.
 - Add Item search latency: partially addressed by catalogue-first lookup and backend optimizations; measure remaining latency before changes.
-- Annual Wrapped scheduling and cutoff verification as above.
+- Annual Wrapped scheduling remains outstanding; 2026 archive is already sealed.
 - Review latest source for any completed backlog items before opening implementation work.
 
 ## Working agreement
