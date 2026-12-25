@@ -31,6 +31,9 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
   let bookStatus = 200;
   let bookGateDenied = false;
   let rawgDifferentRecord = false;
+  let rawgAmbiguous = false;
+  let batchEntries: Record<string, unknown>[] | null = null;
+  const batchChanges: unknown[] = [];
 
   try {
     Deno.serve = ((handler: (request: Request) => Response | Promise<Response>) => {
@@ -52,6 +55,7 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
       if (path === '/rest/v1/media_items') {
         assert.equal(url.searchParams.get('deleted_at'), 'is.null');
         assert.equal(url.searchParams.get('libraries.deleted_at'), 'is.null');
+        if (batchEntries) return body(batchEntries);
         if (binned || removedLibrary) return body({ code: 'PGRST116', message: 'No rows' }, 406);
         return body({
           id: 'item', collection_id: 'collection', type: 'film', title: 'Synthetic Work', year: 2020,
@@ -59,7 +63,11 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
         });
       }
       if (path === '/rest/v1/rpc/load_effective_media_items') return effectiveUnavailable
-        ? body({ code: '57014', message: 'Timed out' }, 503) : body([{ id: 'item' }]);
+        ? body({ code: '57014', message: 'Timed out' }, 503) : body(batchEntries ?? [{ id: 'item' }]);
+      if (path === '/rest/v1/rpc/save_enrichment_if_blank') return request.json().then((payload) => {
+        batchChanges.push(payload);
+        return body({ applied: payload.changes });
+      });
       if (path === '/rest/v1/rpc/claim_enrichment_request') return body({ allowed: true });
       if (path === '/rest/v1/rpc/shelf_collaboration_is_active' ||
         path === '/rest/v1/rpc/collaborative_media_membership_is_valid') return body(contributor);
@@ -86,6 +94,7 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
           { id: 72001, name: 'Fixture Game', released: '2002-12-23' },
           { id: 72002, name: 'Fixture Game Remastered', released: '2022-12-23' },
           { id: 0, name: 'Invalid record' },
+          ...(rawgAmbiguous ? [{ id: 72003, name: 'Fixture Game Remastered', released: '2022-12-24' }] : []),
         ] });
         if (path === '/api/games/72002') return body({
           id: rawgDifferentRecord ? 72001 : 72002,
@@ -94,6 +103,9 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
           platforms: [{ platform: { name: 'PC' } }, { platform: { name: 'Switch' } }],
         });
       }
+      if (url.hostname === 'www.googleapis.com' && path === '/books/v1/volumes') return body({ items: [{
+        id: 'fixture-volume', volumeInfo: { title: 'Missing Book Synopsis', publishedDate: '2020', description: 'A book synopsis' },
+      }] });
       if (url.hostname === 'openlibrary.org') {
         if (bookStatus !== 200) return body({}, bookStatus);
         if (path === '/search.json') return body({ docs: [
@@ -195,6 +207,55 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
         const game = await (await send({ game_title_match: '72002' })).json();
         assert.equal(game.match.canonical_title_id, 'game-canonical-id');
         assert.equal(game.match.rawg_game_id, '72002');
+
+        const complete = { year: 2022, creator: 'Fixture', description: 'Complete', genres: ['Adventure'] };
+        batchEntries = [
+          ...Array.from({ length: 50 }, (_, id) => ({
+            ...complete, id: 'complete-game-' + id, type: 'game', title: 'Complete game', platforms: ['PC'],
+          })),
+          { ...complete, id: 'selected-game', type: 'game', title: 'Selected game', external_ids: { rawg_game: '72002' } },
+          { ...complete, id: 'incomplete-game', type: 'game', title: 'Fixture Game Remastered', description: null, platforms: ['PC'] },
+        ];
+        const gameBatch = { enrich_section: 'game', collection_id: 'collection' };
+        requests.length = 0;
+        batchChanges.length = 0;
+        const reviewed = await (await send(gameBatch)).json();
+        assert.equal(reviewed.reviewed, 1);
+        assert.equal(reviewed.enriched, 1);
+        assert.deepEqual(requests.filter((path) => path.startsWith('/api/games')), ['/api/games', '/api/games/72002']);
+        assert.deepEqual(batchChanges, [{
+          target_media_item_id: 'incomplete-game', changes: { description: 'A game synopsis' }, catalogue_preview: false,
+        }]);
+
+        rawgAmbiguous = true;
+        requests.length = 0;
+        const ambiguous = await (await send(gameBatch)).json();
+        assert.equal(ambiguous.enriched, 0);
+        assert.deepEqual(requests.filter((path) => path.startsWith('/api/games')), ['/api/games']);
+        rawgAmbiguous = false;
+        batchEntries[batchEntries.length - 1].year = 2002;
+        requests.length = 0;
+        const wrongYear = await (await send(gameBatch)).json();
+        assert.equal(wrongYear.enriched, 0);
+        assert.deepEqual(requests.filter((path) => path.startsWith('/api/games')), ['/api/games']);
+
+        batchEntries = [
+          ...Array.from({ length: 50 }, (_, id) => ({
+            ...complete, id: 'complete-book-' + id, type: 'book', title: 'Complete book',
+          })),
+          { ...complete, id: 'selected-book', type: 'book', title: 'Selected book', genres: [], external_ids: { open_library_work: '81001W' } },
+          { ...complete, id: 'incomplete-book', type: 'book', title: 'Missing Book Synopsis', year: 2020, description: null },
+        ];
+        requests.length = 0;
+        batchChanges.length = 0;
+        const books = await (await send({ enrich_section: 'book', collection_id: 'collection' })).json();
+        assert.equal(books.reviewed, 1);
+        assert.equal(books.enriched, 1);
+        assert.deepEqual(requests.filter((path) => path === '/books/v1/volumes' || path.startsWith('/works/')), ['/books/v1/volumes']);
+        assert.deepEqual(batchChanges, [{
+          target_media_item_id: 'incomplete-book', changes: { description: 'A book synopsis' }, catalogue_preview: false,
+        }]);
+        batchEntries = null;
       }
       requests.length = 0;
       const exactGame = await send({ draft: { type: 'game', title: 'Custom title', year: 2022, rawg_game_id: '72002' } });
