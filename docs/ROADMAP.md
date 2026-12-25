@@ -16,50 +16,50 @@ As of 25 December 2026. Living product plan, not authorization to implement or d
 - Engineering knowledge base and concise AGENTS.md (#243/#264).
 
 ## Personal Collections — after Kit returns home
-Personal Collections & 2027 Tracking. Six shelf types coexist and can be reordered in personal libraries. Redesign Create Shelf to make selecting/configuring these types intuitive; use existing walnut/ivory visual language, responsive layouts and existing components.
-1. Normal Shelf: existing curated behavior; optional unchecked annual logging designation for the relevant year and media category. Preserve existing shelves and logging preferences; define migration/expiry semantics without deleting historical shelves or dates. Multiple libraries of same type must be handled correctly.
-2. Favourite Four: four manually chosen prominent posters; personal shelf, not Club Favourites; no automatic highest-rated substitution.
-3. Featured Item: one prominent item with text beside it; choose own review, official description, custom text or none. Multiple individually named/reorderable instances proposed.
-4. Personal Activity: own chronological feed, similar to Club Activity, respecting visibility and permissions. Reuse standalone Activity Management; the shelf is not a prerequisite for editing activity.
-5. Personal Statistics: configurable miniature live Wrapped-style statistics.
-6. Media Challenge: automatic progress from Media Activity (e.g. 20 books in 2027), annual/time-limited/indefinite; optional specific curated shelf scope proposed. Define counting, dates, repeat consumption and correction behavior. Allow configuration for the relevant calendar year.
+Personal Collections & 2027 Tracking. Six shelf types coexist and can be reordered in personal libraries. [Redesign Create Shelf](roadmap/create-shelf.md) to make selecting/configuring these types intuitive; use existing walnut/ivory visual language, responsive layouts and existing components.
+1. [Normal Shelf](roadmap/normal-shelf.md): existing curated behavior; optional unchecked annual logging designation for the relevant year and media category. Preserve existing shelves and logging preferences; define migration/expiry semantics without deleting historical shelves or dates. Multiple libraries of same type must be handled correctly.
+2. [Favourite Four](roadmap/favourite-four.md): four manually chosen prominent posters; personal shelf, not Club Favourites; no automatic highest-rated substitution.
+3. [Featured Item](roadmap/featured-item.md): one prominent item with text beside it; choose own review, official description, custom text or none. Multiple individually named/reorderable instances proposed.
+4. [Personal Activity](roadmap/personal-activity.md): own chronological feed, similar to Club Activity, respecting visibility and permissions. Reuse standalone Activity Management; the shelf is not a prerequisite for editing activity.
+5. [Personal Statistics](roadmap/personal-statistics.md): configurable miniature live Wrapped-style statistics.
+6. [Media Challenge](roadmap/media-challenge.md): automatic progress from Media Activity (e.g. 20 books in 2027), annual/time-limited/indefinite; optional specific curated shelf scope proposed. Define counting, dates, repeat consumption and correction behavior. Allow configuration for the relevant calendar year.
 Manual curation matters; do not introduce generic automatically highest-rated shelves. Preserve meaningful historical selections, activity and milestones for future Wrapped without excessive tracking. Stage separate implementation PRs if appropriate; exact UI and data contracts require investigation and review.
 
 ## Rollover — Jan 1 2027 Sydney
-Wrapped 2026 was sealed early on Dec 24 (see [canonical title foundation](engineering/canonical-title-foundation.md)); archival is complete. Production activity recording is already active with starts_at = -infinity, and the recording function has no 2026-only restriction. No new activation is needed for 2027; observe actual post-midnight behavior when possible. Preserve recording start and history. Personal Collections can wait until Kit returns home. Complete recurring annual generation/publication/archive scheduling (pg_cron outstanding per prior rollout docs; verify current status). Preserve previous editions; no year-specific hardcoding. Optional admin preview/presentation adjustments. Do not perform production SQL, flag changes or cron changes without explicit permission.
+Wrapped 2026 was sealed early on Dec 24 (see [canonical title foundation](engineering/canonical-title-foundation.md)); archival is complete. Production activity recording is already active with starts_at = -infinity, and the recording function has no 2026-only restriction. No new activation is needed for 2027; observe actual post-midnight behavior when possible. Preserve recording start and history. Personal Collections can wait until Kit returns home. Complete [recurring annual generation, publication and archive scheduling](roadmap/wrapped-rollover.md) (pg_cron outstanding per prior rollout docs; verify current status). Preserve previous editions; no year-specific hardcoding. Optional admin preview/presentation adjustments. Do not perform production SQL, flag changes or cron changes without explicit permission.
 
 ## Independent feature updates
 ### Wrapped-only exclusions (separate decision)
-- Owner-only Club Activity editing/deletion is implemented independently of Personal Collections. Remaining Wrapped-only exclusion policy requires product approval: define effects on challenges/statistics, preserve sealed archives, and distinguish exclusion from activity or media deletion.
+- Owner-only Club Activity editing/deletion is implemented independently of Personal Collections. Remaining [Wrapped-only exclusion policy](roadmap/wrapped-exclusions.md) requires product approval: define effects on challenges/statistics, preserve sealed archives, and distinguish exclusion from activity or media deletion.
 
 ### Collection management (suggested January; Create Shelf redesign belongs with Personal Collections)
-- Change how a new shelf is created to support the new shelf types.
-- Unify Enrich Details and Enrich Poster into one Enrich button. Preserve manual edits, existing provider identity, canonical defaults vs personal overrides, and ability to accept/reject proposed changes; do not overwrite unrelated fields. Reuse provider request/caching where possible; avoid redundant requests. Investigate existing behavior first.
+- [Redesign Create Shelf](roadmap/create-shelf.md) to support the new shelf types.
+- [Unify Enrich Details and Enrich Poster](roadmap/unified-enrichment.md) into one Enrich button. Preserve manual edits, existing provider identity, canonical defaults vs personal overrides, and ability to accept/reject proposed changes; do not overwrite unrelated fields. Reuse provider request/caching where possible; avoid redundant requests. Investigate existing behavior first.
 
 
 ### International streaming (suggested January–February)
-- Add other-country support for Where to Watch streaming availability.
+- [Add other-country support](roadmap/international-streaming.md) for Where to Watch streaming availability.
 - Proposed per-account saved country preference (Australia default for existing users) plus temporary country viewing without changing default. Confirm UX and defaults with Kit. Ensure provider region codes, cache keys, request deduplication, accurate availability labels, and graceful unsupported regions. Do not confuse streaming country with timezone, locale, or account location.
 
 ### Christmas in July (part of Update 3B)
-- User requests a weeklong seasonal shelf centred around mid-July, prioritising Australian and/or Christmas movies, with Christmas decorations for the same week.
+- The [Christmas in July brief](roadmap/christmas-in-july.md) covers the requested weeklong seasonal shelf centred around mid-July, prioritising Australian and/or Christmas movies, with Christmas decorations for the same week.
 - Proposed annual dates July 12–18 inclusive, Australia/Sydney; not yet confirmed. Prioritize Australian Christmas films within Christmas content; whether to include non-Christmas Australian films is open. Optional Australian winter Christmas visual variation, not mandatory.
 - Reuse seasonal metadata and matching infrastructure, distinct from December Christmas schedule. Ensure no overlap/priority regressions, correct Sydney boundaries, theme and shelf activation/deactivation together, and desktop/mobile/TV compatibility where applicable.
 
 ## Other scheduled updates
-- Update 3B global seasonal themes: New Year's, Valentine's Day, Easter, Halloween, April Fools; prioritize by actual calendar dates (Halloween later in year), Christmas in July as above. Existing seasonal shelves are already implemented; global visual themes remain separate. April Fools shelf window Apr 1–7; verify current calendar definitions.
-- Apr 1: Doomscroll, single-item media discovery experience; details TBD.
-- Before Apr 25: Birthday Update, club birthday celebrations and Member's Choice.
-- TBD: Tier Lists, separate library type, not shelf type; custom tier boards, editable tier names/colors, drag-and-drop posters. Further design TBD.
-- Dec 2027: Wrapped 2027, full-year statistics, challenges, milestones, annual comparisons and club awards, subject to actual data and approved design.
+- [Update 3B global seasonal themes](roadmap/global-seasonal-themes.md): New Year's, Valentine's Day, Easter, Halloween, April Fools; prioritize by actual calendar dates (Halloween later in year), Christmas in July as above. Existing seasonal shelves are already implemented; global visual themes remain separate. April Fools shelf window Apr 1–7; verify current calendar definitions.
+- Apr 1: [Doomscroll](roadmap/doomscroll.md), single-item media discovery experience; details TBD.
+- Before Apr 25: [Birthday Update](roadmap/birthday-update.md), club birthday celebrations and Member's Choice.
+- TBD: [Tier Lists](roadmap/tier-lists.md), separate library type, not shelf type; custom tier boards, editable tier names/colors, drag-and-drop posters. Further design TBD.
+- Dec 2027: [Wrapped 2027](roadmap/wrapped-2027.md), full-year statistics, challenges, milestones, annual comparisons and club awards, subject to actual data and approved design.
 
 ## Technical backlog
-- Finish canonical rollout device checks (authenticated desktop/mobile, TV and Android TV WebView), soak and conflict review, then explicit permanent-publication approval.
-- Automatic database backups via GitHub Actions after Kit returns; verify existing backups and restore strategy, never assume backup success.
-- Deployment/service-worker cache reliability: stale shell/navigation bundles, preserve artwork caching, avoid manual hard refresh; no confirmed fix.
-- Add Item search latency: partially addressed by catalogue-first lookup and backend optimizations; measure remaining latency before changes.
-- Annual Wrapped scheduling remains outstanding; 2026 archive is already sealed.
-- Deploy the merged #276 enrichment optimization if still pending; verify hosted state first.
+- Finish [canonical rollout device checks](roadmap/canonical-rollout.md) (authenticated desktop/mobile, TV and Android TV WebView), soak and conflict review, then explicit permanent-publication approval.
+- [Automatic database backups via GitHub Actions](roadmap/automatic-backups.md) after Kit returns; verify existing backups and restore strategy, never assume backup success.
+- [Deployment and service-worker cache reliability](roadmap/deployment-cache-reliability.md): stale shell/navigation bundles, preserve artwork caching, avoid manual hard refresh; no confirmed fix.
+- [Add Item search latency](roadmap/add-item-search-latency.md): partially addressed by catalogue-first lookup and backend optimizations; measure remaining latency before changes.
+- [Annual Wrapped scheduling](roadmap/wrapped-rollover.md) remains outstanding; 2026 archive is already sealed.
+- [Deploy the merged #276 enrichment optimization](roadmap/enrichment-optimization-rollout.md) if still pending; verify hosted state first.
 - Review latest source for any completed backlog items before opening implementation work.
 
 ## Working agreement
