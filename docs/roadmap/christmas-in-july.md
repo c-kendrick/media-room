@@ -23,3 +23,6 @@ Prioritise Australian Christmas films within Christmas content. Get a decision o
 Test both Sydney boundaries, schedule collisions, desktop and mobile, and TV where the surface is shared. Check that the December event follows its own schedule.
 
 For code changes, follow the checks in AGENTS.md and open a fresh draft PR. Report what passed, any outstanding checks and any migration or deployment requirements. Obtain separate approval before making production changes.
+
+## Proposed shelf selection order (pending Kit confirmation)
+Use existing club catalogue and seasonal matching: Australian Christmas film/TV first, other Christmas film/TV second, optionally Australian non-Christmas film/TV third (explicit decision still required). Deduplicate and preserve visibility, personal ratings and canonical identity. Do not import unrelated titles or invent metadata. July 12–18 remains proposed.
