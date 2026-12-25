@@ -1632,13 +1632,13 @@ test('Add Item search is optional and saves screen identity with the existing sh
     read('supabase/functions/_shared/tmdb-title-search.ts'), read('supabase/migrations/20261218070000_add_item_tmdb_identity.sql'),
   ]);
   const addDialog = app.slice(app.indexOf('function AddMediaDialog'), app.indexOf('function BulkImportDialog'));
-  assert.match(addDialog, /accessToken && section === 'screen' && !importMode/);
-  assert.match(addDialog, /if \(selectedTitle\?\.type === item.type\) item.external_ids = \{ tmdb: String\(selectedTitle.tmdb_id\) \}/);
+  assert.match(addDialog, /accessToken && !importMode && \(\s*section === 'screen'/);
+  assert.match(addDialog, /if \(selectedTitle\?\.type === item.type\) \{\s*if \(selectedTitle.tmdb_id\) item.external_ids = \{ tmdb: String\(selectedTitle.tmdb_id\) \}/);
   assert.match(addDialog, /await onSave\(item, shelfIds, priorityWatch, \{ form, loggedDate, selectedTitle, detailsOpen:/);
   assert.match(addDialog, /Enrich details/);
   assert.match(addDialog, /Enrich poster/);
   assert.match(panel, /request === version.current/);
-  assert.match(panel, /match\?\.type !== candidate.type \|\| match\?\.tmdb_id !== candidate.tmdb_id/);
+  assert.match(panel, /match\?\.type !== candidate.type[\s\S]*match\?\.tmdb_id !== candidate.tmdb_id/);
   assert.match(tmdb, /'search\/multi'/);
   assert.match(tmdb, /append_to_response: 'credits,' \+ tmdbShelfResponse\(endpoint\)/);
   assert.match(edge, /searchTmdbTitles[\s\S]*getTmdbTitle\(type, id, key\)[\s\S]*cacheTitleShelfMetadata\(result\)/);
@@ -4994,7 +4994,7 @@ test('Provisional fallback, verified-only canonical_title_id, audited relink mig
   assert.match(refreshShelf, /ensure_provider_canonical_title/);
   assert.match(refreshShelf, /relink_provider_provisional_items/);
   assert.match(refreshShelf, /sync_seasonal_title_metadata/);
-  assert.match(app, /const titleSearchEnabled = Boolean\(accessToken && section === 'screen' && !importMode\);/);
+  assert.match(app, /canonicalTitlesAvailable && \(section === 'book' \|\| section === 'game'\)/);
 });
 
 test('processShelfMatchBatch checkpoints rows only after canonical RPCs succeed and keeps failed rows retryable', async () => {

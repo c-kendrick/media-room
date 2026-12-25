@@ -1,6 +1,7 @@
 // Deploy with: supabase functions deploy enrich-poster
 // Protected secrets: TMDB_API_KEY, GOOGLE_BOOKS_API_KEY, STEAMGRIDDB_API_KEY
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { getOpenLibraryWork, openLibraryWorkId } from '../_shared/open-library-work.ts';
 import { enrichmentDraft } from '../_shared/enrichment-draft.ts';
 import { loadEnrichmentItems, saveBlankEnrichment } from '../_shared/enrichment-store.ts';
 
@@ -12,8 +13,8 @@ const yearFrom = (value: unknown) => {
   return /^[1-9][0-9]{3}$/.test(year) ? Number(year) : null;
 };
 
-type MediaItem = { id: string; collection_id: string; type: 'film' | 'television' | 'book' | 'game'; title: string; year: number | null; poster_url?: string | null; contributor_id?: string | null; contributed_to_shelf_id?: string | null };
-type ProviderItem = Pick<MediaItem, 'type' | 'title' | 'year'>;
+type MediaItem = { id: string; collection_id: string; type: 'film' | 'television' | 'book' | 'game'; title: string; year: number | null; poster_url?: string | null; contributor_id?: string | null; contributed_to_shelf_id?: string | null; external_ids?: Record<string, unknown> };
+type ProviderItem = Pick<MediaItem, 'type' | 'title' | 'year' | 'external_ids'>;
 type Candidate = { id: string | number; title: string; year: number | null; poster_url: string; provider: string; year_fallback?: boolean };
 type TmdbEndpoint = 'movie' | 'tv';
 type TmdbMatch = { id: number; title?: string; name?: string; poster_path?: string; release_date?: string; first_air_date?: string };
@@ -87,6 +88,13 @@ async function openLibraryCandidates(item: ProviderItem, query?: string): Promis
 }
 
 async function bookCandidates(item: ProviderItem, query?: string): Promise<Candidate[]> {
+  const workId = openLibraryWorkId(item.external_ids);
+  if (workId) {
+    const work = await getOpenLibraryWork(workId, { includeAuthors: false });
+    return work?.poster_url ? [{
+      id: workId, title: work.title, year: work.year, poster_url: work.poster_url, provider: 'open-library',
+    }] : [];
+  }
   const google = await googleBookCandidates(item, query);
   if (google.length) return google;
   return openLibraryCandidates(item, query);
@@ -115,7 +123,7 @@ function providerCandidates(item: ProviderItem, query?: string) {
 
 async function confidentPoster(item: MediaItem) {
   const candidates = await providerCandidates(item);
-  if (item.type === 'game') return candidates[0] || null;
+  if (item.type === 'game' || (item.type === 'book' && openLibraryWorkId(item.external_ids))) return candidates[0] || null;
   const exact = candidates.filter((candidate) => normalized(candidate.title) === normalized(item.title)
     && (!item.year || candidate.year === null || candidate.year === item.year)
     && !(candidate.year_fallback && item.year && candidate.year !== item.year));
@@ -165,7 +173,7 @@ Deno.serve(async (request) => {
       if (!draft) return json({ error: 'Enter a valid title, media type, and optional year.' }, 400);
       const limited = await enforceRateLimit(client, 'poster-search');
       if (limited) return limited;
-      return json({ candidates: (await providerCandidates(draft)).slice(0, 8) });
+      return json({ candidates: (await providerCandidates({ ...draft, external_ids: { open_library_work: body.draft.book_work_id } })).slice(0, 8) });
     }
     const isAdmin = profile?.role === 'admin';
 
@@ -174,7 +182,7 @@ Deno.serve(async (request) => {
       const { data: collection } = await client.from('collections').select('id,owner_id').eq('id', body.collection_id).single();
       if (!collection || (collection.owner_id !== user.id && !isAdmin)) return json({ error: 'Only the collection owner or an administrator can enrich posters.' }, 403);
       const types = body.enrich_section === 'screen' ? ['film', 'television'] : [body.enrich_section];
-      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,poster_url,libraries!inner(deleted_at)').eq('collection_id', collection.id).in('type', types).is('deleted_at', null).is('libraries.deleted_at', null);
+      let itemQuery = client.from('media_items').select('id,collection_id,library_id,type,title,year,poster_url,external_ids,libraries!inner(deleted_at)').eq('collection_id', collection.id).in('type', types).is('deleted_at', null).is('libraries.deleted_at', null);
       if (body.library_id) itemQuery = itemQuery.eq('library_id', body.library_id);
       const { data: collectionItems, error: itemsError } = await itemQuery;
       if (itemsError) return json({ error: itemsError.message }, 400);
@@ -204,7 +212,7 @@ Deno.serve(async (request) => {
     }
 
     const { media_item_id, query, choose_url } = body;
-    const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,poster_url,contributor_id,contributed_to_shelf_id,libraries!inner(deleted_at)').is('libraries.deleted_at', null).is('deleted_at', null).eq('id', media_item_id).single();
+    const { data: item, error } = await client.from('media_items').select('id,collection_id,type,title,year,poster_url,external_ids,contributor_id,contributed_to_shelf_id,libraries!inner(deleted_at)').is('libraries.deleted_at', null).is('deleted_at', null).eq('id', media_item_id).single();
     if (error || !item) return json({ error: 'Media item was not found.' }, 404);
     if (!await canEnrichMediaItem(client, item, user.id, isAdmin)) return json({ error: 'Only the collection owner, an administrator, or the active collaborator who added this item can enrich its poster.' }, 403);
     const { items: [effectiveItem], legacyOnly } = await loadEnrichmentItems(client, [item as MediaItem], cataloguePreview);

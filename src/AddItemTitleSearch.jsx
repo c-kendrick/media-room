@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronRight, Clapperboard, Search, X } from 'lucide-react';
-import { getCanonicalTitleForViewer, loadScreenTitle, searchCanonicalTitles, searchScreenTitles } from './media-write.js';
+import { getCanonicalTitleForViewer, loadBookTitle, loadScreenTitle, searchBookTitles, searchCanonicalTitles, searchScreenTitles } from './media-write.js';
 import { normalizeCanonicalSearchMatch } from './canonical-titles.js';
 
 export function useAddItemTitleSearch(accessToken, onMatch, {
   canonicalEnabled = false,
   canonicalPreview = false,
   targetTypes = null,
-  allowTmdbFallback = true,
+  fallbackProvider = null,
   includeViewerState = true,
 } = {}) {
   const [panel, setPanel] = useState(null);
@@ -19,21 +19,23 @@ export function useAddItemTitleSearch(accessToken, onMatch, {
     setPanel(null);
   };
 
-  const searchTmdb = async (title) => {
+  const searchProvider = async (title) => {
     const request = ++version.current;
-    setPanel({ searching: true, source: 'tmdb', query: title, matches: [], error: '' });
+    setPanel({ searching: true, source: fallbackProvider, query: title, matches: [], error: '' });
     try {
       if (title.trim().length > 300) throw new Error('Enter a title of up to 300 characters.');
-      const { matches } = await searchScreenTitles(accessToken, title);
+      const { matches } = fallbackProvider === 'open-library'
+        ? await searchBookTitles(accessToken, title, canonicalPreview)
+        : await searchScreenTitles(accessToken, title);
       if (!Array.isArray(matches)) throw new Error('Title search could not be completed.');
-      if (request === version.current) setPanel({ source: 'tmdb', query: title, matches, error: '' });
+      if (request === version.current) setPanel({ source: fallbackProvider, query: title, matches, error: '' });
     } catch (error) {
-      if (request === version.current) setPanel({ source: 'tmdb', query: title, matches: [], error: error.message || 'Title search could not be completed.' });
+      if (request === version.current) setPanel({ source: fallbackProvider, query: title, matches: [], error: error.message || 'Title search could not be completed.' });
     }
   };
 
   const search = async (title) => {
-    if (!canonicalEnabled) return searchTmdb(title);
+    if (!canonicalEnabled) return searchProvider(title);
     const request = ++version.current;
     setPanel({ searching: true, source: 'catalogue', query: title, matches: [], error: '' });
     try {
@@ -41,19 +43,15 @@ export function useAddItemTitleSearch(accessToken, onMatch, {
       const rows = await searchCanonicalTitles(accessToken, title, targetTypes, { cataloguePreview: canonicalPreview });
       const catalogueMatches = Array.isArray(rows) ? rows.map(normalizeCanonicalSearchMatch).filter(Boolean) : [];
       if (request !== version.current) return;
-      if (catalogueMatches.length > 0 || !allowTmdbFallback) {
+      if (catalogueMatches.length > 0 || !fallbackProvider) {
         setPanel({ source: 'catalogue', query: title, matches: catalogueMatches, error: '' });
         return;
       }
-      await searchTmdb(title);
+      await searchProvider(title);
     } catch (error) {
-      if (error?.code === 'PGRST202' && allowTmdbFallback) {
-        if (request === version.current) await searchTmdb(title);
-        return;
-      }
       if (request === version.current) {
-        if (allowTmdbFallback) {
-          await searchTmdb(title);
+        if (fallbackProvider === 'tmdb') {
+          await searchProvider(title);
         } else {
           setPanel({ source: 'catalogue', query: title, matches: [], error: error.message || 'Catalogue search could not be completed.' });
         }
@@ -70,16 +68,26 @@ export function useAddItemTitleSearch(accessToken, onMatch, {
     const request = ++version.current;
     setPanel((current) => ({ ...current, loading: candidate, error: '' }));
     try {
-      const { match } = await loadScreenTitle(accessToken, candidate);
-      if (match?.type !== candidate.type || match?.tmdb_id !== candidate.tmdb_id) {
+      const bookWorkId = candidate.book_work_id;
+      const { match } = bookWorkId
+        ? await loadBookTitle(accessToken, bookWorkId, canonicalPreview)
+        : await loadScreenTitle(accessToken, candidate);
+      if (match?.type !== candidate.type || (bookWorkId
+        ? match?.book_work_id !== bookWorkId || !match.canonical_title_id
+        : match?.tmdb_id !== candidate.tmdb_id)) {
         throw new Error('Details did not match the selected title. Try again.');
       }
       let viewerContext = null;
-      if (canonicalEnabled && includeViewerState && match.canonical_title_id) {
-        viewerContext = await getCanonicalTitleForViewer(accessToken, match.canonical_title_id, { cataloguePreview: canonicalPreview }).catch(() => null);
+      if (canonicalEnabled && (includeViewerState || bookWorkId) && match.canonical_title_id) {
+        const contextRequest = getCanonicalTitleForViewer(accessToken, match.canonical_title_id, { cataloguePreview: canonicalPreview });
+        viewerContext = bookWorkId ? await contextRequest : await contextRequest.catch(() => null);
       }
       if (request === version.current) {
-        onMatch({
+        const bookMatch = bookWorkId ? normalizeCanonicalSearchMatch(viewerContext) : null;
+        if (bookWorkId && bookMatch?.book_work_id !== bookWorkId) {
+          throw new Error('The catalogue did not return the selected work. Try again.');
+        }
+        onMatch(bookMatch ? { ...bookMatch, source: 'open-library' } : {
           ...match,
           year: match.year ?? candidate.year,
           poster_url: match.poster_url || candidate.poster_url,
@@ -99,7 +107,7 @@ export function useAddItemTitleSearch(accessToken, onMatch, {
     }
   };
 
-  return { panel, search, searchTmdb, choose, dismiss };
+  return { panel, search, searchProvider, choose, dismiss, fallbackProvider };
 }
 
 function TitleArtwork({ poster }) {
@@ -122,6 +130,7 @@ function TitleSummary({ match, distinguishing = false, showViewerState = true })
     <span>
       {match.year || 'Year unknown'} · {TYPE_LABELS[match.type] || match.type}
       {match.source === 'catalogue' && ' · Catalogue'}
+      {match.type === 'book' && match.creator && ` · ${match.creator}`}
     </span>
     {distinguishing && match.original_title && <small>{match.original_title}</small>}
     {distinguishing && match.overview && <small className="add-title-overview">{match.overview}</small>}
@@ -130,12 +139,12 @@ function TitleSummary({ match, distinguishing = false, showViewerState = true })
 
 export function AddItemTitleSearch({
   title, onNameChange, placeholder, saving, lookup, selected, poster, onClear,
-  allowTmdbFallback = true, showViewerState = true,
+  showViewerState = true,
 }) {
   const inputId = useId();
   const panelId = useId();
   const input = useRef(null);
-  const { panel, search, searchTmdb, choose, dismiss } = lookup;
+  const { panel, search, searchProvider, choose, dismiss, fallbackProvider } = lookup;
   const searchDisabled = saving || !title.trim() || panel?.searching;
   const searchTitle = () => {
     if (!searchDisabled) void search(title);
@@ -159,12 +168,12 @@ export function AddItemTitleSearch({
         <strong>{panel.source === 'catalogue' ? 'Catalogue results' : 'Search results'}</strong>
         <button type="button" className="quiet-button" aria-label="Dismiss search results" onClick={() => { dismiss(); input.current?.focus(); }}><X size={15} /></button>
       </div>
-      {panel.searching && <p role="status">{panel.source === 'catalogue' ? 'Searching catalogue…' : 'Searching for films and television…'}</p>}
+      {panel.searching && <p role="status">{panel.source === 'catalogue' ? 'Searching catalogue…' : panel.source === 'open-library' ? 'Searching Open Library…' : 'Searching for films and television…'}</p>}
       {panel.loading && <p role="status">Loading details for {panel.loading.title}…</p>}
       {panel.error && <p role="alert">{panel.error}</p>}
-      {!panel.searching && !panel.error && panel.matches.length === 0 && <p role="status">{panel.source === 'catalogue' ? 'No matching catalogue titles found.' : 'No matching films or television shows found.'}</p>}
+      {!panel.searching && !panel.error && panel.matches.length === 0 && <p role="status">{panel.source === 'catalogue' ? 'No matching catalogue titles found.' : panel.source === 'open-library' ? 'No matching Open Library works found.' : 'No matching films or television shows found.'}</p>}
       {panel.matches.length > 0 && <ul>
-        {panel.matches.map((match) => <li key={match.canonical_title_id ? `catalogue:${match.canonical_title_id}` : `${match.type}:${match.tmdb_id}`}>
+        {panel.matches.map((match) => <li key={match.canonical_title_id ? `catalogue:${match.canonical_title_id}` : `${match.type}:${match.book_work_id || match.tmdb_id}`}>
           <button type="button" className="add-title-result" disabled={panel.loading === match || saving} onClick={async (event) => {
             const button = event.currentTarget;
             if (await choose(match) && (document.activeElement === button || document.activeElement === document.body)) {
@@ -177,8 +186,8 @@ export function AddItemTitleSearch({
           </button>
         </li>)}
       </ul>}
-      {!panel.searching && panel.source === 'catalogue' && allowTmdbFallback && <div className="add-title-fallback-row">
-        <button type="button" className="text-button" disabled={saving || !panel.query?.trim()} onClick={() => void searchTmdb(panel.query)}>Search TMDB instead</button>
+      {!panel.searching && panel.source === 'catalogue' && fallbackProvider && <div className="add-title-fallback-row">
+        <button type="button" className="text-button" disabled={saving || !panel.query?.trim()} onClick={() => void searchProvider(panel.query)}>{fallbackProvider === 'open-library' ? 'Search Open Library instead' : 'Search TMDB instead'}</button>
       </div>}
     </section>}
     {selected && <div className="add-title-selected" aria-label="Selected title">

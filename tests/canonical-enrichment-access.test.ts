@@ -15,6 +15,7 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
     SUPABASE_URL: 'https://database.example.invalid',
     SUPABASE_ANON_KEY: 'synthetic-key',
     TMDB_API_KEY: 'synthetic-tmdb-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-key',
   };
   const priorSettings = Object.keys(settings).map((key) => [key, Deno.env.get(key)] as const);
   for (const [key, value] of Object.entries(settings)) Deno.env.set(key, value);
@@ -26,6 +27,8 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
   let contributor = false;
   let effectiveUnavailable = false;
   const requests: string[] = [];
+  let bookStatus = 200;
+  let bookGateDenied = false;
 
   try {
     Deno.serve = ((handler: (request: Request) => Response | Promise<Response>) => {
@@ -58,6 +61,32 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
       if (path === '/rest/v1/rpc/claim_enrichment_request') return body({ allowed: true });
       if (path === '/rest/v1/rpc/shelf_collaboration_is_active' ||
         path === '/rest/v1/rpc/collaborative_media_membership_is_valid') return body(contributor);
+      if (path === '/rest/v1/rpc/search_canonical_titles') return bookGateDenied
+        ? body({ code: '42501', message: 'Disabled' }, 403) : body([]);
+      if (path === '/rest/v1/rpc/ensure_provider_canonical_title') {
+        return request.json().then((payload) => {
+          assert.equal(payload.provider_name, 'open_library_work');
+          assert.equal(payload.provider_work_id, '81001W');
+          assert.equal(payload.canonical_defaults.title, 'Paper Observatory');
+          assert.equal(payload.canonical_defaults.creator, 'A. Reader');
+          return body({ title_id: 'book-canonical-id' });
+        });
+      }
+      if (url.hostname === 'openlibrary.org') {
+        if (bookStatus !== 200) return body({}, bookStatus);
+        if (path === '/search.json') return body({ docs: [
+          { key: '/works/OL81001W', title: 'Paper Observatory', author_name: ['A. Reader'] },
+          { key: '/works/OL81002W', title: 'Paper Observatory', author_name: ['B. Reader'] },
+          { key: '/books/OL81001M', title: 'Paper Observatory, collector edition' },
+          { title: 'No work ID' },
+        ] });
+        if (path === '/works/OL81001W.json') return body({
+          key: '/works/OL81001W', title: 'Paper Observatory',
+          authors: [{ author: { key: '/authors/OL81000A' } }],
+          description: { value: 'A work synopsis' }, covers: [7123],
+        });
+        if (path === '/authors/OL81000A.json') return body({ key: '/authors/OL81000A', name: 'A. Reader' });
+      }
       if (url.hostname === 'api.themoviedb.org') return body({ results: [] });
       throw new Error(`Unexpected mock request ${request.method} ${path}`);
     }) as typeof fetch;
@@ -73,7 +102,7 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
         { enrich_section: 'screen', collection_id: 'collection' },
         { media_item_id: 'item' },
         { media_item_id: 'item', candidate: { details: { description: 'New synopsis' } }, choose_url: 'https://example.invalid/poster.jpg' },
-        ...(index === 0 ? [{ screen_title_query: 'Synthetic Work' }, { screen_title_match: { type: 'film', tmdb_id: 55 } }] : []),
+        ...(index === 0 ? [{ screen_title_query: 'Synthetic Work' }, { screen_title_match: { type: 'film', tmdb_id: 55 } }, { book_title_query: 'Paper Observatory' }, { book_title_match: '81001W' }] : []),
       ];
       signedIn = false;
       requests.length = 0;
@@ -111,6 +140,33 @@ Deno.test('enrichment checks the account and active item scope before lookup or 
       assert.equal((await send(routes[3])).status, 500);
       assert(!requests.some((path) => path.includes('save_') || path.includes('/search/')));
       effectiveUnavailable = false;
+      if (index === 0) {
+        const query = { book_title_query: 'Paper Observatory' };
+        const match = { book_title_match: '81001W' };
+        bookGateDenied = true;
+        requests.length = 0;
+        assert.equal((await send(query)).status, 403);
+        assert(!requests.includes('/search.json'));
+        bookGateDenied = false;
+        const search = await (await send(query)).json();
+        assert.deepEqual(search.matches.map((row: { book_work_id: string }) => row.book_work_id), ['81001W', '81002W']);
+        assert.equal((await send({ book_title_match: '81001M' })).status, 400);
+        bookStatus = 503;
+        assert.equal((await send(match)).status, 503);
+        bookStatus = 404;
+        assert.equal((await send(match)).status, 404);
+        assert(!requests.includes('/rest/v1/rpc/ensure_provider_canonical_title'));
+        bookStatus = 200;
+        const selected = await (await send(match)).json();
+        assert.equal(selected.match.canonical_title_id, 'book-canonical-id');
+        assert.equal(selected.match.book_work_id, '81001W');
+      }
+      requests.length = 0;
+      const exactDraft = await send({ draft: { type: 'book', title: 'Personal title', year: 2000, book_work_id: '81001W' } });
+      assert.equal(exactDraft.status, 200);
+      assert.equal((await exactDraft.json()).candidates[0].id, '81001W');
+      assert(requests.includes('/works/OL81001W.json'));
+      assert(!requests.includes('/search.json') && !requests.includes('/books/v1/volumes'));
       if (index === 1) {
         requests.length = 0;
         assert.equal((await send({ media_item_id: 'item', choose_url: 'http://example.invalid/poster.jpg' })).status, 400);

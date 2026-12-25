@@ -5915,10 +5915,12 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     canonicalEnabled: canonicalTitlesAvailable && !importMode,
     canonicalPreview: canonicalTitlesPreview,
     targetTypes,
-    allowTmdbFallback: section === 'screen',
+    fallbackProvider: section === 'screen' ? 'tmdb' : section === 'book' ? 'open-library' : null,
     includeViewerState: !fixedShelf,
   });
-  const titleSearchEnabled = Boolean(accessToken && section === 'screen' && !importMode);
+  const titleSearchEnabled = Boolean(accessToken && !importMode && (
+    section === 'screen' || (canonicalTitlesAvailable && (section === 'book' || section === 'game'))
+  ));
   useEffect(() => {
     if (!importMode || !importInspection) return;
     const defaultSource = importInspection.has_canonical_defaults ? 'canonical_default' : 'source_snapshot';
@@ -5977,7 +5979,10 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     }
     setError('');
     titleSearch.dismiss();
-    setEnrichment({ kind, item: { title: form.title.trim(), type: form.type, year } });
+    setEnrichment({ kind, item: {
+      title: form.title.trim(), type: form.type, year,
+      ...(selectedTitle?.book_work_id ? { book_work_id: selectedTitle.book_work_id } : {}),
+    } });
   };
   const closeEnrichment = () => setEnrichment(null);
   const [loggingDestination, setLoggingDestination] = useState(null);
@@ -6014,11 +6019,15 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     const loggedOn = showLoggedDate ? normalizeLoggedDate(loggedDate) : null;
     if (showLoggedDate && loggedDate && !loggedOn) { setError('Enter a valid date.'); return; }
     if (loggedOn) item.logged_on = loggedOn;
-    if (selectedTitle?.type === item.type) item.external_ids = { tmdb: String(selectedTitle.tmdb_id) };
-    if (selectedTitle?.type === item.type && !selectedTitle.tmdb_id) delete item.external_ids;
-    if (!importMode && canonicalTitlesAvailable && selectedTitle?.canonical_title_id) {
-      item.canonical_title_id = selectedTitle.canonical_title_id;
-      item.version_mode = fixedShelf ? 'keep_existing' : versionMode;
+    if (selectedTitle?.type === item.type) {
+      if (selectedTitle.tmdb_id) item.external_ids = { tmdb: String(selectedTitle.tmdb_id) };
+      if (selectedTitle.book_work_id) item.external_ids = {
+        open_library_work: selectedTitle.book_work_id, open_library: 'OL' + selectedTitle.book_work_id,
+      };
+      if (!importMode && canonicalTitlesAvailable && selectedTitle.canonical_title_id) {
+        item.canonical_title_id = selectedTitle.canonical_title_id;
+        item.version_mode = fixedShelf ? 'keep_existing' : versionMode;
+      }
     }
     if (canRate && form.star_rating !== null) item.star_rating = form.star_rating;
     submitted.current = true;
@@ -6054,7 +6063,7 @@ function AddMediaDialog({ accessToken, section, terminology, shelves, shelfLibra
     {importMode && importInspectionLoading && <p className="canonical-loading-note" role="status">Checking canonical catalogue details…</p>}
     {titleSearchEnabled ? <AddItemTitleSearch title={form.title} onNameChange={changeTitle} placeholder={namePlaceholder}
       saving={saving} lookup={titleSearch} selected={selectedTitle} poster={form.poster_url} onClear={clearMatch}
-      allowTmdbFallback={section === 'screen'} showViewerState={!fixedShelf} />
+      showViewerState={!fixedShelf} />
       : <label className="required-media-title"><span className="required-media-name">Name <span className="required-media-flag" aria-hidden="true">Required</span></span><input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} placeholder={namePlaceholder} required /></label>}
     {!importMode && canonicalTitlesAvailable && !fixedShelf && selectedTitle?.viewer_has_version && <div className="canonical-notice-card" role="group" aria-label="Existing personal version options">
       <div className="canonical-dotted-bar" aria-hidden="true" />

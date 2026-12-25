@@ -518,7 +518,7 @@ export function searchDetailCandidates(accessToken, mediaItemId, { cataloguePrev
 }
 
 export function searchDraftEnrichment(accessToken, kind, draft) {
-  const key = JSON.stringify(['draft', kind, accessToken, draft.type, draft.title, draft.year]);
+  const key = JSON.stringify(['draft', kind, accessToken, draft.type, draft.title, draft.year, draft.book_work_id]);
   return cachedEnrichmentRequest(key, () => requestEnrichment(accessToken, kind, { draft }));
 }
 
@@ -534,6 +534,21 @@ export function loadScreenTitle(accessToken, { type, tmdb_id }) {
   const key = JSON.stringify(['screen-title-match', accessToken, type, tmdb_id]);
   return cachedEnrichmentRequest(key, () => requestEnrichment(
     accessToken, 'details', { screen_title_match: { type, tmdb_id } }, AbortSignal.timeout?.(15_000),
+  ));
+}
+
+export function searchBookTitles(accessToken, title, cataloguePreview) {
+  const query = title.trim().replace(/\s+/g, ' ');
+  const key = JSON.stringify(['book-title-search', accessToken, cataloguePreview, query.toLowerCase()]);
+  return cachedEnrichmentRequest(key, () => requestEnrichment(
+    accessToken, 'details', { book_title_query: query, catalogue_preview: cataloguePreview }, AbortSignal.timeout?.(17_000),
+  ));
+}
+
+export function loadBookTitle(accessToken, workId, cataloguePreview) {
+  const key = JSON.stringify(['book-title-match', accessToken, cataloguePreview, workId]);
+  return cachedEnrichmentRequest(key, () => requestEnrichment(
+    accessToken, 'details', { book_title_match: workId, catalogue_preview: cataloguePreview }, AbortSignal.timeout?.(17_000),
   ));
 }
 

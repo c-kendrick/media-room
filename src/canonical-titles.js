@@ -134,8 +134,13 @@ export function normalizeCanonicalSearchMatch(row) {
     ? row.identities.find((entry) => entry.provider === 'tmdb')?.work_id
     : null;
   const tmdbId = tmdbIdentity && /^[1-9][0-9]*$/.test(String(tmdbIdentity)) ? Number(tmdbIdentity) : null;
+  const bookIdentity = row.media_type === 'book' && Array.isArray(row.identities)
+    ? row.identities.find((entry) => entry.provider === 'open_library_work')?.work_id
+    : null;
   return {
     source: 'catalogue',
+    book_work_id: /^[1-9][0-9]{0,19}W$/.test(bookIdentity || '') ? bookIdentity : null,
+    creator: defaults.creator || null,
     canonical_title_id: row.title_id,
     type: row.media_type,
     tmdb_id: tmdbId,
