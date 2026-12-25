@@ -24,7 +24,21 @@ type Candidate = { id: string | number; title: string; year: number | null; prov
 type TmdbEndpoint = 'movie' | 'tv';
 type TmdbMatch = { id: number; title?: string; name?: string; release_date?: string; first_air_date?: string };
 const writableFields = ['year', 'creator', 'director', 'description', 'format', 'platforms', 'genres', 'runtime'] as const;
+const openLibraryDetailFields = ['year', 'creator', 'description'] as const;
+const descriptiveProviderFields = [...openLibraryDetailFields, 'genres'] as const;
+const gameDetailFields = [...descriptiveProviderFields, 'platforms'] as const;
 const isBlank = (value: unknown) => value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
+
+function hasMissingProviderDetails(item: MediaItem) {
+  const hasBlank = (fields: readonly (typeof writableFields)[number][]) => fields.some((field) => isBlank(item[field]));
+  if (item.type === 'book') {
+    return hasBlank(openLibraryWorkId(item.external_ids) ? openLibraryDetailFields : descriptiveProviderFields);
+  }
+  if (item.type === 'game') {
+    return hasBlank(rawgGameId(item.external_ids) ? descriptiveProviderFields : gameDetailFields);
+  }
+  return hasBlank(writableFields);
+}
 
 async function enforceRateLimit(client: SupabaseClient, action: string) {
   const { data, error } = await client.rpc('claim_enrichment_request', { target_action: action });
@@ -105,11 +119,20 @@ async function googleBookCandidates(item: ProviderItem): Promise<Candidate[]> {
   });
 }
 
-async function rawgCandidates(item: ProviderItem): Promise<Candidate[]> {
+async function rawgCandidates(item: ProviderItem, manualReview: boolean): Promise<Candidate[]> {
   const key = Deno.env.get('RAWG_API_KEY');
   if (!key) throw new Error('RAWG_API_KEY is not configured');
   const exactId = rawgGameId(item.external_ids);
-  const ids = exactId ? [exactId] : (await searchRawgGames(item.title, key)).map(({ rawg_game_id }) => rawg_game_id);
+  let ids = exactId ? [exactId] : [];
+  if (!exactId) {
+    const matches = await searchRawgGames(item.title, key);
+    if (manualReview) {
+      ids = matches.map(({ rawg_game_id }) => rawg_game_id);
+    } else {
+      const match = uniqueTitleMatch(item, matches);
+      if (match) ids = [match.rawg_game_id];
+    }
+  }
   const games = await Promise.all(ids.map((id) => getRawgGame(id, key)));
   return games.flatMap((game) => game ? [{
     id: game.rawg_game_id, title: game.title, year: game.year, provider: 'RAWG',
@@ -126,7 +149,7 @@ async function bookCandidates(item: ProviderItem): Promise<Candidate[]> {
 
 function providerCandidates(item: ProviderItem, manualReview = false) {
   if (item.type === 'book') return bookCandidates(item);
-  if (item.type === 'game') return rawgCandidates(item);
+  if (item.type === 'game') return rawgCandidates(item, manualReview);
   return tmdbCandidates(item, manualReview);
 }
 
@@ -143,8 +166,19 @@ function confidentCandidate(item: MediaItem, candidates: Candidate[]) {
   if ((item.type === 'book' && openLibraryWorkId(item.external_ids)) || (item.type === 'game' && rawgGameId(item.external_ids))) {
     return candidates[0] || null;
   }
-  const exact = candidates.filter((candidate) => normalized(candidate.title) === normalized(item.title)
-    && (!item.year || !candidate.year || candidate.year === item.year)
+  return uniqueTitleMatch(item, candidates);
+}
+
+function uniqueTitleMatch<T extends { title: string; year: number | null; year_fallback?: boolean }>(
+  item: ProviderItem, candidates: T[],
+) {
+  const normalize = item.type === 'game'
+    ? (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    : normalized;
+  const title = normalize(item.title);
+  if (!title && item.type === 'game') return null;
+  const exact = candidates.filter((candidate) => normalize(candidate.title) === title
+    && (!item.year || candidate.year === item.year || (item.type !== 'game' && !candidate.year))
     && !(candidate.year_fallback && item.year && candidate.year !== item.year));
   return exact.length === 1 ? exact[0] : null;
 }
@@ -310,7 +344,7 @@ Deno.serve(async (request) => {
       const { data: rows, error } = await itemQuery;
       if (error) return json({ error: error.message }, 400);
       const { items: effectiveRows, legacyOnly } = await loadEnrichmentItems(client, (rows || []) as MediaItem[], cataloguePreview);
-      const targets = effectiveRows.filter((item) => writableFields.some((field) => isBlank(item[field]))).slice(0, 50);
+      const targets = effectiveRows.filter(hasMissingProviderDetails).slice(0, 50);
       if (targets.length) {
         const limited = await enforceRateLimit(client, 'details-batch');
         if (limited) return limited;
