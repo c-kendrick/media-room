@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHRISTMAS, eventInSeason, nextSydneyMidnight, sydneyCalendarDay } from './home-update.js';
-import { aprilFoolsThemeForDay, christmasInJulyThemeForDay, easterThemeForDay, newYearThemeForDay, valentineThemeForDay } from './home-shelf-calendar.js';
+import { aprilFoolsThemeForDay, christmasInJulyThemeForDay, easterThemeForDay, halloweenThemeForDay, newYearThemeForDay, valentineThemeForDay } from './home-shelf-calendar.js';
 import { FEATURES } from './feature-releases.js';
 import { supabaseRequest, supabaseRpc } from './supabase.js';
 import { homeAccessDenied, readHomeSection } from './use-home-section.js';
 
 const EMPTY = Object.freeze({});
 const SEASONAL_THEMES = [
+  ['halloween_theme', halloweenThemeForDay],
   ['april_fools_theme', aprilFoolsThemeForDay],
   ['easter_theme', easterThemeForDay],
   ['valentine_theme', valentineThemeForDay],
@@ -127,6 +128,7 @@ export function useHomeFeatures(account, available) {
     valentineTheme: seasonalTheme === 'valentine_theme',
     easterTheme: seasonalTheme === 'easter_theme',
     aprilFoolsTheme: seasonalTheme === 'april_fools_theme',
+    halloweenTheme: seasonalTheme === 'halloween_theme',
     christmasInJulyTheme: seasonalTheme === 'christmas_in_july', christmasInJulyShelf,
   };
 }

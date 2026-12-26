@@ -12,6 +12,7 @@ import './new-year.css';
 import './valentine.css';
 import './easter.css';
 import './april-fools.css';
+import './halloween.css';
 import './home-shelves.css';
 import './club-home.css';
 

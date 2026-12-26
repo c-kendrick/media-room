@@ -1,0 +1,124 @@
+.halloween-room {
+  --halloween-paper: #f8efe3;
+  --halloween-copper: #ac6d49;
+  --halloween-plum: #583442;
+  --halloween-strand: url('./art/halloween-strand.webp');
+  --halloween-ornament: url('./art/halloween-ornament.webp');
+  --halloween-dust: url('./art/halloween-dust.webp');
+}
+
+.halloween-room .topbar {
+  background: #fbf1e5 !important;
+  border-bottom-color: var(--halloween-copper) !important;
+}
+
+/* Hang the garland and its centrepiece from the existing toolbar edge. */
+.halloween-room .topbar::before,
+.halloween-room .topbar::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.halloween-room .topbar::before {
+  inset: auto 0 -12px;
+  height: 15px;
+  background: var(--halloween-strand) center top / 108px 15px repeat-x;
+}
+
+.halloween-room .topbar::after {
+  inset: auto 0 -29px;
+  height: 37px;
+  background: var(--halloween-ornament) center / auto 100% no-repeat;
+  filter: drop-shadow(0 1px 1px #4527254d);
+}
+
+.halloween-room :is(.sidebar, .tv-brand) .brand-mark {
+  position: relative;
+  border-color: var(--halloween-copper);
+}
+
+.halloween-room :is(.sidebar, .tv-brand) .brand-mark::after {
+  content: "";
+  position: absolute;
+  inset: -11px auto auto -8px;
+  width: 31px;
+  height: 16px;
+  rotate: -18deg;
+  background: url('./art/halloween-bat.webp') center / contain no-repeat;
+  pointer-events: none;
+}
+
+.halloween-room .sidebar {
+  border-right-color: #d7beaa;
+  background: url('./art/halloween-sidebar.webp') center bottom / min(98%, 29dvh) auto no-repeat var(--halloween-paper);
+}
+
+.halloween-room .sidebar :is(.collection-nav-group, .collection-nav-label, .sidebar-bottom) {
+  background-color: var(--halloween-paper);
+}
+
+.halloween-room .sidebar nav button.active {
+  color: var(--halloween-plum);
+  background: #efdfd8 !important;
+  box-shadow: inset 3px 0 var(--halloween-copper) !important;
+}
+
+.halloween-room :is(.workspace, .tv-centre) {
+  background: var(--halloween-dust) center top / 284px 228px repeat;
+}
+
+.halloween-room .public-media-command.dotted {
+  border-color: #bb8c6d !important;
+}
+
+.halloween-room .public-media-command.dotted::after {
+  background: var(--halloween-dust) right top / 224px 180px repeat;
+  opacity: .54;
+}
+
+.halloween-room .media-command-heading {
+  border-bottom-color: #c69779;
+}
+
+.halloween-room :is(.account-dialog, .media-drawer, .search-modal, .item-social-drawer) {
+  --popup-accent-background: var(--halloween-plum);
+  --popup-accent-dot: #e3a46f;
+}
+
+.app-shell.tv-shell.halloween-room {
+  --tv-rail: var(--halloween-paper);
+  --tv-active: #efdfd8;
+}
+
+.halloween-room .tv-room::before {
+  background: var(--halloween-strand) center top / 90px 12px repeat-x var(--halloween-paper);
+  pointer-events: none;
+}
+
+@media (max-width: 760px) {
+  .halloween-room .topbar::before {
+    bottom: -9px;
+    height: 11px;
+    background-size: 79px 11px;
+  }
+
+  .halloween-room .topbar::after {
+    bottom: -22px;
+    height: 27px;
+  }
+}
+
+@media (forced-colors: active) {
+  .halloween-room :is(.workspace, .sidebar, .tv-centre),
+  .halloween-room .tv-room::before,
+  .halloween-room .public-media-command.dotted::after {
+    background-image: none;
+  }
+
+  .halloween-room .topbar::before,
+  .halloween-room .topbar::after,
+  .halloween-room :is(.sidebar, .tv-brand) .brand-mark::after {
+    display: none;
+  }
+}
