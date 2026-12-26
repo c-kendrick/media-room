@@ -2690,7 +2690,8 @@ export default function App({ tv = false } = {}) {
       !tv && navCollapsed && 'nav-collapsed', sharedMode && 'shared-collection-shell',
       christmasRoom && 'christmas-room', homeFeatures.newYearTheme && 'new-year-room',
       homeFeatures.valentineTheme && 'valentine-room', homeFeatures.easterTheme && 'easter-room',
-      homeFeatures.aprilFoolsTheme && 'april-fools-room', christmasInJuly && 'christmas-in-july-room')}>
+      homeFeatures.aprilFoolsTheme && 'april-fools-room', christmasInJuly && 'christmas-in-july-room',
+      homeFeatures.halloweenTheme && 'halloween-room')}>
       <div className="paper-texture" />
       {christmasRoom && !tv && <div className="christmas-snow" aria-hidden="true" />}
       {tv ? <Suspense fallback={<InitialLoadingScreen stage="brand" />}>
