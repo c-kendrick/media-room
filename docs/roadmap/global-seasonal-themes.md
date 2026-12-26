@@ -6,9 +6,11 @@ Part of the **Other scheduled updates** roadmap section.
 
 ## Objective
 
-Implement independently releasable 5A New Year's, 5B Valentine's, 5C Easter, 5D April Fools, 5E Christmas in July and 5F Halloween visual themes. 5A merged in [#289](https://github.com/c-kendrick/media-room/pull/289), 5B merged in [#296](https://github.com/c-kendrick/media-room/pull/296). 5C merged in [#298](https://github.com/c-kendrick/media-room/pull/298). All three hosted flag migrations applied and verified unpublished at application time; live browser rollout not independently verified.
+All six installments are implemented and merged; hosted feature registrations verified on 26 December 2026. New Year's is fully published; the other five were unpublished at verification. Hosted visual/device checks are not independently verified. No further implementation or registration work is planned for Update 5.
 
-## Before implementation
+Merged installments: [5A #289](https://github.com/c-kendrick/media-room/pull/289), [5B #296](https://github.com/c-kendrick/media-room/pull/296), [5C #298](https://github.com/c-kendrick/media-room/pull/298), [5D #300](https://github.com/c-kendrick/media-room/pull/300), [5E #301](https://github.com/c-kendrick/media-room/pull/301), [5F #302](https://github.com/c-kendrick/media-room/pull/302). Future interactive enhancements belong to [Update 12](interactive-seasonal-themes.md).
+
+## Historical implementation guidance (retain for future changes)
 
 Start from the latest main. Inventory existing theme hooks, seasonal shelves and current calendar definitions. Verify the April Fools shelf window of Apr 1–7 and consult the Christmas in July brief. Verify which parts have already shipped and confirm open product choices before implementing behavior that depends on them.
 
@@ -32,4 +34,4 @@ Verify on/off boundaries, overlaps, contrast, reduced motion, and desktop, mobil
 For code changes, follow the checks in AGENTS.md and open a fresh draft PR. Report what passed, any outstanding checks and any migration or deployment requirements. Obtain separate approval before making production changes.
 
 ## Follow-up event requirements
-Completed in #296: New Year's shelf and theme aligned to Dec 28 through Jan 1 inclusive, Sydney time (exclusive end Jan 2 midnight). PR reports boundary tests passed; hosted browser verification pending. Minor/incidental shelves remain shelf-only, with no global theme. April Fools 5D covers decorations and existing shelf only; pranks belong to [Update 8](doomscroll.md). All April Fools seasonal elements (shelf, decorations, pranks) recur Apr 1–7 inclusive Sydney, ending Apr 8 midnight. During Easter overlap, propose and verify April Fools theme priority and restoration of any still-eligible theme; keep both eligible shelves. Classify April Fools and Christmas in July as major seasonal events. Discuss specific April Fools pranks with Kit during Update 8.
+Completed in #296: New Year's shelf and theme aligned to Dec 28 through Jan 1 inclusive, Sydney time (exclusive end Jan 2 midnight). PR reports boundary tests passed; hosted browser verification pending. Minor/incidental shelves remain shelf-only, with no global theme. April Fools 5D covers decorations and existing shelf only; pranks belong to [Update 8](doomscroll.md). All April Fools seasonal elements (shelf, decorations, pranks) recur Apr 1–7 inclusive Sydney, ending Apr 8 midnight. Implemented in #300: during Easter overlap, April Fools decorations take priority, both eligible shelves remain, and any still-eligible theme is restored on exit. Classify April Fools and Christmas in July as major seasonal events. Discuss specific April Fools pranks with Kit during Update 8.

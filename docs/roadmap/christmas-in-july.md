@@ -2,13 +2,13 @@
 
 [Roadmap](../ROADMAP.md) · [AGENTS.md](../../AGENTS.md) · [Engineering index](../engineering/README.md) · [Relevant engineering reference](../engineering/features.md)
 
-Part of the **Christmas in July** roadmap section.
+Completed Update 5E, merged [#301](https://github.com/c-kendrick/media-room/pull/301). Hosted `christmas_in_july` registration verified unpublished on Dec 26. One combined shelf and coordinated reused Christmas artwork are implemented with a shared release gate; December Christmas retains its own schedule. Hosted visual/device checks not independently verified. Future interactions belong to [Update 12](interactive-seasonal-themes.md).
 
 ## Objective
 
 Show a weeklong mid-July seasonal shelf with coordinated Christmas decorations.
 
-## Before implementation
+## Historical implementation guidance
 
 Start from the latest main. Inspect seasonal metadata, theme activation and December Christmas behavior. Use confirmed July 12–18 inclusive Australia/Sydney dates. Verify which parts have already shipped and confirm open product choices before implementing behavior that depends on them.
 
