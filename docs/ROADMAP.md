@@ -2,7 +2,7 @@
 
 **Mandatory feature screening:** Every new major user-facing feature or substantial visual update (including each seasonal theme) must be registered in the existing administrator Features tab and default to unpublished/admin-preview-only. Ordinary users must not receive the feature until Kit explicitly publishes it through the website's Features controls. Merging or deploying implementation code is not publication. Reuse the existing release registry, preview and dependency mechanisms; enforce relevant access boundaries server-side, preserve existing published features, and keep calendar eligibility separate from publication. Never auto-publish, Fully Publish, retire a gate, or change production release state on Kit's behalf without explicit authorization. Routine bug fixes, maintenance and minor refinements to existing features do not require a new gate unless requested; ask if classification is genuinely unclear.
 
-As of 25 December 2026. Living product plan, not authorization to implement or deploy everything. Read [AGENTS.md](../AGENTS.md) and the [engineering index](engineering/README.md) first. Confirm current source and hosted state before implementation; do not redo merged work.
+As of 26 December 2026. Living product plan, not authorization to implement or deploy everything. Read [AGENTS.md](../AGENTS.md) and the [engineering index](engineering/README.md) first. Confirm current source and hosted state before implementation; do not redo merged work.
 
 ## Numbered release plan
 
@@ -14,25 +14,29 @@ Numbers follow the intended first release of each update; seasonal installments 
 | 2 | Wrapped 2026 | 2026 | Complete |
 | 3 | Seasonal Shelves & Cinema Spotlights (formerly 3A) | 2026 | Complete |
 | 4 | Club Activity & Favourites (formerly 6) | 2026 | Complete |
-| 5 | Global Seasonal Themes | 2027, installments below | 5A–5C merged; 5D–5F planned |
+| 5 | Global Seasonal Themes | 2027, installments below | Complete (implementation) |
 | 6 | Media Utilities: International Streaming, Unified Enrichment | January–February | Planned |
 | 7 | Personal Collections & 2027 Tracking | After Kit returns home | Planned |
 | 8 | April Fools Update: Doomscroll & Pranks | April 1 | Planned |
 | 9 | Birthday Update & Member's Choice | Before April 25 | Planned |
 | 10 | Tier Lists | Unscheduled; provisional before year-end | Planned |
 | 11 | Wrapped 2027 | December 2027 | Planned |
+| 12 | Interactive Seasonal Themes | Unscheduled | Planned |
 
 Update 5 installments (each independently releasable; all follow the mandatory [seasonal visual and screenshot standard](roadmap/global-seasonal-themes.md)):
-- 5A — New Year's theme (Dec 28–Jan 1 Sydney): merged [#289](https://github.com/c-kendrick/media-room/pull/289); hosted flag migration verified, preview/publication not independently verified.
+- 5A — New Year's theme (Dec 28–Jan 1 Sydney): merged [#289](https://github.com/c-kendrick/media-room/pull/289); hosted flag verified fully published on Dec 26.
 - 5B — Valentine's Day theme (Feb 11–17 Sydney): merged [#296](https://github.com/c-kendrick/media-room/pull/296); hosted flag migration verified unpublished.
 - 5C — Easter theme (Easter Sunday −7/+6 days inclusive Sydney): merged [#298](https://github.com/c-kendrick/media-room/pull/298); hosted flag migration verified unpublished.
-- 5D — April Fools theme (April 1–7 inclusive Sydney; decorations and existing shelf; pranks belong to Update 8).
-- 5E — Christmas in July (mid-July; shelf and decorations).
-- 5F — Halloween theme (October).
+- 5D — April Fools theme (April 1–7 inclusive Sydney): merged [#300](https://github.com/c-kendrick/media-room/pull/300); hosted flag verified unpublished. Decorations and existing shelf; initial pranks belong to Update 8.
+- 5E — Christmas in July (July 12–18 inclusive Sydney): merged [#301](https://github.com/c-kendrick/media-room/pull/301); hosted flag verified unpublished.
+- 5F — Halloween theme (October 1–31 inclusive Sydney): merged [#302](https://github.com/c-kendrick/media-room/pull/302); hosted flag migration verified unpublished.
+
+All six installments are implemented and merged; hosted feature registrations verified on 26 December 2026. New Year's is fully published; the other five were unpublished at verification. Hosted visual/device checks are not independently verified. No further implementation or registration work is planned for Update 5.
 
 Easter precedes April Fools in 2027; recurring holiday dates can vary. Engineering work is a parallel backlog, not a numbered product release. Wrapped-only exclusions remain an unapproved scope decision, to be considered alongside Update 7 or 11 rather than silently implemented.
 
 ## Completed or implemented
+- Update 5: all six recurring global seasonal themes implemented; publication remains independently controlled in Features. See the installment list above.
 - Update 1: Home redesign, Christmas shelf and decorations (Dec 1–27 Sydney), administrator Features controls.
 - Update 2: Wrapped 2026, four chapters (Your Year, The Club's Year, Behind the Numbers, The Yearbook), read-only real-shelf presentation, no autoplay, Home entry, archive and cutoff preservation. Verify annual automation and actual cutoff separately.
 - Update 3 (formerly 3A): 36 seasonal shelves, 52 weekly Cinema Spotlights, metadata classification and refresh, collection attribution, viewer-specific ratings (#239). Seasonal shelves are distinct from global themes.
@@ -72,17 +76,19 @@ Wrapped 2026 was sealed early on Dec 24 (see [canonical title foundation](engine
 - [Add other-country support](roadmap/international-streaming.md) for Where to Watch streaming availability.
 - Proposed per-account saved country preference (Australia default for existing users) plus temporary country viewing without changing default. Confirm UX and defaults with Kit. Ensure provider region codes, cache keys, request deduplication, accurate availability labels, and graceful unsupported regions. Do not confuse streaming country with timezone, locale, or account location.
 
-### Update 5E — Christmas in July
+### Completed Update 5E — Christmas in July
 - The [Christmas in July brief](roadmap/christmas-in-july.md) covers the requested weeklong seasonal shelf centred around mid-July, prioritising Australian and/or Christmas movies, with Christmas decorations for the same week.
 - Confirmed annual dates July 12–18 inclusive, Australia/Sydney. One combined shelf with a subtitle explaining Australian Christmas, other Christmas, and Australian non-Christmas film/TV, in that priority order. Optional Australian winter Christmas visual variation, not mandatory.
 - Reuse seasonal metadata and matching infrastructure, distinct from December Christmas schedule. Ensure no overlap/priority regressions, correct Sydney boundaries, theme and shelf activation/deactivation together, and desktop/mobile/TV compatibility where applicable.
 
 ## Other scheduled updates
-- [Update 5 global seasonal themes](roadmap/global-seasonal-themes.md): New Year's, Valentine's Day, Easter, Halloween, April Fools; prioritize by actual calendar dates (Halloween later in year), Christmas in July as above. Existing seasonal shelves are already implemented; global visual themes remain separate. 5A–5C are implemented; remaining installments must follow the shared visual standard. April Fools shelf window Apr 1–7; verify current calendar definitions.
+- [Update 5 global seasonal themes](roadmap/global-seasonal-themes.md): New Year's, Valentine's Day, Easter, Halloween, April Fools; prioritize by actual calendar dates (Halloween later in year), Christmas in July as above. Existing seasonal shelves are already implemented; global visual themes remain separate. All six installments are implemented; the shared visual standard remains the reference for future enhancements. April Fools shelf window Apr 1–7; verify current calendar definitions.
 - Apr 1: [Update 8 — April Fools Update](roadmap/doomscroll.md), permanent Doomscroll single-item discovery and annually recurring harmless pranks (Apr 1–7 inclusive Sydney); exact pranks pending approval.
 - Before Apr 25: [Birthday Update](roadmap/birthday-update.md), club birthday celebrations and Member's Choice.
 - TBD: [Tier Lists](roadmap/tier-lists.md), separate library type, not shelf type; custom tier boards, editable tier names/colors, drag-and-drop posters. Further design TBD.
 - Dec 2027: [Wrapped 2027](roadmap/wrapped-2027.md), full-year statistics, challenges, milestones, annual comparisons and club awards, subject to actual data and approved design.
+
+- TBD: [Update 12 — Interactive Seasonal Themes](roadmap/interactive-seasonal-themes.md), recurring interactive enhancements across the existing seasonal themes, especially expanded April Fools pranks. Initial Update 8 pranks remain in scope; exact interactions and release date TBD.
 
 ## Technical backlog
 - Finish [canonical rollout device checks](roadmap/canonical-rollout.md) (authenticated desktop/mobile, TV and Android TV WebView), soak and conflict review, then explicit permanent-publication approval.
