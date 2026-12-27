@@ -35,3 +35,13 @@ Before finishing:
 * **Verify:** For code changes, run `npm test`, `npm run build`, and `git diff --check`; for user-facing changes, also run targeted desktop and mobile browser checks when tooling is available (stating clearly if unavailable). For docs-only changes, run `git diff --check` (and `npm test` if editing files checked by invariant tests, such as `AGENTS.md`).
 * **Publish:** Follow Critical Rule 1 (draft PR for code; open and merge directly for docs-only) and provide the PR link.
 * **Summarize:** Give a concise, complete summary of changes, verification performed, and any known limitations, unresolved issues, unavailable checks, or remaining manual steps. If manual Supabase SQL is required, link to it and explain when it must be executed; otherwise do not mention manual SQL.
+
+## Mandatory report sign-off
+
+Every published report (implementation, review, remediation, research, documentation or handoff) must end with an explicit sign-off:
+
+- **Agent:** actual tool or agent used (e.g. Codex, Gemini Antigravity, ChatGPT).
+- **Model:** exact model name or alias.
+- **Intelligence level:** actual reasoning effort or intelligence setting.
+
+State `Unknown` for any field that cannot be verified; never infer or invent it. Include this requirement explicitly in every delegated task brief. Publish the complete report on GitHub, verify retrieval, and return a short copyable handover with repository, PR and report comment ID/link (or report path and exact commit ref), head SHA where applicable, and outcome. Preserve existing approval and merge rules.
