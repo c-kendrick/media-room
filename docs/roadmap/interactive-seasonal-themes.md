@@ -1,8 +1,8 @@
-# Update 12 — Interactive Seasonal Themes
+# Update 13 — Interactive Seasonal Themes
 
-[Roadmap](../ROADMAP.md) · [Completed seasonal foundation](global-seasonal-themes.md) · [Update 8](doomscroll.md)
+[Roadmap](../ROADMAP.md) · [Completed seasonal foundation](global-seasonal-themes.md) · [Update 9](doomscroll.md)
 
-**Status:** Planned; release date and exact interactions TBD. Extend the completed Update 5 themes and existing December Christmas rather than rebuilding their calendar or decorations. Emphasise playful April Fools interactions; initial recurring pranks remain part of Update 8 alongside permanent Doomscroll.
+**Status:** Planned; release date and exact interactions TBD. Extend the completed Update 5 themes and existing December Christmas rather than rebuilding their calendar or decorations. Emphasise playful April Fools interactions; initial recurring pranks remain part of Update 9 alongside permanent Doomscroll.
 
 ## Candidate interactions (not approved implementation scope)
 
