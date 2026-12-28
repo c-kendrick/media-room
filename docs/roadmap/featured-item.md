@@ -21,3 +21,7 @@ Support the owner’s review, official description, custom text or no text. Conf
 Verify each text source, long text and missing artwork at narrow widths. Check multiple instances, private review visibility, reordered shelves and a featured item that becomes unavailable.
 
 For code changes, follow the checks in AGENTS.md and open a fresh draft PR. Report what passed, any outstanding checks and any migration or deployment requirements. Obtain separate approval before making production changes.
+
+
+## Notes and spoilers dependency
+Reuse the shared notes and spoiler protection introduced in [Update 6 — Notes & Reviews](notes-reviews.md). When displaying a user's note/review, preserve visibility and hide spoiler-designated text until explicitly revealed; refresh resets reveal state. Official descriptions and custom text are distinct from shared notes.
