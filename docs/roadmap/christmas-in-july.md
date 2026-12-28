@@ -2,7 +2,7 @@
 
 [Roadmap](../ROADMAP.md) · [AGENTS.md](../../AGENTS.md) · [Engineering index](../engineering/README.md) · [Relevant engineering reference](../engineering/features.md)
 
-Completed Update 5E, merged [#301](https://github.com/c-kendrick/media-room/pull/301). Hosted `christmas_in_july` registration verified unpublished on Dec 26. One combined shelf and coordinated reused Christmas artwork are implemented with a shared release gate; December Christmas retains its own schedule. Hosted visual/device checks not independently verified. Future interactions belong to [Update 12](interactive-seasonal-themes.md).
+Completed Update 5E, merged [#301](https://github.com/c-kendrick/media-room/pull/301). Hosted `christmas_in_july` registration verified unpublished on Dec 26. One combined shelf and coordinated reused Christmas artwork are implemented with a shared release gate; December Christmas retains its own schedule. Hosted visual/device checks not independently verified. Future interactions belong to [Update 13](interactive-seasonal-themes.md).
 
 ## Objective
 
