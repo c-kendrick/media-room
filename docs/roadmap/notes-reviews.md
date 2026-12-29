@@ -2,7 +2,7 @@
 
 [Roadmap](../ROADMAP.md) · [AGENTS.md](../../AGENTS.md)
 
-**Status:** Confirmed scope, next immediate update. No fixed release date. This is a major feature: register in administrator Features, default unpublished, support admin preview, preserve existing published functionality. No production changes or code PR merge without Kit's explicit approval.
+**Status:** Merged [#306](https://github.com/c-kendrick/media-room/pull/306); production migration applied and verified 29 December 2026. Feature registration `notes_reviews` remains unpublished at verification (`live=false`, `permanently_live=false`). Signed-in production preview/save and live deployment not independently verified. [Implementation report](https://github.com/c-kendrick/media-room/pull/306#issuecomment-8173711967). The requirements below are retained as the implemented scope and regression reference, not instructions to repeat implementation. Major feature release remains controlled by Kit.
 
 ## Confirmed user experience
 - Add a dedicated button beside Social and Log in the item drawer: **Add a note** when empty, **Notes** when a note exists.

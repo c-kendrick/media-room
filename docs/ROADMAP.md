@@ -2,7 +2,7 @@
 
 **Mandatory feature screening:** Every new major user-facing feature or substantial visual update (including each seasonal theme) must be registered in the existing administrator Features tab and default to unpublished/admin-preview-only. Ordinary users must not receive the feature until Kit explicitly publishes it through the website's Features controls. Merging or deploying implementation code is not publication. Reuse the existing release registry, preview and dependency mechanisms; enforce relevant access boundaries server-side, preserve existing published features, and keep calendar eligibility separate from publication. Never auto-publish, Fully Publish, retire a gate, or change production release state on Kit's behalf without explicit authorization. Routine bug fixes, maintenance and minor refinements to existing features do not require a new gate unless requested; ask if classification is genuinely unclear.
 
-As of 28 December 2026. Living product plan, not authorization to implement or deploy everything. Read [AGENTS.md](../AGENTS.md) and the [engineering index](engineering/README.md) first. Confirm current source and hosted state before implementation; do not redo merged work.
+As of 29 December 2026. Living product plan, not authorization to implement or deploy everything. Read [AGENTS.md](../AGENTS.md) and the [engineering index](engineering/README.md) first. Confirm current source and hosted state before implementation; do not redo merged work.
 
 ## Numbered release plan
 
@@ -15,7 +15,7 @@ Numbers follow the intended first release of each update; seasonal installments 
 | 3 | Seasonal Shelves & Cinema Spotlights (formerly 3A) | 2026 | Complete |
 | 4 | Club Activity & Favourites (formerly 6) | 2026 | Complete |
 | 5 | Global Seasonal Themes | 2027, installments below | Complete (implementation) |
-| 6 | Notes & Reviews | Next immediate update | Planned |
+| 6 | Notes & Reviews | 2026 | Complete (implementation; unpublished at verification) |
 | 7 | Media Utilities: International Streaming, Unified Enrichment | January–February | Planned |
 | 8 | Personal Collections & 2027 Tracking | After Kit returns home | Planned |
 | 9 | April Fools Update: Doomscroll & Pranks | April 1 | Planned |
@@ -37,6 +37,8 @@ All six installments are implemented and merged; hosted feature registrations ve
 Easter precedes April Fools in 2027; recurring holiday dates can vary. Engineering work is a parallel backlog, not a numbered product release. Wrapped-only exclusions remain an unapproved scope decision, to be considered alongside Update 8 or 12 rather than silently implemented.
 
 ## Completed or implemented
+- Update 6: Notes & Reviews implemented and migrated; see status below.
+- Shelf subtitle refinement [#308](https://github.com/c-kendrick/media-room/pull/308): 89 shelves audited, 41 subtitles improved; definitions/tests only, no SQL. Home for Christmas retained its existing subtitle for mobile compatibility. Live rendering not independently verified.
 - Update 5: all six recurring global seasonal themes implemented; publication remains independently controlled in Features. See the installment list above.
 - Update 1: Home redesign, Christmas shelf and decorations (Dec 1–27 Sydney), administrator Features controls.
 - Update 2: Wrapped 2026, four chapters (Your Year, The Club's Year, Behind the Numbers, The Yearbook), read-only real-shelf presentation, no autoplay, Home entry, archive and cutoff preservation. Verify annual automation and actual cutoff separately.
@@ -64,8 +66,8 @@ Manual curation matters; do not introduce generic automatically highest-rated sh
 ## Rollover — Jan 1 2027 Sydney
 Wrapped 2026 was sealed early on Dec 24 (see [canonical title foundation](engineering/canonical-title-foundation.md)); archival is complete. Production activity recording is already active with starts_at = -infinity, and the recording function has no 2026-only restriction. No new activation is needed for 2027; observe actual post-midnight behavior when possible. Preserve recording start and history. Personal Collections can wait until Kit returns home. Complete [recurring annual generation, publication and archive scheduling](roadmap/wrapped-rollover.md) (pg_cron outstanding per prior rollout docs; verify current status). Preserve previous editions; no year-specific hardcoding. Optional admin preview/presentation adjustments. Do not perform production SQL, flag changes or cron changes without explicit permission.
 
-## Update 6 — Notes & Reviews (next immediate update)
-- [Confirmed Notes & Reviews brief](roadmap/notes-reviews.md): dedicated item-drawer notes editor, shared existing notes, persistent spoiler designation with temporary reveal, Club Activity integration, duplicate prevention, all four media categories and desktop/mobile screenshot review. Implement before Update 7; no fixed release date.
+## Update 6 — Notes & Reviews (implemented)
+- [Confirmed Notes & Reviews brief](roadmap/notes-reviews.md): dedicated item-drawer notes editor, shared existing notes, persistent spoiler designation with temporary reveal, Club Activity integration, duplicate prevention, all four media categories and desktop/mobile screenshot review. Implementation complete; Merged [#306](https://github.com/c-kendrick/media-room/pull/306); production migration applied and verified 29 December 2026. Feature registration `notes_reviews` remains unpublished at verification (`live=false`, `permanently_live=false`). Signed-in production preview/save and live deployment not independently verified. [Implementation report](https://github.com/c-kendrick/media-room/pull/306#issuecomment-8173711967).
 
 ## Independent feature updates
 ### Wrapped-only exclusions (separate decision)
