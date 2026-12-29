@@ -4,6 +4,7 @@ Use the page that matches the task.
 
 | If you need to… | Start here |
 | --- | --- |
+| Adopt the AI project coordinator role | [Coordinator's Handbook](coordinator-handbook.md) |
 | Plan upcoming product work | [Living roadmap](../ROADMAP.md) |
 | Trace a request or find which layer owns a behavior | [Architecture and repository map](architecture.md) |
 | Find the UI, service or data contract for a particular feature | [Feature index](features.md) |

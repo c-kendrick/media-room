@@ -2,6 +2,8 @@
 
 ## Current guidance
 
+- [Coordinator's Handbook](engineering/coordinator-handbook.md): AI project coordination, delegation, review, approvals and handover.
+
 - [Agent instructions](../AGENTS.md): mandatory workflow and invariants.
 - [Engineering knowledge base](engineering/README.md): task-specific technical references; start here for implementation.
 - [Product roadmap](ROADMAP.md): single living plan and backlog.
