@@ -61,4 +61,4 @@ update public.home_feature_flags
 set live = true
 where id in ('canonical_titles', 'canonical_identity');
 SQL
-pg_prove supabase/tests/item_social.test.sql supabase/tests/home_update.test.sql
+pg_prove supabase/tests/item_social.test.sql supabase/tests/home_update.test.sql supabase/tests/notes_reviews.test.sql

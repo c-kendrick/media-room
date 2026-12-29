@@ -411,10 +411,13 @@ export async function saveMediaItemDetails(accessToken, databaseId, changes, {
   resetFields = [],
   resetAllOverrides = false,
   cataloguePreview = false,
+  noteSave = false,
+  notesPreview = false,
 } = {}) {
   if (!accessToken || !databaseId) throw new Error('You must be signed in to edit this item.');
   try {
-    return await supabaseRequest('/rest/v1/rpc/save_media_item_details', {
+    const rpc = noteSave ? 'save_media_item_with_note' : 'save_media_item_details';
+    return await supabaseRequest('/rest/v1/rpc/' + rpc, {
       method: 'POST', fresh: true,
       body: {
         target_media_item_id: databaseId,
@@ -422,11 +425,12 @@ export async function saveMediaItemDetails(accessToken, databaseId, changes, {
         reset_fields: resetFields,
         reset_all_overrides: Boolean(resetAllOverrides),
         ...(cataloguePreview ? { catalogue_preview: true } : {}),
+        ...(noteSave && notesPreview ? { notes_preview: true } : {}),
       },
       headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
     });
   } catch (error) {
-    if (error?.code !== 'PGRST202' || resetAllOverrides || resetFields.length || cataloguePreview) throw error;
+    if (error?.code !== 'PGRST202' || resetAllOverrides || resetFields.length || cataloguePreview || noteSave) throw error;
     const item = await updateMediaItem(accessToken, databaseId, changes);
     return {
       item,
