@@ -1,0 +1,8 @@
+# Shelf subtitle refinement
+
+## Task
+Kit identified that the New Year's shelf, **A New Beginning**, does not explain why its films are selected in its subtitle. Fix this and audit every existing seasonal shelf and Cinema Spotlight, including major and incidental seasonal shelves and Christmas in July.
+
+Inspect the actual matching rules, metadata filters, manual overrides and existing subtitle definitions before editing. Every subtitle must concisely and accurately communicate the shelf's selection rationale, including relevant alternatives or priority groups where necessary. Use natural reader-facing language consistent with the Media Room aesthetic. Do not invent selection criteria or change matching logic, titles, schedules, ranking, eligibility, release flags or shelf geometry. Preserve existing accurate subtitles. Do not alter personal/user-authored shelf descriptions. Check desktop/mobile and applicable TV rendering, wrapping and readability.
+
+Routine refinement: no new feature gate. Follow ALL AGENTS.md rules, including verification and reporting. Use fresh main and a new draft PR; do not merge, deploy or change production SQL/flags. Run required tests/build/diff checks and targeted browser checks. Provide actual desktop/mobile screenshots of A New Beginning and representative corrected shelves, with fictional data; link evidence in PR. Report complete audit inventory, old/new subtitles for changes, matching-rule rationale, unchanged shelves and limitations. Publish complete report on GitHub in a top-level PR comment, verify retrieval, and end with actual agent, exact model and intelligence level (Unknown if unverifiable). Return a short standalone copyable handover containing repo, PR/report comment link or ID, head SHA and verdict.
