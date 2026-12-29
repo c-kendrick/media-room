@@ -1,5 +1,7 @@
 # Shelf subtitle refinement
 
+**Completed — historical task brief.** [#308](https://github.com/c-kendrick/media-room/pull/308) merged 29 December 2026 at `19bb0b8483eb394aabc6d7636a7142984c002535`. [Verified report](https://github.com/c-kendrick/media-room/pull/308#issuecomment-8182131698): 89 audited, 41 improved, 242 tests reported passing; no SQL. Home for Christmas unchanged for mobile compatibility. Live rendering unverified. Do not repeat this task automatically.
+
 ## Task
 Kit identified that the New Year's shelf, **A New Beginning**, does not explain why its films are selected in its subtitle. Fix this and audit every existing seasonal shelf and Cinema Spotlight, including major and incidental seasonal shelves and Christmas in July.
 
