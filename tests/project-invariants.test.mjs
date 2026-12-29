@@ -4119,6 +4119,35 @@ test('Update 3A calendar preserves approved overlap, Sydney weeks and year bound
   }
 });
 
+test('seasonal shelves and Cinema Spotlights use selection-rationale subtitles', async () => {
+  const { CINEMA_SPOTLIGHTS, SEASONAL_SHELVES } = await import('../src/home-shelf-definitions.js');
+  const { scheduledHomeShelves } = await import('../src/home-shelf-calendar.js');
+  const byId = (list, id) => list.find((entry) => entry.id === id);
+
+  const newYear = scheduledHomeShelves('2026-12-29').find(({ id }) => id === 'seasonal-new-year');
+  assert.equal(newYear.subtitle, 'New Year, New Year’s Eve and New Year’s Day stories · 28 Dec – 1 Jan');
+  assert.equal(
+    byId(SEASONAL_SHELVES, 'seasonal-christmas-in-july').occasion,
+    'Australian Christmas stories, Christmas favourites and Australian film & TV',
+  );
+  assert.equal(byId(SEASONAL_SHELVES, 'seasonal-women').occasion, 'Curated films celebrating women behind the camera');
+  assert.equal(byId(SEASONAL_SHELVES, 'seasonal-star-wars').occasion, 'Curated Star Wars films and series');
+
+  assert.equal(byId(CINEMA_SPOTLIGHTS, 'spotlight-beyond-hollywood').subtitle, 'Cinema Spotlight · Non-US productions, excluding US co-productions');
+  assert.equal(byId(CINEMA_SPOTLIGHTS, 'spotlight-page-to-screen').subtitle, 'Cinema Spotlight · Adaptations of books, stories, plays, musicals and memoirs');
+  assert.equal(byId(CINEMA_SPOTLIGHTS, 'spotlight-war').subtitle, 'Cinema Spotlight · War, political conflict and military combat');
+  assert.equal(byId(CINEMA_SPOTLIGHTS, 'spotlight-summer').subtitle, 'Cinema Spotlight · Adventures and blockbusters for an Australian summer');
+  assert.equal(byId(CINEMA_SPOTLIGHTS, 'spotlight-winter').subtitle, 'Cinema Spotlight · Curated comforting cinema for an Australian winter');
+  assert.equal(byId(CINEMA_SPOTLIGHTS, 'spotlight-survival').subtitle, 'Cinema Spotlight · Films about stranded characters and survival');
+
+  for (const shelf of SEASONAL_SHELVES) {
+    assert.ok(shelf.occasion && shelf.occasion.length >= 20, `${shelf.id} rationale is too short: ${shelf.occasion}`);
+  }
+  for (const spotlight of CINEMA_SPOTLIGHTS) {
+    assert.ok(spotlight.subtitle.startsWith('Cinema Spotlight · '), `${spotlight.id} missing Cinema Spotlight prefix`);
+  }
+});
+
 test('Christmas in July ranks visible screen works by the three criteria before watchlist ordering', async () => {
   const { CHRISTMAS_IN_JULY } = await import('../src/home-shelf-definitions.js');
   const { matchHomeShelves } = await import('../src/home-shelf-matching.js');
