@@ -294,3 +294,54 @@
   .drawer-social-trigger { min-height: 44px; margin-top: 15px; }
   .item-social-drawer { width: 100%; border-left: 0; }
 }
+
+.media-notes-dialog {
+  max-width: 580px;
+}
+
+.media-notes-dialog .drawer-notes {
+  overflow-wrap: anywhere;
+}
+
+.media-notes-dialog .media-edit-grid label {
+  font-size: 13px;
+}
+
+.media-notes-dialog .media-edit-grid textarea {
+  min-height: 8rem;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.media-edit-dialog .note-spoiler-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: .5rem;
+  width: fit-content;
+  min-height: 32px;
+}
+
+.media-edit-dialog .note-spoiler-option input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--brand-brown);
+}
+
+.note-reveal {
+  width: fit-content;
+}
+
+@media (max-width: 440px) {
+  .drawer-feature-actions > .drawer-social-trigger {
+    gap: 6px;
+    padding-inline: 9px;
+  }
+
+  .drawer-feature-actions > .drawer-social-trigger svg:nth-of-type(2) {
+    display: none;
+  }
+}

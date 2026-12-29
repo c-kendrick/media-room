@@ -3470,7 +3470,7 @@ test('dialogs use browser history and shelf controls keep the requested phone la
   assert.match(app, /window\.addEventListener\('popstate', closeFromHistory\)/);
   assert.match(app, /mediaRoomDialogEntry/);
   assert.match(app, /function MediaDrawer[\s\S]*useEscape\(tvSocialOpen \? closeSocial : onClose, !blockingDialog && !editing && !posterReviewOpen && !detailReviewOpen(?: && !canonicalDefaultsOpen)? && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen\)/);
-  assert.match(app, /<LightweightMarkdown className="drawer-description">\{hasDescription \? item\.description : 'No description has been added yet\.'\}<\/LightweightMarkdown>[\s\S]*hasDescription && hasNotes && <hr className="drawer-notes-divider" \/>[\s\S]*hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">/);
+  assert.match(app, /<LightweightMarkdown className="drawer-description">\{hasDescription \? item\.description : 'No description has been added yet\.'\}<\/LightweightMarkdown>[\s\S]*hasDescription && hasNotes && <hr className="drawer-notes-divider" \/>[\s\S]*hasNotes && <MediaNote [^\n]+className="drawer-description drawer-notes"[^\n]+spoiler=\{item\.notes_spoiler\}/);
   assert.match(app, /className="drawer-item-actions"[\s\S]*drawer-collection-name[\s\S]*>Shelves<[\s\S]*Enrich poster[\s\S]*Enrich details[\s\S]*Move to Bin/);
   assert.match(app, /aria-label="Shelves"[\s\S]*<ListOrdered size=\{14\} \/>Shelves/);
   assert.match(styles, /\.drawer-collection-name\{[^}]*color:var\(--brand-brown\)/);

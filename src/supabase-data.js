@@ -158,6 +158,7 @@ export function mapSnapshot(collection, shelves, mediaItems, memberships, intere
         status: item.status,
         priority: item.priority,
         notes: item.notes,
+        notes_spoiler: Boolean(item.notes_spoiler),
         poster_url: item.poster_url,
         creator: item.creator,
         director: item.director,
@@ -276,7 +277,7 @@ export function mergeSectionSnapshot(current, sectionSnapshot) {
   const currentMediaById = new Map(current.media.map((row) => [row.database_id, row]));
   const nextSectionMedia = (sectionSnapshot.media || []).map((row) => {
     const previous = currentMediaById.get(row.database_id);
-    return (!row.details_loaded && previous?.details_loaded) ? { ...row, notes: previous.notes, creator: previous.creator, director: previous.director, description: previous.description, genres: previous.genres, runtime: previous.runtime, external_ids: row.external_ids ?? previous.external_ids, details_loaded: true } : row;
+    return (!row.details_loaded && previous?.details_loaded) ? { ...row, notes: previous.notes, notes_spoiler: previous.notes_spoiler, creator: previous.creator, director: previous.director, description: previous.description, genres: previous.genres, runtime: previous.runtime, external_ids: row.external_ids ?? previous.external_ids, details_loaded: true } : row;
   });
   const replacedShelfIds = new Set((current.mediaShelves || []).filter(replacesIncomingSection).map((shelf) => shelf.shelf_id));
   const retainedMedia = (current.media || []).filter((row) => !replacesIncomingSection(row)).map((row) => {

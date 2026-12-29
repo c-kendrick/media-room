@@ -11,6 +11,7 @@ export const FEATURES = [
   { id: 'halloween_theme', name: 'Halloween Theme', description: 'Jack-o’-lanterns, bats and copper trim across Media Room throughout October in Sydney. Admin preview works year-round.', previewWhenPublished: true },
   { id: 'wrapped_2026', name: 'Wrapped 2026', description: 'The founding-year presentations, statistics and yearbooks.', webOnly: true },
   { id: 'wrapped_archive', name: 'Wrapped Archive', description: 'Replay completed annual editions from Account.', webOnly: true },
+  { id: 'notes_reviews', name: 'Notes & Reviews', description: 'A dedicated item notes editor, spoiler protection and Club Activity for new notes.', webOnly: true },
   { id: 'media_activity', name: 'Media Activity', description: 'Record viewing, reading and gaming in the media drawer.', webOnly: true },
   { id: 'account_settings', name: 'Account Settings', description: 'Personal preferences shared across devices.' },
   { id: 'date_logged_prompt', name: 'Date Logged prompts', description: 'Offer a date when adding an existing item to a dated shelf.', requires: 'account_settings' },

@@ -98,6 +98,7 @@ import {
   preloadRandomizerItems,
   successfulBinToast,
 } from './easter-eggs.js';
+import { MediaNote, MediaNoteFields, supportsMediaNotes } from './MediaNote.jsx';
 import { LightweightMarkdown } from './LightweightMarkdown.jsx';
 import {
   loadWatchlistRequestActions,
@@ -319,7 +320,7 @@ function cardPosterUrl(url) {
 }
 
 function mediaSearchText(item) {
-  return [item.title, item.creator, item.director, item.description, item.notes, item.type, item.year, item.status, item.priority, item.format, item.runtime, ...(item.platforms || []), ...(item.genres || [])]
+  return [item.title, item.creator, item.director, item.description, item.notes_spoiler ? null : item.notes, item.type, item.year, item.status, item.priority, item.format, item.runtime, ...(item.platforms || []), ...(item.genres || [])]
     .filter((value) => value !== null && value !== undefined)
     .join(' ')
     .toLowerCase();
@@ -745,6 +746,8 @@ export default function App({ tv = false } = {}) {
   const showClubHome = Boolean(data?.mainWatchlist);
   const openingHome = !sharedMode && collectionId === MAIN_WATCHLIST_ID;
   const featurePreview = (...ids) => ids.some((id) => homeFeatures.enabled(id) && homeFeatures.preview[id] && !homeFeatures.live[id]);
+  const notesAvailable = !tv && homeFeatures.enabled('notes_reviews');
+  const notesPreview = featurePreview('notes_reviews');
   const placementPreview = featurePreview('new_item_placement');
   const datePreview = featurePreview('date_logged_prompt');
   const settingsPreview = featurePreview('account_settings') || datePreview || placementPreview;
@@ -895,9 +898,14 @@ export default function App({ tv = false } = {}) {
   const favouritesEnabled = !tv && homeFeatures.enabled('club_favourites');
   const clubActivityPreview = homeFeatures.preview.club_activity === true;
   const favouritesPreview = homeFeatures.preview.club_favourites === true;
+  const clubActivityArgs = useMemo(() => ({
+    target_club_id: clubId,
+    device_preview: clubActivityPreview,
+    ...(canonicalIdentityPreview ? { identity_preview: true } : {}),
+    ...(notesPreview ? { notes_preview: true } : {}),
+  }), [clubId, clubActivityPreview, canonicalIdentityPreview, notesPreview]);
   const activity = useHomeSection('get_club_activity', {
-    ...homeScope, enabled: activityEnabled, preview: clubActivityPreview,
-    identityPreview: canonicalIdentityPreview,
+    ...homeScope, enabled: activityEnabled, scopeKey: clubActivityArgs, revision: `${homeRefresh}:${notesAvailable}`,
   });
   const favourites = useHomeSection('get_club_favourites', {
     ...homeScope, enabled: favouritesEnabled, preview: favouritesPreview,
@@ -918,7 +926,7 @@ export default function App({ tv = false } = {}) {
     });
   }, [showClubHome, homeLoading, homeSnapshotReady, data, clubName, clubMemberIds, viewerId, homeDay, christmasItems, featuredShelves, viewerCollectionId]);
   const clubHome = !tv && homeSnapshotReady && clubId ? {
-    id: clubId, day: homeDay, activity, activityEnabled, activityPreview: clubActivityPreview,
+    id: clubId, day: homeDay, activity, activityEnabled, activityPreview: clubActivityPreview, notesAvailable,
     favourites, favouritesEnabled, favouritesPreview, identityPreview: canonicalIdentityPreview,
     navigation: homeFeatures.enabled('club_navigation'),
   } : null;
@@ -1945,8 +1953,14 @@ export default function App({ tv = false } = {}) {
   const selectedSeasonalMedia = selectedOriginalMedia ? null
     : viewData?.media?.find((item) => item.item_id === selectedMediaId) || clubDrawerItem;
   const loadedSeasonalDetails = seasonalDetails?.key === accessToken ? seasonalDetails?.details : null;
-  const selectedMedia = selectedOriginalMedia || (selectedSeasonalMedia && loadedSeasonalDetails?.id === selectedSeasonalMedia.database_id
-    ? { ...selectedSeasonalMedia, ...loadedSeasonalDetails } : selectedSeasonalMedia);
+  const showSeasonalNote = Boolean(notesAvailable && (
+    (ownCollection && selectedSeasonalMedia?.collection_id === ownCollection.id)
+    || (clubDrawerItem && clubDrawer.activityType === 'note_added')
+  ));
+  const { notes: seasonalNote, notes_spoiler: seasonalSpoiler, ...seasonalItemDetails } = loadedSeasonalDetails || {};
+  const selectedMedia = selectedOriginalMedia || (selectedSeasonalMedia && seasonalItemDetails.id === selectedSeasonalMedia.database_id
+    ? { ...selectedSeasonalMedia, ...seasonalItemDetails, ...(showSeasonalNote ? { notes: seasonalNote, notes_spoiler: seasonalSpoiler } : {}) }
+    : selectedSeasonalMedia);
   const openMediaDrawer = (itemId, originShelfId = null, sequence = null, randomizerSelected = false) => {
     setClubDrawer(null);
     const version = ++drawerSequenceVersion.current;
@@ -1962,9 +1976,9 @@ export default function App({ tv = false } = {}) {
       if (drawerSequenceVersion.current === version) setSelectedMediaId(item.item_id);
     });
   };
-  const openClubMedia = (media, feature) => {
+  const openClubMedia = (media, feature, activityType) => {
     openMediaDrawer(media.id);
-    setClubDrawer({ clubId: clubHome.id, token: accessToken, media, feature });
+    setClubDrawer({ clubId: clubHome.id, token: accessToken, media, feature, activityType });
   };
   const selectedMediaNeedsDetails = Boolean(selectedMedia?.database_id && !selectedMedia.details_loaded && data?.storage === 'supabase');
   useEffect(() => {
@@ -1982,8 +1996,7 @@ export default function App({ tv = false } = {}) {
         return;
       }
       if (selectedSeasonalMedia) {
-        const { notes, ...publicDetails } = details;
-        if (active) setSeasonalDetails({ key: accessToken, details: publicDetails });
+        if (active) setSeasonalDetails({ key: accessToken, details });
         return;
       }
       const applyDetails = (snapshot) => snapshot?.media?.some((item) => item.database_id === mediaItemId)
@@ -2852,6 +2865,8 @@ export default function App({ tv = false } = {}) {
           ) : undefined}
           onClose={closeSelectedMedia}
           canEdit={!tv && canEditSelectedMedia}
+          notesAvailable={notesAvailable && canReact && data.storage === 'supabase' && unavailableDetailId !== selectedMedia.database_id}
+          canEditNotes={canEditSelectedMedia || Boolean(ownCollection && ownCollection.id === selectedMediaCollectionId)}
           canSetOwned={tv ? Boolean(canReact && selectedMedia.database_id && !selectedMedia.deleted_at && (selectedSourceCollection?.owner_id === account?.profile?.id || canEditCollection)) : canEditSelectedMedia}
           canManageShelves={canEditCollection && !selectedMedia.deleted_at}
           canRate={!tv && canEditCollection}
@@ -2910,8 +2925,21 @@ export default function App({ tv = false } = {}) {
             const { resetFields = [], resetAllOverrides = false } = options;
             const previousSnapshot = dataRef.current?.collectionId === targetCollectionId ? dataRef.current : snapshotCache.current.get(targetCollectionId);
             const { descriptive, entry } = splitMediaChanges(changes);
+            const savingNote = notesAvailable && supportsMediaNotes(selectedMedia)
+              && (Object.hasOwn(changes, 'notes') || Object.hasOwn(changes, 'notes_spoiler'));
+            const updateSeasonalNote = (value) => {
+              if (savingNote && selectedSeasonalMedia) {
+                setSeasonalDetails((current) => current?.key === accessToken && current.details.id === databaseId
+                  ? { ...current, details: { ...current.details, notes: value.notes, notes_spoiler: Boolean(value.notes && value.notes_spoiler) } }
+                  : current);
+              }
+            };
             const isSharedOwnerEdit = Boolean(canonicalTitlesAvailable && canEditCollection && (Object.keys(descriptive).length || resetFields.length || resetAllOverrides));
-            const optimisticChanges = { ...changes, updated_at: new Date().toISOString() };
+            const optimisticChanges = {
+              ...changes,
+              ...(changes.notes === null ? { notes_spoiler: false } : {}),
+              updated_at: new Date().toISOString(),
+            };
             const applySnapshot = (next) => {
               if (!next) return;
               if (dataRef.current?.collectionId === targetCollectionId) {
@@ -2928,13 +2956,20 @@ export default function App({ tv = false } = {}) {
                 entryChanges: isSharedOwnerEdit ? { ...entry, updated_at: optimisticChanges.updated_at } : optimisticChanges,
               }));
             }
+            updateSeasonalNote({ ...selectedMedia, ...changes });
             try {
-              if (canonicalTitlesAvailable) {
+              if (canonicalTitlesAvailable || savingNote) {
                 const result = await saveMediaItemDetails(account.session.access_token, databaseId, changes, {
                   resetFields,
                   resetAllOverrides,
                   cataloguePreview: canonicalTitlesPreview,
+                  noteSave: savingNote,
+                  notesPreview,
                 });
+                if (savingNote) {
+                  if (result?.item) updateSeasonalNote(result.item);
+                  activity.reload();
+                }
                 const current = dataRef.current?.collectionId === targetCollectionId ? dataRef.current : snapshotCache.current.get(targetCollectionId);
                 if (current && result?.item) {
                   applySnapshot(applyPropagatedMediaUpdate(current, {
@@ -2949,7 +2984,7 @@ export default function App({ tv = false } = {}) {
                   }));
                 }
                 const affectedLibraries = collectInvalidatedLibraryIds(current, result?.affected_library_ids, result?.affected_item_ids, selectedMedia.library_id);
-                await Promise.all(affectedLibraries.map((libId) => invalidateLibrary(libId, targetCollectionId)));
+                await Promise.all(affectedLibraries.map((libId) => invalidateLibrary(libId, selectedMediaCollectionId || targetCollectionId)));
                 snapshotCache.current.delete(MAIN_WATCHLIST_ID);
                 if (resetFields.length || resetAllOverrides) {
                   void refresh({ fresh: true }).catch(() => undefined);
@@ -2969,6 +3004,7 @@ export default function App({ tv = false } = {}) {
               setToast(messages.success || 'Media details saved.');
             } catch (error) {
               if (previousSnapshot) applySnapshot(previousSnapshot);
+              updateSeasonalNote(selectedMedia);
               setToast(messages.failure || 'Media details could not be saved.');
               throw error;
             }
@@ -3731,8 +3767,8 @@ function MediaView({ data, clubHome, homeHeaderSlot, pendingAdditions, reviewing
       <div className={cls('dynamic-shelves', queryLower && 'has-search-results', sectionLoading && 'is-loading')}>
         {homeSections.map((shelf, index) => {
           if (shelf === CLUB_ACTIVITY) return <ClubActivity key={[CLUB_ACTIVITY.id, clubHome.id, accessToken, clubHome.activityPreview].join(':')}
-            activity={clubHome.activity} viewerId={currentUserId} accessToken={accessToken}
-            onOpen={(media) => openClubMedia(media, 'activity')} Poster={ProgressivePoster} posterUrl={cardPosterUrl} />;
+            activity={clubHome.activity} viewerId={currentUserId} accessToken={accessToken} notesAvailable={clubHome.notesAvailable}
+            onOpen={(media, activityType) => openClubMedia(media, 'activity', activityType)} Poster={ProgressivePoster} posterUrl={cardPosterUrl} />;
           if (shelf === CLUB_FAVOURITES) return <ClubFavourites key={[CLUB_FAVOURITES.id, clubHome.id, accessToken, clubHome.favouritesPreview, clubHome.identityPreview].join(':')}
             scope={{ clubId: clubHome.id, token: accessToken, preview: clubHome.favouritesPreview, identityPreview: clubHome.identityPreview }}
             favourites={clubHome.favourites} day={clubHome.day} viewerId={currentUserId}
@@ -4514,7 +4550,7 @@ function MediaCard({ item, seasonal, watchlisted, audience, shelfRank = null, sh
   );
 }
 
-function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProviders = false, socialAccessToken, onLogItem, blockingDialog, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canSetOwned = canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest, canonicalTitlesAvailable = false, canonicalTitlesPreview = false, canonicalIdentityPreview = false, isAdmin = false, onLoadVersionContext, onSaveCanonicalDefaults }) {
+function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProviders = false, socialAccessToken, onLogItem, blockingDialog: externalDialog, detailsPending, randomizerSelected = false, shelves, membershipShelves, libraries, originShelfId, onLoadShelves, onMoveShelf, onClose, canEdit, canSetOwned = canEdit, canManageShelves = canEdit, canRate, starRatingPending, onStarRatingChange, canReviewPoster, onFindPosters, onChoosePoster, onFindDetails, onChooseDetails, onUpdate, onUpdateShelves, canReact, currentUserId, onReaction, sourceCollectionTitle, canImport, onImport, onDelete, onRestore, watchlistRequest, watchlistRequestActions, watchlistRequestBusy, onRequestStampRemoval, onRequestMove, onRespondWatchlistRequest, onDismissWatchlistRequest, canonicalTitlesAvailable = false, canonicalTitlesPreview = false, canonicalIdentityPreview = false, isAdmin = false, onLoadVersionContext, onSaveCanonicalDefaults, notesAvailable = false, canEditNotes = canEdit }) {
   const [editing, setEditing] = useState(false);
   const [optimisticOwned, setOptimisticOwned] = useState(Boolean(item.owned));
   const [posterCandidates, setPosterCandidates] = useState(null);
@@ -4525,6 +4561,12 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
   const [canonicalDefaultsOpen, setCanonicalDefaultsOpen] = useState(false);
   const [shelvesOpen, setShelvesOpen] = useState(false);
   const [openSocialKey, setOpenSocialKey] = useState(null);
+  const [openNotesKey, setOpenNotesKey] = useState(null);
+  const notesButtonRef = useRef(null);
+  function closeNotes() {
+    setOpenNotesKey(null);
+    requestAnimationFrame(() => notesButtonRef.current?.focus({ preventScroll: true }));
+  }
   const mobileDrawerQuery = '(max-width: 760px), (hover: none) and (pointer: coarse)';
   const [mobileDrawer, setMobileDrawer] = useState(() => window.matchMedia(mobileDrawerQuery).matches);
   const socialButtonRef = useRef(null);
@@ -4537,6 +4579,11 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
   const mobileSocialOpen = !tv && mobileDrawer && socialOpen;
   const inlineSocialOpen = socialOpen && !mobileSocialOpen;
   const tvSocialOpen = tv && inlineSocialOpen;
+  const hasNotes = Boolean(item.notes?.trim());
+  const supportedNotes = notesAvailable && !tv && !wrappedSnapshot && supportsMediaNotes(item);
+  const canOpenNotes = supportedNotes && !detailsPending && (canEditNotes || hasNotes);
+  const notesOpen = canOpenNotes && openNotesKey === socialKey;
+  const blockingDialog = externalDialog || notesOpen;
   useEscape(tvSocialOpen ? closeSocial : onClose, !blockingDialog && !editing && !posterReviewOpen && !detailReviewOpen && !canonicalDefaultsOpen && !shelvesOpen && !watchlistRequest && !mobileSocialOpen, tvSocialOpen);
   useLayoutEffect(() => {
     if (inlineSocialOpen || !restoreTvSocialFocus.current) return;
@@ -4567,7 +4614,6 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
   const tags = mediaDisplayTags(item);
   const title = cleanImportedMediaTitle(item.title);
   const hasDescription = Boolean(item.description?.trim());
-  const hasNotes = Boolean(item.notes?.trim());
   const creator = item.director || item.creator;
   const isScreenMedia = ['film', 'television'].includes(item.type);
   const priorityInitials = item.priorities?.map((person) => <span className="interest-initial" title={person.display_name || person.username} key={person.id || person.username}>— {String(person.display_name || person.username).slice(0, 1).toUpperCase()}</span>);
@@ -4585,7 +4631,7 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
   />;
   return (
     <div className="drawer-layer" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="media-drawer public-drawer" role={tv || wrappedSnapshot ? 'dialog' : undefined} aria-modal={tv || wrappedSnapshot || undefined} aria-label={tv || wrappedSnapshot ? title : undefined} inert={mobileSocialOpen || blockingDialog} aria-hidden={mobileSocialOpen || undefined}>
+      <aside className="media-drawer public-drawer" role={tv || wrappedSnapshot ? 'dialog' : undefined} aria-modal={tv || wrappedSnapshot || undefined} aria-label={tv || wrappedSnapshot ? title : undefined} inert={mobileSocialOpen || editing || blockingDialog} aria-hidden={mobileSocialOpen || notesOpen || editing || undefined}>
         <button className="close" onClick={onClose} aria-label="Close media details"><X /></button>
         <div className={cls('drawer-layout', inlineSocialOpen && 'is-showing-social')}>
           <div className="drawer-poster">
@@ -4610,7 +4656,7 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
             {creator && <p className="drawer-mobile-only creator">{creator}</p>}
             <div className="drawer-status-actions">
               <ReactionControls item={item} canReact={canReact} currentUserId={currentUserId} onReaction={(_item, kind, enabled) => onReaction(kind, enabled)} readOnly={wrappedSnapshot} labelled>
-                {canEdit && <Button className="drawer-edit-button primary" icon={Pencil} onClick={() => setEditing(true)}>Edit</Button>}
+                {canEdit && <Button className="drawer-edit-button primary" icon={Pencil} disabled={detailsPending} onClick={() => setEditing(true)}>Edit</Button>}
               </ReactionControls>
               {canSetOwned && <button className={cls('owned-toggle', optimisticOwned && 'active')} aria-pressed={tv ? optimisticOwned : undefined} onClick={async () => { const previous = optimisticOwned; const next = !previous; setOptimisticOwned(next); try { await onUpdate({ owned: next }, { success: next ? 'Marked as owned.' : 'Owned tag removed.', failure: 'Owned status could not be saved.' }); } catch { setOptimisticOwned(previous); } }}>
                 <span className="owned-toggle-icon">{optimisticOwned ? <Check size={12} /> : <Plus size={12} />}</span>
@@ -4620,15 +4666,18 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
             {(!wrappedSnapshot || hasDescription || hasNotes) && <div className="drawer-writing">
               <LightweightMarkdown className="drawer-description">{hasDescription ? item.description : 'No description has been added yet.'}</LightweightMarkdown>
               {hasDescription && hasNotes && <hr className="drawer-notes-divider" />}
-              {hasNotes && <LightweightMarkdown className="drawer-description drawer-notes">{item.notes}</LightweightMarkdown>}
+              {hasNotes && <MediaNote key={item.database_id || item.item_id} className="drawer-description drawer-notes" text={item.notes} spoiler={item.notes_spoiler} />}
             </div>}
             <div className="genre-row">{item.genres?.map((genre) => <span key={genre}>{genre}</span>)}</div>
-            {(canOpenSocial || (!tv && onLogItem)) && <div className="drawer-feature-actions">
+            {(canOpenSocial || canOpenNotes || (!tv && onLogItem)) && <div className="drawer-feature-actions">
               {canOpenSocial && <button className="drawer-social-trigger" ref={socialButtonRef} type="button" aria-haspopup={!tv && mobileDrawer ? 'dialog' : undefined} onClick={() => setOpenSocialKey(socialKey)}>
                 <Users size={17} aria-hidden="true" />Social<ChevronRight size={15} aria-hidden="true" />
               </button>}
               {!tv && onLogItem && <button className="drawer-social-trigger" type="button" aria-haspopup="dialog" data-log-item onClick={onLogItem}>
                 <BookOpen size={17} aria-hidden="true" />Log Item<ChevronRight size={15} aria-hidden="true" />
+              </button>}
+              {canOpenNotes && <button className="drawer-social-trigger" ref={notesButtonRef} type="button" aria-haspopup="dialog" onClick={() => setOpenNotesKey(socialKey)}>
+                <Pencil size={17} aria-hidden="true" />{hasNotes ? 'Notes' : 'Add a note'}<ChevronRight size={15} aria-hidden="true" />
               </button>}
             </div>}
             {isScreenMedia && !skipWatchProviders && <WhereToWatch key={item.item_id} item={item} title={title} detailsPending={detailsPending} />}
@@ -4649,7 +4698,8 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
         </div>
       </aside>
       {mobileSocialOpen && <MobileMediaSocial onClose={closeSocial}>{socialView}</MobileMediaSocial>}
-      {editing && <EditMediaDialog item={item} showLoggedDate={Boolean(item.logged_on || membershipShelves?.some((shelf) => shelf.datedItems && item.lists?.includes(shelf.shelf_id)))} canonicalTitlesAvailable={canonicalTitlesAvailable} onLoadVersionContext={onLoadVersionContext} onClose={() => setEditing(false)} onSaveDetails={onUpdate} onSaveRating={canRate ? onStarRatingChange : undefined} ratingPending={starRatingPending} />}
+      {notesOpen && <MediaNotesDialog key={socialKey} item={item} title={title} canEdit={canEditNotes} onClose={closeNotes} onSave={onUpdate} />}
+      {editing && <EditMediaDialog item={item} allowSpoilers={supportedNotes} showLoggedDate={Boolean(item.logged_on || membershipShelves?.some((shelf) => shelf.datedItems && item.lists?.includes(shelf.shelf_id)))} canonicalTitlesAvailable={canonicalTitlesAvailable} onLoadVersionContext={onLoadVersionContext} onClose={() => setEditing(false)} onSaveDetails={onUpdate} onSaveRating={canRate ? onStarRatingChange : undefined} ratingPending={starRatingPending} />}
       {canonicalDefaultsOpen && onSaveCanonicalDefaults && <CanonicalDefaultsDialog item={item} onLoadVersionContext={onLoadVersionContext} onSave={onSaveCanonicalDefaults} onClose={() => setCanonicalDefaultsOpen(false)} />}
       {shelvesOpen && <ShelfMembershipDialog key={item.database_id} collectionTitle={sourceCollectionTitle} itemTitle={title} shelves={membershipShelves} libraries={libraries} originShelfId={originShelfId} selectedShelfIds={item.lists || []} canEdit={canManageShelves} onLoad={onLoadShelves} onUpdate={onUpdateShelves} onMove={onMoveShelf} onClose={() => setShelvesOpen(false)} />}
       {posterReviewOpen && <PosterEnrichmentDialog item={item} candidates={posterCandidates} busy={posterReviewBusy} error={posterReviewError} onClose={() => setPosterReviewOpen(false)} onLoad={async () => { const requestedItemId = item.database_id; setPosterReviewBusy(true); setPosterReviewError(''); try { const result = await onFindPosters(); if (currentItemId.current === requestedItemId) setPosterCandidates(result?.candidates || []); } catch (error) { if (currentItemId.current === requestedItemId) setPosterReviewError(error?.message || 'Provider candidates could not be loaded.'); } finally { if (currentItemId.current === requestedItemId) setPosterReviewBusy(false); } }} onChoose={(candidate) => { setPosterReviewOpen(false); setPosterReviewBusy(false); setPosterReviewError(''); onChoosePoster(candidate.poster_url).catch(() => null); }} />}
@@ -4657,6 +4707,56 @@ function MediaDrawer({ item, tv = false, wrappedSnapshot = false, skipWatchProvi
       {watchlistRequest && <WatchlistRequestDialog request={watchlistRequest} shelves={shelves} busy={watchlistRequestBusy} onRespond={onRespondWatchlistRequest} onDismiss={onDismissWatchlistRequest} />}
     </div>
   );
+}
+
+function MediaNotesDialog({ item, title, canEdit, onClose, onSave }) {
+  const [form, setForm] = useState(() => mediaForm(item, item.type));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const closeButton = useRef(null);
+  const headingId = useId();
+  useEscape(onClose, !saving);
+  useLayoutEffect(() => { closeButton.current?.focus({ preventScroll: true }); }, []);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (saving || !canEdit) return;
+    const notes = form.notes.trim() || null;
+    const notes_spoiler = Boolean(notes && form.notes_spoiler);
+    if (notes === (item.notes?.trim() || null) && notes_spoiler === Boolean(item.notes_spoiler)) {
+      onClose();
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await onSave({ notes, notes_spoiler }, { success: notes ? 'Note saved.' : 'Note removed.' });
+      onClose();
+    } catch {
+      setError('The note could not be saved. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <div className="modal-layer editor-layer" onMouseDown={(event) => {
+    if (event.target === event.currentTarget && !saving) onClose();
+  }}>
+    <form className="media-edit-dialog media-notes-dialog" role="dialog" aria-modal="true" aria-labelledby={headingId}
+      onKeyDown={containLogDialogFocus} onSubmit={submit}>
+      <button ref={closeButton} className="close" type="button" onClick={onClose} disabled={saving} aria-label="Close notes"><X /></button>
+      <span className="eyebrow">{title}</span>
+      <h2 id={headingId}>Notes</h2>
+      {canEdit ? <div className="media-edit-grid">
+        <MediaNoteFields form={form} setForm={setForm} rows={6} allowSpoilers protect={Boolean(item.notes_spoiler)} disabled={saving} />
+      </div> : <MediaNote className="drawer-description drawer-notes" text={item.notes} spoiler={item.notes_spoiler} />}
+      {error && <p className="auth-error" role="alert">{error}</p>}
+      {canEdit && <div className="dialog-actions edit-media-actions">
+        <button type="button" className="text-button" onClick={onClose} disabled={saving}>Cancel</button>
+        <Button type="submit" icon={Check} disabled={saving}>{saving ? 'Saving…' : 'Save note'}</Button>
+      </div>}
+    </form>
+  </div>;
 }
 
 function MobileMediaSocial({ onClose, children }) {
@@ -4724,7 +4824,7 @@ function MediaSocialView({ item, title, accessToken, currentUserId, identityPrev
                 </div>
                 {person.rating != null && <StarRating value={person.rating} label={`${personDisplayName(person)}’s rating`} />}
               </header>
-              {person.notes && <LightweightMarkdown className="item-social-notes">{person.notes}</LightweightMarkdown>}
+              <MediaNote className="item-social-notes" text={person.notes} spoiler={person.notes_spoiler} />
               {(person.loved || person.priority) && <div className="item-social-reactions">
                 {person.loved && <span><Heart className="item-social-red" size={14} aria-hidden="true" />Loved</span>}
                 {person.priority && <span><Stamp className="item-social-stamp" size={14} aria-hidden="true" />Priority Watch</span>}
@@ -5851,13 +5951,13 @@ function AccountDialog({ account, tv = false, onClose, onSignedIn, onSignedOut, 
 function mediaForm(item = {}, fallbackType = 'film') {
   return {
     title: item.title || '', type: item.type || fallbackType, year: item.year ?? '', creator: item.creator || '', director: item.director || '',
-    description: item.description || '', notes: item.notes || '', poster_url: item.poster_url || '',
+    description: item.description || '', notes: item.notes || '', notes_spoiler: Boolean(item.notes_spoiler), poster_url: item.poster_url || '',
     format: item.format || '', platforms: (item.platforms || []).join(', '), genres: (item.genres || []).join(', '),
     runtime: item.runtime ?? '', owned: Boolean(item.owned), star_rating: normalizeStarRating(item.star_rating),
   };
 }
 
-function MediaDetailFields({ form, setForm, section, terminology, compact = false, onScreenTypeChange }) {
+function MediaDetailFields({ form, setForm, section, terminology, compact = false, onScreenTypeChange, allowSpoilers = false, protectNote = false }) {
   const set = (name) => (event) => setForm((current) => ({ ...current, [name]: event.target.value }));
   return <div className="media-edit-grid optional-detail-grid">
     {section === 'screen' && <label>Type<select value={form.type} onChange={onScreenTypeChange || set('type')}><option value="film">Film</option><option value="television">Television</option></select></label>}
@@ -5874,7 +5974,7 @@ function MediaDetailFields({ form, setForm, section, terminology, compact = fals
     {section === 'screen' && <label>Runtime (minutes)<input type="number" min="1" value={form.runtime} onChange={set('runtime')} /></label>}
     <label className="full">Poster URL<input type="url" value={form.poster_url} onChange={set('poster_url')} placeholder="https://…" /></label>
     <label className="full">Description<textarea value={form.description} onChange={set('description')} rows={compact ? 2 : 4} /></label>
-    <label className="full">Notes<textarea value={form.notes} onChange={set('notes')} rows={compact ? 2 : 3} /></label>
+    <MediaNoteFields form={form} setForm={setForm} rows={compact ? 2 : 3} allowSpoilers={allowSpoilers} protect={protectNote} />
   </div>;
 }
 
@@ -6207,7 +6307,7 @@ function BulkImportDialog({ type, terminology, shelves, onClose, onImport }) {
   </form></div>;
 }
 
-function EditMediaDialog({ item, showLoggedDate, canonicalTitlesAvailable = false, onLoadVersionContext, onClose, onSaveDetails, onSaveRating, ratingPending }) {
+function EditMediaDialog({ item, showLoggedDate, allowSpoilers = false, canonicalTitlesAvailable = false, onLoadVersionContext, onClose, onSaveDetails, onSaveRating, ratingPending }) {
   const [form, setForm] = useState(() => mediaForm(item, item.type));
   const [savedForm, setSavedForm] = useState(form);
   const originalRating = useRef(form.star_rating);
@@ -6237,6 +6337,8 @@ function EditMediaDialog({ item, showLoggedDate, canonicalTitlesAvailable = fals
       return;
     }
     const changes = detailChangesFromFormPayload(details, savedDetailsPayload);
+    const spoiler = Boolean(details.notes && form.notes_spoiler);
+    if (allowSpoilers && spoiler !== savedForm.notes_spoiler) changes.notes_spoiler = spoiler;
     if (showLoggedDate) {
       const loggedOn = normalizeLoggedDate(loggedDate);
       if (loggedDate && !loggedOn) { setError('Enter a valid date.'); return; }
@@ -6320,7 +6422,8 @@ function EditMediaDialog({ item, showLoggedDate, canonicalTitlesAvailable = fals
       </div>
       <div className="add-status-options"><MediaRatingAndOwnership form={form} setForm={setForm} canRate={Boolean(onSaveRating)} saving={saving} ratingPending={ratingPending} /></div>
       {showLoggedDate && <LoggedDateField value={loggedDate} onChange={setLoggedDate} />}
-      <MediaDetailFields form={form} setForm={setForm} section={mediaSection(item)} />
+      <MediaDetailFields form={form} setForm={setForm} section={mediaSection(item)}
+        allowSpoilers={allowSpoilers} protectNote={savedForm.notes_spoiler} />
       {error && <p className="auth-error">{error}</p>}
       <div className="dialog-actions edit-media-actions"><button type="button" className="text-button" onClick={onClose} disabled={saving}>Cancel</button><Button type="submit" icon={Check} disabled={saving || (ratingChanged && ratingPending)}>{saving ? 'Saving…' : 'Save Changes'}</Button></div>
     </form>

@@ -11,7 +11,7 @@ const ACTIVITY_LIMIT = 64;
 const ACTIVITY_ROWS = 4;
 const NARROW_ACTIVITY = '(max-width: 760px)';
 const actions = {
-  media_added: 'Added to collection', watched: 'Watched', rewatched: 'Rewatched',
+  media_added: 'Added to collection', note_added: 'Added a note', watched: 'Watched', rewatched: 'Rewatched',
   reading_started: 'Started reading', reading_finished: 'Finished reading', reread: 'Reread',
   playing_started: 'Started playing', played: 'Played', completed: 'Completed', replayed: 'Replayed',
 };
@@ -48,9 +48,9 @@ function ClubSection({ section, children, headingAction }) {
   </section>;
 }
 
-export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, accessToken }) {
+export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, accessToken, notesAvailable = false }) {
   const { status, reload } = activity;
-  const entries = activity.rows?.slice(0, ACTIVITY_LIMIT) || [];
+  const entries = activity.rows?.slice(0, ACTIVITY_LIMIT).filter((entry) => notesAvailable || entry.activity_type !== 'note_added') || [];
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_ACTIVITY).matches);
   const [start, setStart] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -154,7 +154,7 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, ac
           {visible.map((entry) => {
             const logged = new Date(entry.recorded_at);
             return <li key={entry.id}>
-              <button type="button" className="club-activity-card" onClick={() => onOpen(entry.media)}>
+              <button type="button" className="club-activity-card" onClick={() => onOpen(entry.media, entry.activity_type)}>
                 <Artwork media={entry.media} Poster={Poster} posterUrl={posterUrl} />
                 <span className="club-activity-copy">
                   <strong>{entry.media.title}</strong>
@@ -186,8 +186,8 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, ac
         <form onSubmit={saveManagement}>
           {!deleting && <div className="activity-management-fields">
             <label>Activity<select value={nextType} onChange={(event) => setNextType(event.target.value)} disabled={busy}>
-              {selected.activity_type === 'media_added'
-                ? <option value="media_added">Added to collection</option>
+              {['media_added', 'note_added'].includes(selected.activity_type)
+                ? <option value={selected.activity_type}>{actions[selected.activity_type]}</option>
                 : mediaActivityActions(selected.media.type).map(([value, , label]) => <option value={value} key={value}>{label}</option>)}
             </select></label>
             <label>Date<input type="date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} disabled={busy} /></label>

@@ -50,7 +50,7 @@ function ActivityHistory({ actions, events }) {
 
 export function containLogDialogFocus(event) {
   if (event.key !== 'Tab') return;
-  const controls = [...event.currentTarget.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), summary')]
+  const controls = [...event.currentTarget.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled), a[href], summary')]
     .filter((control) => control.getClientRects().length > 0 && control.tabIndex !== -1);
   const first = controls[0];
   const last = controls.at(-1);
