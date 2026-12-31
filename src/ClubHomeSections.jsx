@@ -4,7 +4,7 @@ import { supabaseRpc } from './supabase.js';
 import { rotatedClubMemberIds } from './home-update.js';
 import { containLogDialogFocus } from './MediaActivity.jsx';
 import { mediaActivityActions, mediaActivityDate } from './media-activity.js';
-import { CLUB_ACTIVITY, CLUB_FAVOURITES } from './club-home.js';
+import { CLUB_ACTIVITY, CLUB_FAVOURITES, groupClubActivity } from './club-home.js';
 
 const PAGE_SIZE = 24;
 const ACTIVITY_LIMIT = 64;
@@ -24,6 +24,11 @@ const recordedDate = new Intl.DateTimeFormat('en-AU', {
 });
 
 const dateLabel = (day) => activityDate.format(new Date(day + 'T00:00:00Z'));
+const formatEventDate = (entry) => entry.occurred_on
+  ? <time dateTime={entry.occurred_on}>{dateLabel(entry.occurred_on)}</time>
+  : entry.recorded_at
+    ? <>Recorded <time dateTime={entry.recorded_at}>{recordedDate.format(new Date(entry.recorded_at))}</time></>
+    : 'Date unknown';
 const request = (rpc, scope, args = {}) => supabaseRpc(rpc, {
   target_club_id: scope.clubId,
   device_preview: scope.preview,
@@ -50,17 +55,20 @@ function ClubSection({ section, children, headingAction }) {
 
 export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, accessToken, notesAvailable = false }) {
   const { status, reload } = activity;
-  const entries = activity.rows?.slice(0, ACTIVITY_LIMIT).filter((entry) => notesAvailable || entry.activity_type !== 'note_added') || [];
+  const rawEntries = activity.rows?.filter((entry) => notesAvailable || entry.activity_type !== 'note_added') || [];
+  const entries = groupClubActivity(rawEntries, { limit: ACTIVITY_LIMIT });
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_ACTIVITY).matches);
   const [start, setStart] = useState(0);
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [selectedGroup, setSelectedGroup] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [nextType, setNextType] = useState('');
   const [nextDate, setNextDate] = useState('');
   const [busy, setBusy] = useState(false);
   const [mutationError, setMutationError] = useState('');
   const dialogRef = useRef(null);
+  const dialogOpen = Boolean(selected || selectedGroup);
   const pageSize = ACTIVITY_ROWS * (narrow ? 1 : 2);
   const lastPage = Math.max(0, Math.ceil(entries.length / pageSize) - 1);
   const page = Math.min(Math.floor(start / pageSize), lastPage);
@@ -77,13 +85,14 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, ac
   }, []);
 
   useEffect(() => {
-    if (!selected) return undefined;
+    if (!dialogOpen) return undefined;
     const prior = document.activeElement;
     dialogRef.current?.querySelector('button')?.focus();
     const handleKey = (event) => {
       if (event.key === 'Escape' && !busy) {
         event.stopPropagation();
         setSelected(null);
+        setSelectedGroup(null);
       }
     };
     window.addEventListener('keydown', handleKey);
@@ -91,14 +100,32 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, ac
       window.removeEventListener('keydown', handleKey);
       if (prior instanceof HTMLElement && prior.isConnected) prior.focus();
     };
-  }, [selected, busy]);
+  }, [dialogOpen, busy]);
 
-  const openManagement = (entry, remove) => {
+  const closeManagement = () => {
+    setSelected(null);
+    setSelectedGroup(null);
+    setMutationError('');
+  };
+
+  const selectEvent = (entry, remove) => {
     setSelected(entry);
     setDeleting(remove);
     setNextType(entry.activity_type);
     setNextDate(entry.occurred_on || '');
     setMutationError('');
+  };
+
+  const openManagement = (group, remove) => {
+    setMutationError('');
+    setDeleting(remove);
+    if (group.events.length > 1) {
+      setSelectedGroup(group);
+      setSelected(null);
+      return;
+    }
+    setSelectedGroup(null);
+    selectEvent(group.events[0], remove);
   };
 
   const saveManagement = async (event) => {
@@ -123,7 +150,7 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, ac
         ? rows.filter((row) => row.id !== selected.id)
         : rows.map((row) => row.id === selected.id ? { ...row, activity_type: nextType, occurred_on: nextDate || null } : row));
       activity.reload();
-      setSelected(null);
+      closeManagement();
     } catch {
       setMutationError('The change could not be saved. The activity may have changed. Close and refresh to try again.');
     } finally {
@@ -152,16 +179,14 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, ac
         </span>}
         <ol className="club-activity-grid" start={first + 1}>
           {visible.map((entry) => {
-            const logged = new Date(entry.recorded_at);
-            return <li key={entry.id}>
-              <button type="button" className="club-activity-card" onClick={() => onOpen(entry.media, entry.activity_type)}>
+            const actionSummary = entry.activity_types.map((type) => actions[type] || type).join(' · ');
+            return <li key={entry.key}>
+              <button type="button" className="club-activity-card" onClick={() => onOpen(entry.media, entry.open_activity_type)}>
                 <Artwork media={entry.media} Poster={Poster} posterUrl={posterUrl} />
                 <span className="club-activity-copy">
                   <strong>{entry.media.title}</strong>
-                  <span>{entry.member_name} · {actions[entry.activity_type]}</span>
-                  <small>{mediaTypes[entry.media.type]} · {!entry.occurred_on
-                    ? <>{!entry.occurred_on && 'Recorded '}<time dateTime={entry.recorded_at}>{recordedDate.format(logged)}</time></>
-                    : <time dateTime={entry.occurred_on}>{dateLabel(entry.occurred_on)}</time>}</small>
+                  <span>{entry.member_name} · {actionSummary}</span>
+                  <small>{mediaTypes[entry.media.type]} · {formatEventDate(entry)}</small>
                 </span>
               </button>
               {editing && entry.actor_id === viewerId && <div className="club-activity-edit-actions">
@@ -178,25 +203,43 @@ export function ClubActivity({ activity, onOpen, Poster, posterUrl, viewerId, ac
         </div>
       </div>
     </div>
-    {selected && <div className="modal-layer editor-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setSelected(null); }}>
+    {dialogOpen && <div className="modal-layer editor-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) closeManagement(); }}>
       <section ref={dialogRef} className="media-edit-dialog confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-management-title" onKeyDown={containLogDialogFocus}>
-        <button type="button" className="close" aria-label="Close activity editor" disabled={busy} onClick={() => setSelected(null)}><X /></button>
-        <h2 id="activity-management-title">{deleting ? 'Delete activity?' : 'Edit activity'}</h2>
-        <p className="dialog-intro">{deleting ? 'This removes the activity record. The media item and shelf memberships stay in your collection.' : selected.media.title}</p>
-        <form onSubmit={saveManagement}>
-          {!deleting && <div className="activity-management-fields">
-            <label>Activity<select value={nextType} onChange={(event) => setNextType(event.target.value)} disabled={busy}>
-              {['media_added', 'note_added'].includes(selected.activity_type)
-                ? <option value={selected.activity_type}>{actions[selected.activity_type]}</option>
-                : mediaActivityActions(selected.media.type).map(([value, , label]) => <option value={value} key={value}>{label}</option>)}
-            </select></label>
-            <label>Date<input type="date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} disabled={busy} /></label>
-            {selected.can_clear_date && <small>Leave the date blank if it is unknown.</small>}
-          </div>}
-          {mutationError && <p className="auth-error" role="alert">{mutationError}</p>}
-          <div className="dialog-actions"><button type="button" className="text-button" disabled={busy} onClick={() => setSelected(null)}>Cancel</button>
-            <button type="submit" className="button" disabled={busy}>{busy ? 'Saving…' : deleting ? 'Delete activity' : 'Save changes'}</button></div>
-        </form>
+        <button type="button" className="close" aria-label="Close activity editor" disabled={busy} onClick={closeManagement}><X /></button>
+        {selectedGroup && !selected ? <>
+          <h2 id="activity-management-title">{deleting ? 'Choose activity to delete' : 'Choose activity to edit'}</h2>
+          <p className="dialog-intro">{selectedGroup.media.title} has {selectedGroup.events.length} separate activity records on this day. Select one to {deleting ? 'delete' : 'edit'}.</p>
+          <div className="activity-event-choices">
+            {selectedGroup.events.map((event) => (
+              <button key={event.id} type="button" className="activity-event-choice" onClick={() => selectEvent(event, deleting)}>
+                <strong>{actions[event.activity_type] || event.activity_type}</strong>
+                <small>{formatEventDate(event)}</small>
+              </button>
+            ))}
+          </div>
+          <div className="dialog-actions">
+            <button type="button" className="text-button" onClick={closeManagement}>Cancel</button>
+          </div>
+        </> : <>
+          <h2 id="activity-management-title">{deleting ? 'Delete activity?' : 'Edit activity'}</h2>
+          <p className="dialog-intro">{deleting ? 'This removes the activity record. The media item and shelf memberships stay in your collection.' : selected.media.title}</p>
+          <form onSubmit={saveManagement}>
+            {!deleting && <div className="activity-management-fields">
+              <label>Activity<select value={nextType} onChange={(event) => setNextType(event.target.value)} disabled={busy}>
+                {['media_added', 'note_added'].includes(selected.activity_type)
+                  ? <option value={selected.activity_type}>{actions[selected.activity_type]}</option>
+                  : mediaActivityActions(selected.media.type).map(([value, , label]) => <option value={value} key={value}>{label}</option>)}
+              </select></label>
+              <label>Date<input type="date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} disabled={busy} /></label>
+              {selected.can_clear_date && <small>Leave the date blank if it is unknown.</small>}
+            </div>}
+            {mutationError && <p className="auth-error" role="alert">{mutationError}</p>}
+            <div className="dialog-actions">
+              <button type="button" className="text-button" disabled={busy} onClick={() => selectedGroup ? setSelected(null) : closeManagement()}>{selectedGroup ? 'Back' : 'Cancel'}</button>
+              <button type="submit" className="button" disabled={busy}>{busy ? 'Saving…' : deleting ? 'Delete activity' : 'Save changes'}</button>
+            </div>
+          </form>
+        </>}
       </section>
     </div>}
   </ClubSection>;

@@ -437,3 +437,21 @@ button.club-favourite-card { cursor: pointer; }
 .activity-management-fields { display: grid; gap: .8rem; }
 .activity-management-fields label { display: grid; gap: .3rem; }
 .activity-management-fields :is(select, input) { width: 100%; }
+.activity-event-choices { display: grid; gap: .5rem; margin-top: .25rem; }
+.activity-event-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  width: 100%;
+  padding: .65rem .8rem;
+  border: 1px solid #d9c5ad;
+  border-radius: 6px;
+  background: #fbf4eb;
+  color: #493229;
+  text-align: start;
+  cursor: pointer;
+}
+.activity-event-choice:hover { background: #efe2d3; border-color: #b79679; }
+.activity-event-choice strong { font-size: .92rem; }
+.activity-event-choice small { color: #6c5344; font-size: .78rem; white-space: nowrap; }
