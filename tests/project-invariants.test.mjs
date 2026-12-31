@@ -4350,7 +4350,7 @@ test('Club Activity offers 64 items across eight desktop pages with a visible pa
   assert.match(component, /const ACTIVITY_LIMIT = 64;/);
   assert.match(component, /const ACTIVITY_ROWS = 4;/);
   assert.match(component, /const pageSize = ACTIVITY_ROWS \* \(narrow \? 1 : 2\);/);
-  assert.match(component, /activity\.rows\?\.slice\(0, ACTIVITY_LIMIT\)/);
+  assert.match(component, /groupClubActivity\(rawEntries, \{ limit: ACTIVITY_LIMIT \}\)/);
   assert.match(component, /className="club-activity-page"/);
   assert.match(component, /Page \$\{page \+ 1\} of \$\{lastPage \+ 1\}/);
   assert.match(component, /disabled=\{page === 0\}/);
@@ -4359,6 +4359,128 @@ test('Club Activity offers 64 items across eight desktop pages with a visible pa
   assert.match(styles, /\.club-activity-page \{/);
   assert.match(migration, /limit 64/);
   assert.doesNotMatch(migration, /limit 50/);
+});
+
+test('groupClubActivity groups same member, exact item, and activity day retroactively', async () => {
+  const { activityEventDay, groupClubActivity } = await import('../src/club-home.js');
+  const amongUs = { id: 'item-among-us', title: 'Among Us', type: 'film', canonical_title_id: 'canon-1' };
+  const amongUsCopy = { id: 'item-among-us-copy', title: 'Among Us', type: 'film', canonical_title_id: 'canon-1' };
+  const otherItem = { id: 'item-other', title: 'Other Film', type: 'film' };
+
+  const events = [
+    // Among Us watch and note by Kit on 30 Dec 2026 (note recorded slightly later)
+    {
+      id: 'ev-note', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'note_added', occurred_on: '2026-12-30', recorded_at: '2026-12-30T10:15:00Z', can_clear_date: false,
+    },
+    {
+      id: 'ev-watch', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'watched', occurred_on: '2026-12-30', recorded_at: '2026-12-30T10:00:00Z', can_clear_date: true,
+    },
+    // Same title / canonical_title_id, different exact media item id -> separate tile
+    {
+      id: 'ev-copy', actor_id: 'kit', member_name: 'Kit', media: amongUsCopy,
+      activity_type: 'watched', occurred_on: '2026-12-30', recorded_at: '2026-12-30T09:00:00Z', can_clear_date: true,
+    },
+    // Same item & day, different member -> separate tile
+    {
+      id: 'ev-other-member', actor_id: 'sam', member_name: 'Sam', media: amongUs,
+      activity_type: 'watched', occurred_on: '2026-12-30', recorded_at: '2026-12-30T08:00:00Z', can_clear_date: true,
+    },
+    // Same member & item, different day -> separate tile
+    {
+      id: 'ev-prev-day', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'rewatched', occurred_on: '2026-12-29', recorded_at: '2026-12-29T10:00:00Z', can_clear_date: true,
+    },
+    // Different item -> separate tile
+    {
+      id: 'ev-other-item', actor_id: 'kit', member_name: 'Kit', media: otherItem,
+      activity_type: 'watched', occurred_on: '2026-12-30', recorded_at: '2026-12-30T07:00:00Z', can_clear_date: true,
+    },
+  ];
+
+  const grouped = groupClubActivity(events);
+  assert.equal(grouped.length, 5);
+  assert.equal(grouped[0].id, 'ev-note');
+  assert.deepEqual(grouped[0].activity_types, ['watched', 'note_added']);
+  assert.equal(grouped[0].open_activity_type, 'note_added');
+  assert.deepEqual(grouped[0].events.map((event) => event.id), ['ev-note', 'ev-watch']);
+  assert.equal(grouped[1].id, 'ev-copy');
+  assert.equal(grouped[2].id, 'ev-other-member');
+  assert.equal(grouped[3].id, 'ev-other-item');
+  assert.equal(grouped[4].id, 'ev-prev-day');
+
+  // Australia/Sydney fallback for null occurred_on (AEDT is UTC+11 in late December)
+  assert.equal(activityEventDay({ occurred_on: null, recorded_at: '2026-12-30T12:00:00Z' }), '2026-12-30');
+  assert.equal(activityEventDay({ occurred_on: null, recorded_at: '2026-12-30T14:00:00Z' }), '2026-12-31');
+
+  const mixedNullDate = groupClubActivity([
+    {
+      id: 'ev-undated-same-day', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'note_added', occurred_on: null, recorded_at: '2026-12-30T12:00:00Z', can_clear_date: false,
+    },
+    {
+      id: 'ev-dated-same-day', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'watched', occurred_on: '2026-12-30', recorded_at: '2026-12-30T05:00:00Z', can_clear_date: true,
+    },
+    {
+      id: 'ev-undated-next-day', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'watched', occurred_on: null, recorded_at: '2026-12-30T14:00:00Z', can_clear_date: true,
+    },
+  ]);
+  assert.equal(mixedNullDate.length, 2);
+  assert.equal(mixedNullDate[0].id, 'ev-undated-next-day');
+  assert.equal(mixedNullDate[0].day, '2026-12-31');
+  assert.equal(mixedNullDate[1].day, '2026-12-30');
+  assert.equal(mixedNullDate[1].occurred_on, '2026-12-30');
+  assert.deepEqual(mixedNullDate[1].events.map((e) => e.id), ['ev-undated-same-day', 'ev-dated-same-day']);
+
+  // Repeated action types on the same day stay individually preserved in events
+  const duplicateActions = groupClubActivity([
+    {
+      id: 'ev-dup-2', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'watched', occurred_on: '2026-12-30', recorded_at: '2026-12-30T11:00:00Z', can_clear_date: true,
+    },
+    {
+      id: 'ev-dup-1', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'watched', occurred_on: '2026-12-30', recorded_at: '2026-12-30T09:00:00Z', can_clear_date: true,
+    },
+  ]);
+  assert.equal(duplicateActions.length, 1);
+  assert.deepEqual(duplicateActions[0].activity_types, ['watched']);
+  assert.equal(duplicateActions[0].events.length, 2);
+
+  // Limit applies to grouped tiles, not raw events before grouping
+  const limited = groupClubActivity([
+    {
+      id: 'ev-1', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'watched', occurred_on: '2026-12-30', recorded_at: '2026-12-30T12:00:00Z', can_clear_date: true,
+    },
+    {
+      id: 'ev-2', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'note_added', occurred_on: '2026-12-30', recorded_at: '2026-12-30T11:00:00Z', can_clear_date: false,
+    },
+    {
+      id: 'ev-3', actor_id: 'kit', member_name: 'Kit', media: otherItem,
+      activity_type: 'watched', occurred_on: '2026-12-29', recorded_at: '2026-12-29T11:00:00Z', can_clear_date: true,
+    },
+  ], { limit: 2 });
+  assert.equal(limited.length, 2);
+  assert.equal(limited[0].events.length, 2);
+  assert.equal(limited[1].id, 'ev-3');
+
+  // Unsorted input is ordered descending by (day, recorded_at, id)
+  const unsorted = groupClubActivity([
+    {
+      id: 'ev-old', actor_id: 'kit', member_name: 'Kit', media: otherItem,
+      activity_type: 'watched', occurred_on: '2026-12-28', recorded_at: '2026-12-28T10:00:00Z', can_clear_date: true,
+    },
+    {
+      id: 'ev-new', actor_id: 'kit', member_name: 'Kit', media: amongUs,
+      activity_type: 'watched', occurred_on: '2026-12-30', recorded_at: '2026-12-30T10:00:00Z', can_clear_date: true,
+    },
+  ]);
+  assert.deepEqual(unsorted.map((g) => g.id), ['ev-new', 'ev-old']);
 });
 
 test('manual Club Activity preview and backfill use identical candidate rules', async () => {
